@@ -28,6 +28,14 @@ def summarize(lines):
             value = row.get(key)
             if type(value) is int and value >= 0:
                 groups[source][key].append(value)
+        for label, start, end in (("after commit", "commitMs", "sttDoneMs"),
+                                  ("to output", "dispatchMs", "firstTokenMs"),
+                                  ("to action", "dispatchMs", "firstActionMs")):
+            a, b = row.get(start), row.get(end)
+            if type(a) is int and type(b) is int and 0 <= a <= b:
+                groups[source][label].append(b - a)
+                if label == "after commit" and type(row.get("earlyDecode")) is bool:
+                    groups[source]["early ready" if row["earlyDecode"] else "no early"].append(b - a)
     return groups
 
 
@@ -48,4 +56,11 @@ if __name__ == "__main__":
         for name in STAGES:
             if values := stages.get(name):
                 print(f"{source:8} {name[:-2]:16} {len(values):6} "
+                      f"{percentile(values, .50):7} {percentile(values, .95):7}")
+
+    print("Stage differences in ms. Early availability splits commit to STT. Output and action start at dispatch.")
+    for source, stages in sorted(groups.items()):
+        for name in ("after commit", "early ready", "no early", "to output", "to action"):
+            if values := stages.get(name):
+                print(f"{source:8} {name:16} {len(values):6} "
                       f"{percentile(values, .50):7} {percentile(values, .95):7}")

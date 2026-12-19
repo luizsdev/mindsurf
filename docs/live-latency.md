@@ -25,3 +25,15 @@ Baseline on this Mac using Samantha and 24 phrases
 Move the signed-in Codex process launch to explicit Live activation, as in Freefall.
 Skip memory and window queries for the English model that ignores vocabulary.
 Avoid repeating model load and RAM accounting on every utterance.
+
+## Local decode
+
+Start a local-only refinement after 2,880 quiet samples at 16 kHz in Live. Silero
+and the normal endpoint still determine when commands can commit. Reuse the
+result across late text-only changes while the PCM, session, model and wake mode
+remain compatible. The normal draft gate stays separate from the acoustic trigger.
+
+The timing file now distinguishes live follow-ups from timed open sessions.
+The optional earlyDecode field records availability of a valid early pass at
+commit. Run python3 scripts/latency.py to see the STT wait and post-dispatch
+waits separately. The old open rows may include either mode.

@@ -7,12 +7,14 @@ public struct VoiceTurnTiming: Codable, Equatable, Sendable {
     public var id: Int
     /// Wall-clock time of the end of speech.
     public var endedSpeakingAt: Date
-    /// "wake", "open", "manual", "ptt" or "typed".
+    /// "live", "wake", "open", "manual", "ptt" or "typed".
     public var source: String
     /// Words in the command. The text itself is never stored.
     public var wordCount: Int
     /// Speech-to-text path that produced the final transcript.
     public var sttBackend: String?
+    /// Whether a valid prestarted local pass was available at commit.
+    public var earlyDecode: Bool?
     /// Endpoint decided the utterance was over.
     public var commitMs: Int?
     /// Final transcript ready.
@@ -82,7 +84,7 @@ public final class StageTimingRecorder: @unchecked Sendable {
     }
 
     /// Records the first occurrence of `stage` for the active turn. Later marks of the same stage are ignored.
-    public func mark(_ stage: Stage, backend: String? = nil, wordCount: Int? = nil) {
+    public func mark(_ stage: Stage, backend: String? = nil, wordCount: Int? = nil, earlyDecode: Bool? = nil) {
         let t = now()
         state.withLock { st in
             guard var turn = st.active else { return }
@@ -95,6 +97,7 @@ public final class StageTimingRecorder: @unchecked Sendable {
             case .firstAction: if turn.dispatchMs != nil, turn.firstActionMs == nil { turn.firstActionMs = ms }
             case .done: if turn.dispatchMs != nil, turn.doneMs == nil { turn.doneMs = ms }
             }
+            if let earlyDecode { turn.earlyDecode = earlyDecode }
             if let backend, turn.sttBackend == nil { turn.sttBackend = backend }
             if let wordCount { turn.wordCount = max(0, wordCount) }
             st.active = turn

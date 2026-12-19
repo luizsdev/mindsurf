@@ -103,6 +103,12 @@ public struct PowerOfTwoPCMRingBuffer: Sendable {
     }
 }
 
+/// A quiet tail may start local ASR but is never an endpoint on its own.
+private struct AcousticPause: Sendable {
+    var silenceMs: Int?
+    var localDecodeCursor: Int64?
+}
+
 /// Lock-protected, completely nonisolated holder for the active recognition pipeline,
 /// anti-aliased `AVAudioConverter` power-of-2 16 kHz mono Int16 ring buffer (~16.4s), and hysteresis RMS acoustic VAD
 /// so CoreAudio's realtime tap NEVER touches `@MainActor` or allocates per callback.
@@ -119,6 +125,7 @@ private final class AudioRequestBox: @unchecked Sendable {
     private var emittedIdleResetForSilence: Bool = false
     private var isMutedForTTS: Bool = false
     private var isCommandActiveGate: Bool = false
+    private var allowLocalEarlyPause = false
     private var lastMeterUpdate: CFAbsoluteTime = 0
     private var pauseTail = PauseTail()
     private var ambientFloorRMS: Float = 0.0012
@@ -172,9 +179,10 @@ private final class AudioRequestBox: @unchecked Sendable {
         }
     }
 
-    func setCommandActive(_ active: Bool) {
+    func setCommandActive(_ active: Bool, allowEarlyPause: Bool) {
         lock.withLock {
             isCommandActiveGate = active
+            allowLocalEarlyPause = active && allowEarlyPause
         }
     }
 
@@ -357,7 +365,7 @@ private final class AudioRequestBox: @unchecked Sendable {
     func append(
         _ buffer: AVAudioPCMBuffer,
         onLevel: @escaping @Sendable (Float) -> Void,
-        onAcousticSilence: @escaping @Sendable (Int) -> Void,
+        onAcousticSilence: @escaping @Sendable (AcousticPause) -> Void,
         onSpeechResumed: @escaping @Sendable () -> Void,
         onEarlybirdIdleSilence: @escaping @Sendable () -> Void
     ) {
@@ -510,7 +518,7 @@ private final class AudioRequestBox: @unchecked Sendable {
         var emitEarlybirdIdleReset: Bool = false
         var emitLevel: Float? = nil
         var emitResumed: Bool = false
-        var emitSilenceMs: Int? = nil
+        var pause = AcousticPause()
     }
 
     /// Consumes LocalVQE-enhanced 16 kHz mono Float32 samples off the realtime tap thread without double-feeding.
@@ -518,7 +526,7 @@ private final class AudioRequestBox: @unchecked Sendable {
         _ samples: [Float],
         generation: UInt64,
         onLevel: @escaping @Sendable (Float) -> Void,
-        onAcousticSilence: @escaping @Sendable (Int) -> Void,
+        onAcousticSilence: @escaping @Sendable (AcousticPause) -> Void,
         onSpeechResumed: @escaping @Sendable () -> Void,
         onEarlybirdIdleSilence: @escaping @Sendable () -> Void
     ) {
@@ -605,6 +613,10 @@ private final class AudioRequestBox: @unchecked Sendable {
         let totalWritten = pcmRing.totalWritten
         let rms = sqrt(sumSq / Float(convertedCount))
         pauseTail.observe(rms: rms, ambient: ambientFloorRMS, endCursor: totalWritten)
+        if allowLocalEarlyPause, speechActive, earlybird != nil,
+           pauseTail.takeEarlyPause(at: totalWritten, after: lastCommittedCursor) {
+            outputs.pause.localDecodeCursor = totalWritten
+        }
         // B3: Skip spawning MainActor level-meter tasks completely while popover AND listening meter are inactive!
         let meterActive = PopoverMetricsState.isVisibleForAudioTap || WakeAndSTTManager.isListeningMeterActiveForAudioTap
         if meterActive && (now - lastMeterUpdate) >= 0.05 {
@@ -685,7 +697,7 @@ private final class AudioRequestBox: @unchecked Sendable {
                     speechActive = false
                 } else if isCommandActiveGate && silentFor >= 0.18 {
                     // B14: Gate silence ticks strictly on `isCommandActive` and fire immediately with zero 55 ms throttle!
-                    outputs.emitSilenceMs = Int(silentFor * 1000.0)
+                    outputs.pause.silenceMs = Int(silentFor * 1000.0)
                 }
             }
 
@@ -728,7 +740,7 @@ private final class AudioRequestBox: @unchecked Sendable {
     private func emitOutputs(
         _ outputs: IngestOutputs,
         onLevel: @escaping @Sendable (Float) -> Void,
-        onAcousticSilence: @escaping @Sendable (Int) -> Void,
+        onAcousticSilence: @escaping @Sendable (AcousticPause) -> Void,
         onSpeechResumed: @escaping @Sendable () -> Void,
         onEarlybirdIdleSilence: @escaping @Sendable () -> Void
     ) {
@@ -746,8 +758,8 @@ private final class AudioRequestBox: @unchecked Sendable {
         }
         if outputs.emitResumed {
             onSpeechResumed()
-        } else if let ms = outputs.emitSilenceMs {
-            onAcousticSilence(ms)
+        } else if outputs.pause.silenceMs != nil || outputs.pause.localDecodeCursor != nil {
+            onAcousticSilence(outputs.pause)
         }
     }
 }
@@ -782,7 +794,7 @@ private enum AudioCallbackBridge {
         format: AVAudioFormat,
         box: AudioRequestBox,
         onLevel: @escaping @Sendable (Float) -> Void,
-        onAcousticSilence: @escaping @Sendable (Int) -> Void,
+        onAcousticSilence: @escaping @Sendable (AcousticPause) -> Void,
         onSpeechResumed: @escaping @Sendable () -> Void,
         onEarlybirdIdleSilence: @escaping @Sendable () -> Void
     ) {
@@ -1159,7 +1171,7 @@ public final class WakeAndSTTManager {
     private var sessionGeneration: Int = 0
     private var isCommandActive = false {
         didSet {
-            requestBox.setCommandActive(isCommandActive)
+            requestBox.setCommandActive(isCommandActive, allowEarlyPause: isCommandActive && AppState.shared.isLiveMode)
             EarlybirdLocalSTT.shared.setCommandActive(isCommandActive)
             syncEarlybirdGuessGate()
             syncDormantWakeBias()
@@ -1251,6 +1263,8 @@ public final class WakeAndSTTManager {
         let snapshotEnd: Int64
         let id: Int
         let sessionGen: Int
+        let explicitWake: Bool
+        let model: ParakeetModelChoice
         let task: Task<TranscriptionOutcome, Never>
     }
     private var pauseRefine: PauseRefine?
@@ -1519,9 +1533,11 @@ public final class WakeAndSTTManager {
                     }
                 }
             },
-            onAcousticSilence: { silenceMs in
+            onAcousticSilence: { pause in
                 Task { @MainActor in
-                    WakeAndSTTManager.shared.handleAcousticSilence(silenceMs: silenceMs)
+                    let manager = WakeAndSTTManager.shared
+                    if let cursor = pause.localDecodeCursor { manager.prepareLiveDecode(cursor: cursor) }
+                    if let ms = pause.silenceMs { manager.handleAcousticSilence(silenceMs: ms) }
                 }
             },
             onSpeechResumed: {
@@ -2867,40 +2883,62 @@ public final class WakeAndSTTManager {
         return AppState.shared.isParakeetInstalled && ParakeetLocalSTT.isModelDownloaded()
     }
 
-    /// Runs Parakeet on the audio so far as soon as the speaker pauses. When it returns, the
-    /// speculative draft starts on the refined text; at commit the same result is reused.
+    /// A Freefall-style audio pause is independent of recognizer text settling.
+    /// This path cannot send a draft, commit a command, or drive the desktop.
+    private func prepareLiveDecode(cursor: Int64) {
+        guard usingEarlybird, isCommandActive, AppState.shared.isLiveMode,
+              !isCommittingCommand, !capturedViaPushToTalk, !capturedViaManualTrigger,
+              !isSteeringCapture, !isLiveDictating, !isLiveScrollingPure,
+              !latestCommandText.isEmpty, shouldUsePauseRefine(),
+              !VoicePowerPolicy.current.isConstrained, requestBox.stillQuiet(since: cursor),
+              !Self.looksLikeThirdPersonOrHypothetical(latestCommandText),
+              !Self.isTrivialOpenSessionNoise(latestCommandText, wakeWord: AppState.shared.wakeWord),
+              EarlybirdLocalSTT.shouldRefineWithParakeet(update: latestEarlybirdUpdate,
+                  commandText: latestCommandText, wakeWord: AppState.shared.wakeWord,
+                  capturedViaWakeWord: capturedViaWakeWord) else { return }
+        startPauseRefine(fromOpenSession: !capturedViaWakeWord, allowDraft: false)
+    }
+
+    private func matchesCurrentCapture(_ pass: PauseRefine) -> Bool {
+        pass.sessionGen == sessionGeneration && pass.explicitWake == capturedViaWakeWord
+            && pass.model == ParakeetLocalSTT.activeChoice
+    }
+
+    /// Reuse the same local task when the ordinary VAD catches up. Joining a task
+    /// from the draft gate still requires its own eligible text and audio check.
     private func startPauseRefine(fromOpenSession: Bool, allowDraft: Bool = true) {
-        let snapshot = requestBox.commandSnapshot()
-        let pcm = snapshot.pcm
-        guard pcm.count >= 4_800 else { return }
-        let wakeWord = AppState.shared.wakeWord
-        let wasWake = capturedViaWakeWord
-        let ctx = currentSTTContext(wakeWord: wakeWord)
-        let liveText = latestCommandText
-        let memorySnippet = ctx.memorySnippet
-        let frontmostApp = ctx.frontmostApp
-        let extraTerms = ctx.extraTerms
-        pauseRefine?.task.cancel()
-        pauseRefineCounter &+= 1
-        let id = pauseRefineCounter
-        let gen = sessionGeneration
-        let task = Task<TranscriptionOutcome, Never> {
-            await ParakeetLocalSTT.shared.transcribeOutcome(
-                pcm16k: pcm,
-                wakeWord: wakeWord,
-                capturedViaWakeWord: wasWake,
-                memorySnippet: memorySnippet,
-                frontmostApp: frontmostApp,
-                extraTerms: extraTerms
-            )
+        let pass: PauseRefine
+        if let current = pauseRefine, matchesCurrentCapture(current),
+           requestBox.stillQuiet(since: current.snapshotEnd) {
+            pass = current
+        } else {
+            invalidatePauseRefine()
+            let snapshot = requestBox.commandSnapshot()
+            let pcm = snapshot.pcm
+            guard pcm.count >= 4_800 else { return }
+            let wakeWord = AppState.shared.wakeWord
+            let wasWake = capturedViaWakeWord
+            let ctx = currentSTTContext(wakeWord: wakeWord)
+            pauseRefineCounter &+= 1
+            let task = Task<TranscriptionOutcome, Never> {
+                guard !Task.isCancelled else { return .unavailable }
+                return await ParakeetLocalSTT.shared.transcribeOutcome(
+                    pcm16k: pcm, wakeWord: wakeWord, capturedViaWakeWord: wasWake,
+                    memorySnippet: ctx.memorySnippet, frontmostApp: ctx.frontmostApp, extraTerms: ctx.extraTerms
+                )
+            }
+            pass = PauseRefine(snapshotEnd: snapshot.end, id: pauseRefineCounter, sessionGen: sessionGeneration,
+                               explicitWake: wasWake, model: ParakeetLocalSTT.activeChoice, task: task)
+            pauseRefine = pass
         }
-        pauseRefine = PauseRefine(snapshotEnd: snapshot.end, id: id, sessionGen: gen, task: task)
-        guard allowDraft else { return }
+        guard allowDraft, AppState.shared.providerChoice != .codex else { return }
+        let liveText = latestCommandText
+        let pauseToken = smartTurnPauseToken
         Task { @MainActor [weak self] in
-            let outcome = await task.value
-            // Still the same pause: nothing resumed, nothing committed, nothing replaced this pass.
-            guard let self, let current = self.pauseRefine, current.id == id,
-                  self.requestBox.stillQuiet(since: current.snapshotEnd), self.isCommandActive, self.sessionGeneration == gen, self.hasFiredSpeculativeDraft else { return }
+            let outcome = await pass.task.value
+            guard let self, self.pauseRefine?.id == pass.id, self.matchesCurrentCapture(pass),
+                  self.smartTurnPauseToken == pauseToken, self.requestBox.stillQuiet(since: pass.snapshotEnd),
+                  self.isCommandActive, self.hasFiredSpeculativeDraft else { return }
             guard case .text(let refined, _) = outcome else { return }
             let draftText = Self.selectBestRefinedTranscript(apple: liveText, refined: refined).text
             guard !draftText.isEmpty else { return }
@@ -2916,7 +2954,7 @@ public final class WakeAndSTTManager {
     /// Hands the pause-time Parakeet pass to the commit path when the utterance has not changed since.
     private func takePauseRefineForCommit(tail: PauseTail?) -> Task<TranscriptionOutcome, Never>? {
         defer { pauseRefine = nil }
-        guard let current = pauseRefine, current.sessionGen == sessionGeneration, hasFiredSpeculativeDraft,
+        guard let current = pauseRefine, matchesCurrentCapture(current),
               tail?.permitsReuse(snapshotEnd: current.snapshotEnd) == true else {
             pauseRefine?.task.cancel()
             return nil
@@ -3177,7 +3215,11 @@ public final class WakeAndSTTManager {
                         if hasSentEndAudioFlush {
                             hasSentEndAudioFlush = false
                         }
-                        invalidatePauseRefine()
+                        // A late ASR correction changes the draft, not the audio.
+                        if let pass = pauseRefine, !appState.isLiveMode || !matchesCurrentCapture(pass)
+                            || !requestBox.stillQuiet(since: pass.snapshotEnd) {
+                            invalidatePauseRefine()
+                        }
                         if hasFiredSpeculativeDraft {
                             hasFiredSpeculativeDraft = false
                             onSpeculativeDraftCancelled?()
@@ -3847,13 +3889,14 @@ public final class WakeAndSTTManager {
         if steering {
             prestartedPauseRefine?.cancel()
         } else {
-            let timingSource = wasPTT ? "ptt" : (wasManual ? "manual" : (wasWakeCaptured ? "wake" : "open"))
+            let followUp = AppState.shared.isLiveMode ? "live" : "open"
+            let timingSource = wasPTT ? "ptt" : (wasManual ? "manual" : (wasWakeCaptured ? "wake" : followUp))
             StageTimingRecorder.shared.beginTurn(
                 source: timingSource,
                 wordCount: cmd.split(whereSeparator: { $0.isWhitespace }).count,
                 silenceMsAlreadyElapsed: silenceAtCommitMs
             )
-            StageTimingRecorder.shared.mark(.commit)
+            StageTimingRecorder.shared.mark(.commit, earlyDecode: prestartedPauseRefine != nil)
         }
 
         // Reset modern SpeechAnalyzer buffer BEFORE dispatching so stale utterance tails never leak into the next turn

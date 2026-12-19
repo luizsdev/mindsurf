@@ -45,4 +45,35 @@ extension MollusTests {
         #expect(!WakeAndSTTManager.selectBestRefinedTranscript(
             apple: "open the folder and show me the latest file", refined: "latest file").usedRefined)
     }
+    @Test func testEarlyPauseUsesAudioClockAndRejectsQuietContinuation() {
+        var tail = PauseTail()
+        func shouldStart(at cursor: Int64, after floor: Int64) -> Bool {
+            tail.takeEarlyPause(at: cursor, after: floor)
+        }
+        #expect(!shouldStart(at: 58_000, after: 0))
+        tail.observe(rms: 0.045, ambient: 0.001, endCursor: 60_000)
+        #expect(!shouldStart(at: 62_879, after: 0))
+        #expect(shouldStart(at: 62_880, after: 0))
+        #expect(!shouldStart(at: 64_000, after: 0))
+        #expect(tail.permitsReuse(snapshotEnd: 62_880))
+        tail.observe(rms: 0.003, ambient: 0.001, endCursor: 64_100)
+        #expect(!tail.permitsReuse(snapshotEnd: 62_880))
+        #expect(!shouldStart(at: 66_979, after: 0))
+        #expect(shouldStart(at: 66_980, after: 0))
+        tail.observe(rms: 0.06, ambient: 0.001, endCursor: 67_000)
+        #expect(!shouldStart(at: 71_000, after: 67_000))
+    }
+
+    @Test func testLiveTimingKeepsOldLogsReadable() throws {
+        let recorder = StageTimingRecorder()
+        recorder.beginTurn(source: "live", wordCount: 4, silenceMsAlreadyElapsed: 210)
+        recorder.mark(.commit, earlyDecode: true)
+        recorder.mark(.dispatch)
+        let turn = try #require(recorder.finishTurn())
+        #expect(turn.earlyDecode == true)
+        #expect(turn.source == "live")
+        #expect((turn.commitMs ?? 0) >= 210)
+        let old = Data(#"{"id":4,"endedSpeakingAt":0,"source":"open","wordCount":5}"#.utf8)
+        #expect(try JSONDecoder().decode(VoiceTurnTiming.self, from: old).earlyDecode == nil)
+    }
 }
