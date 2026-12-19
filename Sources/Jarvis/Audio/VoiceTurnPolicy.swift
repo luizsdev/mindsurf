@@ -150,6 +150,10 @@ public enum VoiceEndpointPolicy {
         public var isPureLiveScroll: Bool
         public var isLiveSession: Bool
 
+        fileprivate var isLiveCommand: Bool {
+            isLiveSession && !isSteering && !isLiveDictating && !isPureLiveScroll
+        }
+
         public init(
             usingEarlybird: Bool,
             isSteering: Bool = false,
@@ -202,49 +206,110 @@ public enum VoiceEndpointPolicy {
         return false
     }
 
+    /// These complete questions sometimes end in a preposition. Keep the
+    /// ordinary continuation hold for shorter prefixes and longer clauses.
+    private static func completeLiveQuestion(_ partial: String) -> Bool {
+        guard partial.utf8.count <= 112 else { return false }
+        var text = partial.lowercased().trimmingCharacters(in: edgeTrim)
+            .replacingOccurrences(of: "’", with: "'")
+        if text.contains("  ") {
+            text = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+        for lead in ["please ", "please, ", "can you ", "could you "] where text.hasPrefix(lead) {
+            text.removeFirst(lead.count)
+            break
+        }
+        if text.hasSuffix(" please") {
+            text.removeLast(" please".count)
+            text = text.trimmingCharacters(in: edgeTrim)
+        }
+        if text.hasPrefix("what's ") || text.hasPrefix("whats ") {
+            text = "what is " + text.drop(while: { $0 != " " }).dropFirst()
+        }
+        switch text {
+        case "what am i looking at", "what are we looking at", "what is going on",
+             "what page am i on", "what tab am i on", "what site am i on",
+             "what is this about", "what is that about", "what is this for", "what is that for",
+             "what is on my screen", "what is on the screen", "what can i click on",
+             "what did i click on", "what did i just click on", "what did i just open",
+             "which tab did i just open", "what does this do", "what does that do",
+             "what does this mean", "what does that mean", "what does this say", "what does that say",
+             "tell me what this says", "tell me what that says", "why did that happen",
+             "summarize this page", "summarize this screen", "read this page",
+             "explain this page", "describe this screen", "describe this window":
+            return true
+        default:
+            guard (text.hasPrefix("what is this ") || text.hasPrefix("what is that ")),
+                  text.hasSuffix(" for") else { return false }
+            switch text.dropFirst("what is this ".count).dropLast(" for".count) {
+            case "button", "icon", "option", "setting", "switch", "tool", "key", "menu",
+                 "control", "app", "link", "field", "shortcut", "checkbox", "slider":
+                return true
+            default: return false
+            }
+        }
+    }
+
+    struct Decision {
+        let targetMs: Int
+        let wordCount: Int
+        let isTrailing: Bool
+    }
+
+    static func decision(for partial: String, context: Context,
+                         lexicon: VoiceLexicon.Resolved = VoiceLexicon.active) -> Decision {
+        let endpoint = lexicon.endpoint
+        let engine = context.usingEarlybird ? endpoint.earlybird : endpoint.apple
+        let wordCount = partial.split(separator: " ").count
+        let complete = context.isLiveCommand && completeLiveQuestion(partial)
+        let isTrailing = !complete && WakeAndSTTManager.hasTrailingContinuationWord(partial)
+        func result(_ ms: Int) -> Decision {
+            Decision(targetMs: ms, wordCount: wordCount, isTrailing: isTrailing)
+        }
+        if context.isPureLiveScroll { return result(endpoint.pureScrollMs) }
+        if context.isSteering {
+            if isTrailing { return result(endpoint.steeringTrailingMs) }
+            return result(wordCount <= 2 ? endpoint.steeringShortMs : endpoint.steeringMs)
+        }
+        if context.isLiveDictating { return result(engine.liveDictationMs) }
+        if isTrailing { return result(endpoint.trailingContinuationMs) }
+        if complete { return result(engine.instantCommandMs) }
+        if isCompleteInstantCommand(partial, lexicon: lexicon) {
+            if context.isLiveSession {
+                switch partial.lowercased().trimmingCharacters(in: edgeTrim) {
+                case "next tab", "previous tab", "zoom in", "zoom out", "reset zoom",
+                     "volume up", "volume down", "brightness up", "brightness down":
+                    return result(min(engine.instantCommandMs, context.usingEarlybird ? 210 : 250))
+                default: break
+                }
+            }
+            return result(engine.instantCommandMs)
+        }
+        if wordCount <= 2 { return result(engine.shortMs) }
+        if wordCount == 3 { return result(engine.threeWordsMs) }
+        return result(engine.fourPlusWordsMs)
+    }
+
     /// Silence (after the last word) that ends the utterance.
     public static func targetSilenceMs(
         for partial: String,
         context: Context,
         lexicon: VoiceLexicon.Resolved = VoiceLexicon.active
     ) -> Int {
-        let endpoint = lexicon.endpoint
-        let engine = context.usingEarlybird ? endpoint.earlybird : endpoint.apple
-        let isTrailing = WakeAndSTTManager.hasTrailingContinuationWord(partial)
-        let wordCount = partial.split(separator: " ").count
-
-        if context.isPureLiveScroll { return endpoint.pureScrollMs }
-        if context.isSteering {
-            if isTrailing { return endpoint.steeringTrailingMs }
-            return wordCount <= 2 ? endpoint.steeringShortMs : endpoint.steeringMs
-        }
-        if context.isLiveDictating { return engine.liveDictationMs }
-        if isTrailing { return endpoint.trailingContinuationMs }
-        if isCompleteInstantCommand(partial, lexicon: lexicon) {
-            // Only closed-form, reversible commands get the shorter Live pause.
-            // “Open …” may lead into a longer request. Preserve its normal wait.
-            if context.isLiveSession {
-                switch partial.lowercased().trimmingCharacters(in: edgeTrim) {
-                case "next tab", "previous tab", "zoom in", "zoom out", "reset zoom",
-                     "volume up", "volume down", "brightness up", "brightness down":
-                    return min(engine.instantCommandMs, context.usingEarlybird ? 210 : 250)
-                default: break
-                }
-            }
-            return engine.instantCommandMs
-        }
-        if wordCount <= 2 { return engine.shortMs }
-        if wordCount == 3 { return engine.threeWordsMs }
-        return engine.fourPlusWordsMs
+        decision(for: partial, context: context, lexicon: lexicon).targetMs
     }
 
     /// Fallback commit timer for when room noise keeps the VAD open and no silence is reported.
     public static func fallbackSilenceMs(
         for partial: String,
+        context: Context? = nil,
         lexicon: VoiceLexicon.Resolved = VoiceLexicon.active
     ) -> Int {
         let endpoint = lexicon.endpoint
-        if WakeAndSTTManager.hasTrailingContinuationWord(partial) { return endpoint.fallbackTrailingMs }
+        if WakeAndSTTManager.hasTrailingContinuationWord(partial),
+           !(context?.isLiveCommand == true && completeLiveQuestion(partial)) {
+            return endpoint.fallbackTrailingMs
+        }
         let wordCount = partial.split(separator: " ").count
         return wordCount <= 3 ? endpoint.fallbackShortMs : endpoint.fallbackCompleteMs
     }

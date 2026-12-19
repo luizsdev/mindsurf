@@ -76,4 +76,33 @@ extension MollusTests {
         let old = Data(#"{"id":4,"endedSpeakingAt":0,"source":"open","wordCount":5}"#.utf8)
         #expect(try JSONDecoder().decode(VoiceTurnTiming.self, from: old).earlyDecode == nil)
     }
+
+    @Test func testLiveCompleteQuestionsAndFallback() {
+        for earlybird in [true, false] {
+            let normal = VoiceEndpointPolicy.Context(usingEarlybird: earlybird)
+            let live = VoiceEndpointPolicy.Context(usingEarlybird: earlybird, isLiveSession: true)
+            let instant = earlybird ? 300 : 340
+            for phrase in [
+                "What am I looking at?", "What is this button for", "What is going on",
+                "WHAT’S GOING ON?", "what are we looking at", "what page am I on",
+                "Please, what is that for?", "What's this about?", "what did I just click on"
+            ] {
+                #expect(VoiceEndpointPolicy.targetSilenceMs(for: phrase, context: normal) == 2200, "\(phrase)")
+                #expect(VoiceEndpointPolicy.targetSilenceMs(for: phrase, context: live) == instant, "\(phrase)")
+                #expect(VoiceEndpointPolicy.fallbackSilenceMs(for: phrase, context: live) <= 1100)
+                #expect(VoiceEndpointPolicy.fallbackSilenceMs(for: phrase) == 2500)
+            }
+            for phrase in ["Summarize this page", "What does this mean?", "Which tab did I just open",
+                           "Can you tell me what this says", "what's on my screen"] {
+                #expect(VoiceEndpointPolicy.targetSilenceMs(for: phrase, context: live) == instant, "\(phrase)")
+            }
+            for phrase in ["what is this", "read this", "what's this", "translate this", "he asked what page am I on",
+                           "tell the customer what this button is for", "what am I looking at and then"] {
+                #expect(VoiceEndpointPolicy.targetSilenceMs(for: phrase, context: live) ==
+                        VoiceEndpointPolicy.targetSilenceMs(for: phrase, context: normal), "\(phrase)")
+                #expect(VoiceEndpointPolicy.fallbackSilenceMs(for: phrase, context: live) ==
+                        VoiceEndpointPolicy.fallbackSilenceMs(for: phrase))
+            }
+        }
+    }
 }

@@ -1204,7 +1204,10 @@ public final class WakeAndSTTManager {
     private var hasFiredPerceptionWarmup = false
     private var hasSentEndAudioFlush = false
     private var baselineTextBeforeCapture = ""
-    private var latestCommandText = ""
+    private var cachedEndpoint: (context: VoiceEndpointPolicy.Context, decision: VoiceEndpointPolicy.Decision)?
+    private var latestCommandText = "" {
+        didSet { if oldValue != latestCommandText { cachedEndpoint = nil } }
+    }
     private var lastNormalizedCommand = ""
     private var lastCommandChangedAt: CFAbsoluteTime = 0
 
@@ -2698,7 +2701,7 @@ public final class WakeAndSTTManager {
         if isCommandActive && hasSentEndAudioFlush {
             hasSentEndAudioFlush = false
             lastCommandChangedAt = CFAbsoluteTimeGetCurrent()
-            let waitMs = Self.recommendedSilenceMs(for: latestCommandText)
+            let waitMs = fallbackWaitMs()
             resetSilenceCommitTimer(ms: waitMs)
         }
     }
@@ -2738,14 +2741,35 @@ public final class WakeAndSTTManager {
         }
     }
 
+    private var endpointContext: VoiceEndpointPolicy.Context {
+        .init(usingEarlybird: usingEarlybird, isSteering: isSteeringCapture,
+              isLiveDictating: isLiveDictating,
+              isPureLiveScroll: isLiveScrollingPure && liveScrolledStepCount > 0,
+              isLiveSession: AppState.shared.isLiveMode && !capturedViaPushToTalk)
+    }
+
+    private func fallbackWaitMs() -> UInt64 {
+        UInt64(max(0, VoiceEndpointPolicy.fallbackSilenceMs(for: latestCommandText, context: endpointContext)))
+    }
+
     private func handleAcousticSilence(silenceMs: Int) {
         guard isCommandActive, !capturedViaPushToTalk, !latestCommandText.isEmpty else { return }
         lastAcousticSilenceMs = silenceMs
 
         let now = CFAbsoluteTimeGetCurrent()
         let sinceTextMs = Int((now - lastCommandChangedAt) * 1000.0)
-        let isTrailing = Self.hasTrailingContinuationWord(latestCommandText)
-        let wordCount = latestCommandText.split(separator: " ").count
+        // The audio tap can report the same partial every few milliseconds.
+        // Cache the lexical decision only. Smart Turn and the audio clocks stay live.
+        let context = endpointContext
+        let decision: VoiceEndpointPolicy.Decision
+        if let cachedEndpoint, cachedEndpoint.context == context {
+            decision = cachedEndpoint.decision
+        } else {
+            decision = VoiceEndpointPolicy.decision(for: latestCommandText, context: context)
+            cachedEndpoint = (context, decision)
+        }
+        let isTrailing = decision.isTrailing
+        let wordCount = decision.wordCount
 
         // 0. Zero-LLM-cost Turn-1 Perception Warmup (AX + CDP + Screenshot) on a 220 ms pause
         // so Turn 1 has fresh context READY (~0 ms) the instant Earlybird/Parakeet/Apple commits!
@@ -2786,22 +2810,7 @@ public final class WakeAndSTTManager {
             }
         }
 
-        // 2. Prosodic Acoustic VAD endpointing:
-        // - Pure live scroll resets ultra-fast (240 ms) so follow-up "more / up" works back-to-back seamlessly!
-        // - Earlybird-29M is already −90 ms ahead -> ultra-snappy 320 ms on complete >=4-word commands!
-        // - Generous 2200 ms on trailing connectors/fillers ("and", "of", "uh", "um") so we never cut mid-thought
-        // Complete, safe instant commands ("open YouTube", "next tab") commit after ~300 ms; other
-        // one or two word fragments keep the longer wait because they are usually unfinished.
-        var targetSilenceMs = VoiceEndpointPolicy.targetSilenceMs(
-            for: latestCommandText,
-            context: VoiceEndpointPolicy.Context(
-                usingEarlybird: usingEarlybird,
-                isSteering: isSteeringCapture,
-                isLiveDictating: isLiveDictating,
-                isPureLiveScroll: isLiveScrollingPure && liveScrolledStepCount > 0,
-                isLiveSession: AppState.shared.isLiveMode
-            )
-        )
+        var targetSilenceMs = decision.targetMs
 
         // Optional CoreML Smart Turn v3.2 prosodic end-of-turn detector (runs at most once per pause).
         if SmartTurnController.shared.isReadyForInference,
@@ -2824,7 +2833,7 @@ public final class WakeAndSTTManager {
                     self.smartTurnLastProb = prob
                     if let prob {
                         if prob < 0.30 {
-                            let baseMs = Self.recommendedSilenceMs(for: self.latestCommandText)
+                            let baseMs = self.fallbackWaitMs()
                             self.resetSilenceCommitTimer(ms: max(baseMs, 1600))
                         } else if prob >= SmartTurnController.defaultThreshold {
                             let elapsedMs = max(0, Int((CFAbsoluteTimeGetCurrent() - evalStartedAt) * 1000.0))
@@ -3252,7 +3261,7 @@ public final class WakeAndSTTManager {
 
                 // Reset fallback silence timer ONLY on non-final word changes (never while holding Push-to-Talk!)
                 if contentActuallyChanged && !effectiveFinal && !capturedViaPushToTalk {
-                    let waitMs = Self.recommendedSilenceMs(for: cmd)
+                    let waitMs = fallbackWaitMs()
                     resetSilenceCommitTimer(ms: waitMs)
                 }
             }
@@ -3596,7 +3605,7 @@ public final class WakeAndSTTManager {
 
         let waitMs: UInt64 = latestCommandText.isEmpty
             ? UInt64(max(500, VoiceLexicon.active.endpoint.emptyWakeListenMs))
-            : Self.recommendedSilenceMs(for: latestCommandText)
+            : fallbackWaitMs()
         resetSilenceCommitTimer(ms: waitMs)
     }
 
