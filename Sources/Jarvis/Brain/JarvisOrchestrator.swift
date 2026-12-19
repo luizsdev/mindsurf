@@ -1561,7 +1561,7 @@ public final class JarvisOrchestrator {
         let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
-        // Direct sleep / dormant phrases immediately put Jarvis dormant until wake word is spoken again.
+        // Direct sleep / dormant phrases immediately put Jarvis Live ended is spoken again.
         if WakeAndSTTManager.isDirectSleepCommand(trimmed, wakeWord: AppState.shared.wakeWord) {
             sleepListening()
             return
@@ -1849,12 +1849,12 @@ public final class JarvisOrchestrator {
         }
         state.hideAgentCursor()
         state.phase = .sleeping
+        WakeAndSTTManager.shared.stopListening()
         StatusPillController.shared.hide()
-        WakeAndSTTManager.shared.resetTranscriptBufferForIdle()
         state.appendLog("Emergency stop: \(reason)")
     }
 
-    /// Put Jarvis completely dormant until the wake word ("Jarvis") or manual hotkey is triggered again.
+    /// End voice capture and cancel active work.
     /// Immediately cancels active work, hides the status pill (0ms), and lets Parakeet & SCStream auto-unload.
     public func sleepListening(reason: String? = nil) {
         WakeAndSTTManager.shared.cancelPendingCloudSTT()
@@ -1887,9 +1887,9 @@ public final class JarvisOrchestrator {
         state.isSessionAwake = false
         state.hideAgentCursor()
         state.phase = .sleeping
+        WakeAndSTTManager.shared.stopListening()
         StatusPillController.shared.hide()
-        WakeAndSTTManager.shared.resetTranscriptBufferForIdle()
-        state.appendLog(reason ?? "Mollus dormant — say \"\(state.wakeWord)\" to wake")
+        state.appendLog(reason ?? "Live ended")
     }
 
     private func cancelActiveWork() {
@@ -2977,7 +2977,7 @@ public final class JarvisOrchestrator {
                         }
                         let src = outcome.isGemini ? (outcome.usedAudio ? "Gemini Dec 2 audio" : "Gemini Dec 2") : "Jev"
                         if outcome.triage.wantsSleep {
-                            sleepListening(reason: "\(src) (\(outcome.triage.latencyMs)ms, \(outcome.triage.inputTokens) tok): dormant until wake word")
+                            sleepListening(reason: "\(src) (\(outcome.triage.latencyMs)ms, \(outcome.triage.inputTokens) tok): Live ended")
                             return
                         }
                         if outcome.triage.isLikelySideChatter {
@@ -3356,7 +3356,7 @@ public final class JarvisOrchestrator {
                         let src = outcome.isGemini ? (outcome.usedAudio ? "Gemini Dec 2 audio" : "Gemini Dec 2") : "Jev"
                         if outcome.triage.wantsSleep {
                             await abortSpeculativeTriage()
-                            sleepListening(reason: "\(src) (\(outcome.triage.latencyMs)ms, \(outcome.triage.inputTokens) tok): dormant until wake word")
+                            sleepListening(reason: "\(src) (\(outcome.triage.latencyMs)ms, \(outcome.triage.inputTokens) tok): Live ended")
                             return
                         }
                         if outcome.triage.isLikelySideChatter {
@@ -3593,14 +3593,14 @@ public final class JarvisOrchestrator {
                 return
             }
 
-            // 2. User directly told Jarvis to stop listening -> go fully dormant until wake word!
+            // 2. User directly told Jarvis to stop listening -> go fully Live ended!
             if plan.sleep_listening {
                 if didStreamSay { state.dismissReply() }
                 if sessionMessages.count > prevSessionCount {
                     sessionMessages.removeLast(sessionMessages.count - prevSessionCount)
                     state.sessionTurnCount = sessionMessages.count
                 }
-                sleepListening(reason: "Mollus dormant — waiting for wake word")
+                sleepListening(reason: "Live ended")
                 return
             }
 

@@ -54,21 +54,17 @@ extension MollusTests {
         state.beginLiveSession()
         state.phase = .listening
         let widget = SkydiveStatusWidgetView(appState: state, visibility: StatusPillVisibilityState(), guideController: .shared)
-        func frame(_ value: CGFloat) -> some View {
-            ZStack(alignment: .top) {
-                widget.openMicIndicator.modifier(ListeningHandoff(progress: 1 - value, compact: true))
-                widget.expandedContent.modifier(ListeningHandoff(progress: value, compact: false))
+        func frame(_ compact: Bool) -> some View {
+            Group {
+                if compact { widget.openMicIndicator } else { widget.expandedContent }
             }
-            .frame(width: 190, height: 104, alignment: .top)
-            .padding(.top, 14)
+            .frame(width: 230, height: 76, alignment: .top)
+            .padding(.top, 12)
             .background(Color(red: 0.89, green: 0.92, blue: 0.95))
         }
-        let strip = HStack(spacing: 0) {
-            ForEach(0..<5) { i in frame(CGFloat(i) / 4) }
-        }
-        try render(strip, "handoff", 950, 118)
-        for i in 0...16 {
-            try render(frame(CGFloat(i) / 16), String(format: "pose%02d", i), 190, 118)
-        }
+        try render(frame(true), "idle", 230, 88)
+        try render(frame(false), "listening", 230, 88)
+        state.phase = .acting
+        try render(frame(false), "working", 230, 88)
     }
 }

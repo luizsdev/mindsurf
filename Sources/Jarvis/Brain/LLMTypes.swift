@@ -462,7 +462,7 @@ public struct ModelPlanResponse: Codable, Sendable {
     /// True when the user was talking to someone else or speaking hypothetically ABOUT Jarvis
     /// (e.g. "if I say stop Jarvis it stops listening") rather than giving Jarvis a command.
     public let ignore: Bool
-    /// True when the user directly told Jarvis to stop listening / go back to wake-word standby.
+    /// True when the user directly told Jarvis to stop listening or end Live.
     public let sleep_listening: Bool
     /// One short line the model writes for itself on multi-step tasks: what is done, what remains, and any
     /// value it will need later (a chosen URL, a found number). Kept in session memory through compaction.
@@ -1590,7 +1590,7 @@ public enum JarvisPrompts {
         "properties": [
             "say": ["type": "string", "description": "ONLY populate when asking a clarifying question, answering a factual question, explaining a drawing, or reporting a blocker. Keep maximally concise (1–2 crisp sentences, ≤3 lines unless asked for detail). Leave empty after completing actions!"],
             "ignore": ["type": "boolean", "description": "True ONLY for background talk or words meant for another person, never for anything said to Mollus. It erases the message from memory. If the user tells Mollus to wait or not act yet, or asks Mollus to write or do something about Mollus, keep it: ignore:false with actions:[] and done:true."],
-            "sleep_listening": ["type": "boolean", "description": "True ONLY if the user directly instructed Mollus to stop listening / go back to wake-word standby."],
+            "sleep_listening": ["type": "boolean", "description": "True ONLY if the user directly instructed Mollus to stop listening or end Live."],
             "done": ["type": "boolean", "description": "True ONLY after the user's entire request is visibly verified/completed."],
             "need_screenshot": ["type": "boolean", "description": "True to request a fresh screenshot on the next turn."],
             "progress": ["type": "string", "description": "Multi-step tasks only: one short line for your own memory. What is done, what remains, and any value you will need later (a chosen URL, a found number). Omit on single-step tasks."],

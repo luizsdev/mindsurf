@@ -46,7 +46,7 @@ public enum SimpleEffortLevel: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// The wake phrase picker: two presets plus a custom name.
+/// Compatibility with phrase preferences from earlier releases. No voice trigger uses this type.
 public enum WakePhraseChoice: Hashable, Sendable {
     case preset(String)
     case custom
@@ -320,8 +320,8 @@ public enum DiagnosticsReport {
             ("provider", state.providerChoice.rawValue),
             ("provider setup", providerSetup),
             ("effort", state.reasoningEffort.rawValue),
-            ("wake phrase words", "\(state.wakeWord.split(separator: " ").count)"),
-            ("listening", onOff(state.isWakeListeningEnabled)),
+            ("live", onOff(state.isLiveMode)),
+            ("push to talk active", onOff(state.isHoldingToTalk)),
             ("stt mode", state.sttMode.rawValue),
             ("voice reply", state.voiceReplyChoice.rawValue),
             ("voice reply engine", String(describing: DarianTTSPlayer.resolvedEngine(for: state.voiceReplyChoice))),
@@ -331,10 +331,9 @@ public enum DiagnosticsReport {
             ("voice id", onOff(state.useSpeakerVerification)),
             ("echo cancellation", onOff(state.useSpeechEnhancement)),
             ("local addressee filter", onOff(state.useLocalAddresseeFilter)),
-            ("wake word during media", onOff(state.requireWakeWordDuringMedia)),
+            ("pause live during media", onOff(state.requireWakeWordDuringMedia)),
             ("microphone", state.preferredInputDeviceUID.isEmpty ? "system default" : "pinned"),
             ("prefer built-in mic with bluetooth", onOff(state.preferBuiltInMicWithBluetooth)),
-            ("pause when locked", onOff(state.pauseListeningWhenLocked)),
             ("push to talk", state.pushToTalkTrigger.rawValue),
             ("abort hotkey", state.abortHotkey.rawValue),
             ("command bar hotkey", state.notchBarHotkey.rawValue),

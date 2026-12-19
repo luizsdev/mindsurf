@@ -344,8 +344,9 @@ public final class InputInjector: @unchecked Sendable {
             state.notchHotkey = notch
             state.abortHotkey = abort
             let wasDown = state.pttIsDown
+            let changed = state.pttTrigger != pushToTalk
             state.pttTrigger = pushToTalk
-            if pushToTalk == .off {
+            if changed || pushToTalk == .off {
                 state.pttIsDown = false
                 state.rightCmdHeld = false
                 state.rightOptionHeld = false
@@ -643,6 +644,14 @@ public final class InputInjector: @unchecked Sendable {
         }
 
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            let release = tapState.withLock { state in
+                let held = state.pttIsDown
+                state.pttIsDown = false
+                state.rightOptionHeld = false
+                state.rightCmdHeld = false
+                return held
+            }
+            if release { onPushToTalkUp?() }
             let tap = lifecycleLock.withLock { eventTap }
             if let tap {
                 CGEvent.tapEnable(tap: tap, enable: true)

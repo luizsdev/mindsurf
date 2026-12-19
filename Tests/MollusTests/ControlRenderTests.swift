@@ -22,7 +22,7 @@ extension MollusTests {
         visible.isPresented = true
         state.beginLiveSession()
         let stack = VStack(spacing: 0) {
-            NotchCommandBarView(viewModel: bar, onSubmit: { _ in }, onVoiceTap: {},
+            NotchCommandBarView(viewModel: bar, onSubmit: { _ in },
                                 onDismiss: {}, onHistoryUp: {}, onHistoryDown: {})
                 .frame(width: NotchBarLayout.barWidth + 2 * NotchBarLayout.sidePadding, height: 112)
             SkydiveStatusWidgetView(appState: state, visibility: visible, guideController: .shared)

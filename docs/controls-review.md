@@ -1,22 +1,26 @@
-# Native control review
+# Native controls in 0.1.4
 
-The visual reference is the original Benson HUD in benson-hud.png and the command bar sketch in controls.html. The macOS render in controls.png comes from the actual SwiftUI views through NSHostingView. The test places two states together for inspection. Only the native Mac app is shipped.
+![App icon](icon.png)
 
-| Element | Sketch | Native render | Decision |
-| --- | --- | --- | --- |
-| Bar | Black with rounded lower corners | Flush top and continuous 20 pt lower corners | Keep Benson's notch geometry. |
-| Input | White “Summarize this page” | Same phrase, no clipping at 456 pt | Retain native 14 pt input. |
-| Listening | Blue mark | SF Symbols waveform in blue | Use the existing symbol. |
-| Live control | Short Live button | Cyan End Live while active | State the action on the button. |
-| Microphone | No separate button in sketch | 28 pt microphone between Live and send | Keep mute accessible while Live is active. |
-| Idle | Blue dot and Live label | Dot, Live and microphone inside compact black capsule | Retain the clickable microphone affordance. |
+The same native mint cloud is used in the Mac icon, Home, the command bar, setup and the status pill. The app targets macOS. The screenshots here were rendered directly with NSHostingView.
 
-Recreate the render with the environment variable MOLLUS_RENDER_CONTROLS set to an absolute PNG output path when running scripts/swiftpm.sh test. This is an offscreen layout check. Physical notch alignment, window focus and click-through behavior still need interactive testing.
+![Live](live.png)
+![Listening](listening.png)
+![Working](working.png)
 
-## Live motion and setup
+| Area | Earlier design | Native check and change |
+| --- | --- | --- |
+| Menu | Dense permissions strip and multiple toggles | Home groups access, account and examples below the command field. |
+| Contrast | Fixed background could conflict with the system foreground | Use windowBackgroundColor and adaptive green accents. |
+| Live | 68 × 26 pt indicator | Approximately 108 × 34 pt with microphone and cloud. |
+| Listening | Separate orb appeared above the label | One capsule expands to 44 pt high. The cloud lifts with the microphone level. |
+| Working | Blue orb | Mint cloud tilts gradually. The Stop control stays to the right. |
+| Reduced motion | Moving signal | The label and controls change immediately without cloud motion. |
+| App icon | Inherited artwork | Native cloud on a deep green rounded tile at all ten macOS icon sizes. |
 
-![Live badge opening into the listening controls](listening.png)
+Generate the native snapshots and icon set from the project directory.
 
-The badge recedes and fades as the voice orb and stop control unfold from the same top anchor over a 260 ms smooth spring. The process can reverse in place. The initial presentation survives redundant state updates. The overlay keeps a stable height between Live utterances and stays empty while being dismissed. Reduce Motion bypasses the handoff and onboarding slide. The animation contains no audio or capture delay.
+    MOLLUS_RENDER_UI="$PWD/build/green" MOLLUS_RENDER_CONTROLS="$PWD/build/green-controls.png" ./scripts/swiftpm.sh test
+    iconutil -c icns build/green/Mollus.iconset -o Resources/AppIcon.icns
 
-The first render showed the waveform over the badge lettering halfway through. The revised badge fades within the first quarter of travel. The strip samples the actual view modifiers at equal progress increments. It does not measure display refresh or the spring’s timing. The local review folder contains 17 individual poses and renders of the five setup steps and four settings sections. Visual tests bypass launch, device and credential refresh hooks.
+The screenshots verify layout. Physical-key capture, panel placement on a real notch and transition smoothness require interactive use.

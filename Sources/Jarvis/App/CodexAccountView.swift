@@ -8,9 +8,9 @@ struct CodexAccountView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Label("ChatGPT plan", systemImage: "person.crop.circle")
+            Label("ChatGPT through Codex", systemImage: "person.crop.circle")
                 .font(.headline)
-            Text("Codex sends commands, app context and any required screenshots to OpenAI. Uses your plan limits and the CLI’s default model. No API key needed.")
+            Text("Use your ChatGPT sign-in without an API key. Codex sends requests, app context and any needed screenshots to OpenAI. Your plan limits and Codex model apply.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -43,7 +43,7 @@ struct CodexAccountView: View {
                     .disabled(checking)
                 }
             }
-            Text(status.isEmpty ? (state.codexEnabled ? "Enabled on this Mac" : "First time? Run codex login in Terminal.") : status)
+            Text(status.isEmpty ? (state.codexEnabled ? "Enabled on this Mac" : "First time? Sign in to Codex with ChatGPT using “codex login” in Terminal.") : status)
                 .font(.caption).foregroundStyle(.secondary)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)

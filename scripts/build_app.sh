@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="Mollus"
 SWIFT_EXEC_NAME="Mollus"
-OUTPUT_DIR="${MOLLUS_OUTPUT_DIR:-$ROOT_DIR/build/0.1.3}"
+OUTPUT_DIR="${MOLLUS_OUTPUT_DIR:-$ROOT_DIR/build/0.1.4}"
 mkdir -p "$OUTPUT_DIR"
 APP_DIR="$OUTPUT_DIR/$APP_NAME.app"
 if [[ -e "$APP_DIR" ]]; then
@@ -20,8 +20,8 @@ if [[ -z "${RAW_VERSION}" && "${GITHUB_REF_NAME:-}" == v[0-9]* ]]; then
   RAW_VERSION="${GITHUB_REF_NAME#v}"
 fi
 BUNDLE_SHORT_VERSION="${RAW_VERSION#v}"
-BUNDLE_SHORT_VERSION="${BUNDLE_SHORT_VERSION:-0.1.3}"
-BUNDLE_VERSION="${2:-${MOLLUS_BUILD_NUMBER:-${GITHUB_RUN_NUMBER:-4}}}"
+BUNDLE_SHORT_VERSION="${BUNDLE_SHORT_VERSION:-0.1.4}"
+BUNDLE_VERSION="${2:-${MOLLUS_BUILD_NUMBER:-${GITHUB_RUN_NUMBER:-5}}}"
 
 echo "Building ${APP_NAME} ${BUNDLE_SHORT_VERSION} (${BUNDLE_VERSION}) (release, Apple Silicon)..."
 cd "${ROOT_DIR}"
@@ -112,9 +112,9 @@ cat > "${CONTENTS_DIR}/Info.plist" << EOF
   <key>LSUIElement</key>
   <true/>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Mollus listens for your wake word and voice commands.</string>
+  <string>Mollus uses the microphone for Live, push-to-talk and optional Voice ID setup.</string>
   <key>NSSpeechRecognitionUsageDescription</key>
-  <string>Mollus uses on-device speech recognition for wake word and command transcription.</string>
+  <string>Mollus uses on-device speech recognition for voice command transcription.</string>
   <key>NSAppleEventsUsageDescription</key>
   <string>Mollus uses AppleScript to control macOS apps and reuse browser tabs quickly without clicking.</string>
   <key>NSScreenCaptureUsageDescription</key>

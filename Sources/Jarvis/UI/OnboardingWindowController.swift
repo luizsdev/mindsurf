@@ -185,80 +185,6 @@ private enum OnboardingPreviewStage: Equatable {
     case idle, listening, thinking, opening, replied
 }
 
-// MARK: - Orb
-
-private struct MollusOnboardingOrb: View {
-    var size: CGFloat = 84
-    var isComplete: Bool = false
-    var isDark: Bool = true
-
-    @State private var orbitAngle: Double = 0
-    @State private var breathe: CGFloat = 1.0
-
-    private let outer = Color(red: 0.34, green: 0.72, blue: 1.0)
-    private let core = Color(red: 0.14, green: 0.49, blue: 0.96)
-    private let rim = Color(red: 0.84, green: 0.94, blue: 1.0)
-
-    var body: some View {
-        let scale = size / 84.0
-        ZStack {
-            Circle()
-                .fill(outer.opacity(isDark ? 0.16 : 0.08))
-                .frame(width: 90 * scale, height: 90 * scale)
-                .blur(radius: 16 * scale)
-
-            ZStack {
-                ForEach(0..<5, id: \.self) { i in
-                    let angle = Double(i) * 72.0 + orbitAngle
-                    let rad = angle * .pi / 180.0
-                    Circle()
-                        .fill(
-                            RadialGradient(
-                                colors: [rim.opacity(0.90), outer.opacity(0.84), core.opacity(0.74)],
-                                center: .center,
-                                startRadius: 3 * scale,
-                                endRadius: 28 * scale
-                            )
-                        )
-                        .frame(width: 42 * scale, height: 42 * scale)
-                        .offset(x: CGFloat(cos(rad)) * 10.5 * scale, y: CGFloat(sin(rad)) * 10.5 * scale)
-                }
-
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [rim.opacity(0.95), outer.opacity(0.92), core],
-                            center: .topLeading,
-                            startRadius: 4 * scale,
-                            endRadius: 38 * scale
-                        )
-                    )
-                    .frame(width: 54 * scale, height: 54 * scale)
-            }
-            .scaleEffect(breathe)
-            .shadow(color: core.opacity(isDark ? 0.30 : 0.22), radius: 14 * scale, y: 5 * scale)
-
-            Image(systemName: isComplete ? "checkmark" : "cursorarrow")
-                .font(.system(size: (isComplete ? 22 : 19) * scale, weight: .semibold))
-                .foregroundStyle(Color.white.opacity(0.96))
-                .shadow(color: Color.black.opacity(0.16), radius: 2, y: 1)
-                .contentTransition(.symbolEffect(.replace))
-        }
-        .frame(width: size, height: size)
-        .onAppear {
-            // Honor Reduce Motion (HIG "Motion"): the perpetual orbit/breathe loop is
-            // decorative and must not run when the user prefers reduced motion.
-            guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-            withAnimation(.linear(duration: 12.0).repeatForever(autoreverses: false)) {
-                orbitAngle = 360
-            }
-            withAnimation(.easeInOut(duration: 2.2).repeatForever(autoreverses: true)) {
-                breathe = 1.045
-            }
-        }
-    }
-}
-
 // MARK: - Root View
 
 struct OnboardingRootView: View {
@@ -473,7 +399,7 @@ struct OnboardingRootView: View {
         VStack(spacing: 0) {
             Spacer()
 
-            MollusOnboardingOrb(size: 96, isComplete: false, isDark: isDark)
+            MollusCloud(size: 96)
                 .padding(.bottom, 24)
 
             Text("Meet Mollus")
@@ -481,7 +407,7 @@ struct OnboardingRootView: View {
                 .tracking(-0.5)
                 .foregroundStyle(p.textPrimary)
 
-            Text("Control your Mac by voice. Start Live to keep\ntalking without repeating a wake word.")
+            Text("Hold your shortcut to speak once.\nStart Live for hands-free conversation.")
                 .font(.system(size: 14))
                 .foregroundStyle(p.textSecondary)
                 .multilineTextAlignment(.center)
@@ -493,7 +419,7 @@ struct OnboardingRootView: View {
                 if previewStage == .idle {
                     HStack(spacing: 7) {
                         Image(systemName: "waveform")
-                            .foregroundStyle(Color.blue)
+                            .foregroundStyle(Color.mint)
                         Text("“Open Notes”")
                             .font(.system(size: 13, weight: .medium))
                     }
@@ -566,7 +492,7 @@ struct OnboardingRootView: View {
                 )
                 .shadow(color: Color.black.opacity(isDark ? 0.45 : 0.16), radius: 10, y: 4)
 
-                Text(previewStage == .listening ? "\"Mollus, open Notes\"" : "Handled locally")
+                Text(previewStage == .listening ? "\"Open Notes\"" : "Handled locally")
                     .font(.system(size: 11.5))
                     .foregroundStyle(p.textTertiary)
             }
@@ -884,7 +810,7 @@ struct OnboardingRootView: View {
                 permissionRow(
                     icon: "mic.fill",
                     title: "Microphone",
-                    detail: "Hear your wake word and voice commands",
+                    detail: "Use Live or hold your talk shortcut",
                     granted: appState.permissions.microphone,
                     onAllow: { requestMicPermission() }
                 )
@@ -966,11 +892,7 @@ struct OnboardingRootView: View {
         if appState.permissions.accessibility {
             InputInjector.shared.startHardwareMonitor()
         }
-        let canEarlybird = EarlybirdLocalSTT.isAvailableOnDisk() && appState.sttMode.usesEarlybirdTriggerWhenAvailable
-        if appState.permissions.microphone && (appState.permissions.speechRecognition || canEarlybird)
-            && appState.isWakeListeningEnabled && !WakeAndSTTManager.shared.isRunning {
-            WakeAndSTTManager.shared.startListening()
-        }
+
     }
 
     // MARK: - Step 3: Voice (required offline voice pack so every user gets accurate voice from command #1)
@@ -1031,7 +953,7 @@ struct OnboardingRootView: View {
                     .buttonStyle(.plain)
                     .disabled(isVoicePackBusy)
 
-                    wakePhraseRow
+                    PushToTalkKeyMenu(trigger: $appState.pushToTalkTrigger)
 
                     optionalVoiceSafetySection
 
@@ -1200,48 +1122,6 @@ struct OnboardingRootView: View {
     }
 
     /// "Hey Mollus" is harder to trigger by accident than the name alone.
-    private var wakePhraseRow: some View {
-        let presets = VoiceLexicon.active.wake.selectablePhrases
-        let current = WakePhraseChoice.from(wakeWord: appState.wakeWord, presets: presets)
-        return HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Wake phrase")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(p.textPrimary)
-                Text("\"Hey Mollus\" is harder to trigger by accident")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(p.textSecondary)
-            }
-            Spacer(minLength: 8)
-            HStack(spacing: 3) {
-                ForEach(presets, id: \.self) { preset in
-                    let selected = current == .preset(preset)
-                    Button {
-                        appState.wakeWord = preset
-                    } label: {
-                        Text(WakePhraseChoice.displayName(forPreset: preset))
-                            .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
-                            .foregroundStyle(selected ? p.segmentSelectedFg : p.textSecondary)
-                            .padding(.horizontal, 10)
-                            .frame(height: 26)
-                            .background(Capsule().fill(selected ? p.segmentSelectedBg : Color.clear))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                }
-            }
-            .padding(3)
-            .background(Capsule().fill(p.segmentTrack))
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(p.surface)
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(p.border, lineWidth: 0.8))
-        )
-    }
-
     /// Voice ID and echo cancellation are Beta and stay off unless chosen here or in Settings.
     private var optionalVoiceSafetySection: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -1422,7 +1302,7 @@ struct OnboardingRootView: View {
 
     private var doneStep: some View {
         VStack(spacing: 0) {
-            MollusOnboardingOrb(size: 62, isComplete: true, isDark: isDark)
+            MollusCloud(size: 62)
                 .padding(.top, 10)
                 .padding(.bottom, 12)
 
@@ -1440,8 +1320,8 @@ struct OnboardingRootView: View {
             VStack(spacing: 7) {
                 tipRow(
                     icon: "waveform",
-                    headline: "\"\(WakePhraseChoice.displayName(forPreset: appState.wakeWord.lowercased())), open YouTube\"",
-                    detail: "Say it once, then keep talking naturally"
+                    headline: "\"Open YouTube\"",
+                    detail: "Hold your talk shortcut or start Live"
                 )
                 tipRow(
                     icon: "cursorarrow.rays",

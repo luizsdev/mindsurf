@@ -174,7 +174,7 @@ private final class CodexTransport {
         let fd = input.fileHandleForWriting.fileDescriptor
         _ = fcntl(fd, F_SETNOSIGPIPE, 1)
         _ = fcntl(fd, F_SETFL, O_NONBLOCK)
-        _ = try request("initialize", ["clientInfo": ["name": "mollus", "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.3"],
+        _ = try request("initialize", ["clientInfo": ["name": "mollus", "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.4"],
                                       "capabilities": ["experimentalApi": true]], limit)
         try send(["method": "initialized"], limit)
         let response = try request("account/read", ["refreshToken": false], limit)

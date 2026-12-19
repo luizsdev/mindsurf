@@ -94,6 +94,11 @@ public enum PushToTalkTrigger: String, CaseIterable, Identifiable, Codable, Send
     case rightOption = "rightOption"
     case fnKey = "fnKey"
 
+    /// An explicit Off preference survives upgrades. New installs use the right Option key.
+    static func savedChoice(_ raw: String?) -> Self {
+        raw.flatMap(Self.init(rawValue:)) ?? .rightOption
+    }
+
     public var id: String { rawValue }
 
     public var displayName: String {
@@ -445,8 +450,10 @@ public final class AppState: ObservableObject {
     // Deliberately never persisted. Only an explicit user gesture starts Live.
     @Published private(set) var isLiveMode = false
 
+    @Published var isHoldingToTalk = false
+
     var canStartLive: Bool {
-        isWakeListeningEnabled && permissions.microphone && !isListeningPausedForLock
+        !isHoldingToTalk && permissions.microphone && !isListeningPausedForLock
             && micFailureNote == nil && phase != .confirming
     }
 
@@ -461,13 +468,6 @@ public final class AppState: ObservableObject {
         didSet {
             if !isSessionAwake, isLiveMode { isLiveMode = false }
             if !isSessionAwake, openSessionDeadline != nil { openSessionDeadline = nil }
-        }
-    }
-    /// The master listening switch. Persisted, so turning it off survives a relaunch or login.
-    @Published public var isWakeListeningEnabled: Bool {
-        didSet {
-            UserDefaults.standard.set(isWakeListeningEnabled, forKey: "jarvis.wakeListeningEnabled")
-            if !isWakeListeningEnabled { isSessionAwake = false }
         }
     }
     /// When the open-mic window (follow-ups without the wake word) closes on its own; nil while dormant.
@@ -641,9 +641,8 @@ public final class AppState: ObservableObject {
     @Published public var reasoningEffort: ReasoningEffortLevel {
         didSet { UserDefaults.standard.set(reasoningEffort.rawValue, forKey: "jarvis.reasoningEffort") }
     }
-    @Published public var wakeWord: String {
-        didSet { UserDefaults.standard.set(wakeWord, forKey: "jarvis.wakeWord") }
-    }
+    // Assistant name for prompts and legacy transcript utilities only.
+    public let wakeWord = "mollus"
     @Published public var enableChimes: Bool {
         didSet { UserDefaults.standard.set(enableChimes, forKey: "jarvis.enableChimes") }
     }
@@ -839,11 +838,9 @@ public final class AppState: ObservableObject {
 
     private init() {
         let defaults = UserDefaults.standard
-        self.isWakeListeningEnabled = defaults.object(forKey: "jarvis.wakeListeningEnabled") as? Bool ?? true
         let savedProvider = LLMProviderChoice(rawValue: defaults.string(forKey: "jarvis.providerChoice") ?? "")
         self.providerChoice = (savedProvider == nil || savedProvider == .auto) ? .anthropic : savedProvider!
         self.reasoningEffort = ReasoningEffortLevel(rawValue: defaults.string(forKey: "jarvis.reasoningEffort") ?? "") ?? .lowest
-        self.wakeWord = defaults.string(forKey: "jarvis.wakeWord") ?? "mollus"
         self.enableChimes = defaults.object(forKey: "jarvis.enableChimes") as? Bool ?? true
         self.voiceReplyChoice = DarianVoiceChoice(rawValue: defaults.string(forKey: "jarvis.voiceReplyChoice") ?? "") ?? .off
         let earlybirdAvail = EarlybirdLocalSTT.isAvailableOnDisk()
@@ -871,7 +868,7 @@ public final class AppState: ObservableObject {
         self.useOpenAIWebSocket = defaults.object(forKey: "jarvis.useOpenAIWebSocket") as? Bool ?? false
         self.useSpeakerVerification = defaults.object(forKey: "jarvis.useSpeakerVerification") as? Bool ?? false
         self.useSpeechEnhancement = defaults.object(forKey: "jarvis.useSpeechEnhancement") as? Bool ?? false
-        self.pushToTalkTrigger = PushToTalkTrigger(rawValue: defaults.string(forKey: "jarvis.pushToTalkTrigger") ?? "") ?? .off
+        self.pushToTalkTrigger = PushToTalkTrigger.savedChoice(defaults.string(forKey: "jarvis.pushToTalkTrigger"))
         self.pushToTalkMode = PushToTalkMode(rawValue: defaults.string(forKey: "jarvis.pushToTalkMode") ?? "") ?? .command
         self.enableSystemAudioEar = defaults.object(forKey: "jarvis.enableSystemAudioEar") as? Bool ?? false
         let savedAudioBuf = defaults.integer(forKey: "jarvis.systemAudioBufferSeconds")

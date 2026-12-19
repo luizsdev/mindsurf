@@ -10,7 +10,7 @@ public enum JarvisMCPServer {
     public static let protocolVersion = "2024-11-05"
     public static let serverName = "mollus-macos"
     /// Used when the binary runs outside the app bundle (for example `swift run`), where there is no Info.plist.
-    public static let fallbackServerVersion = "0.1.3"
+    public static let fallbackServerVersion = "0.1.4"
     /// The app's own version, so MCP clients always see the release they are talking to.
     public static let serverVersion: String = resolveServerVersion(
         bundleVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String

@@ -3,7 +3,7 @@
 Run from the Mollus checkout. The first two commands work without microphone access. The audio pass uses the system voice to synthesize WAV files, runs Earlybird locally and removes its temporary files. No API key is needed.
 
 ```zsh
-app=build/0.1.3/Mollus.app/Contents/MacOS/Mollus
+app=build/0.1.4/Mollus.app/Contents/MacOS/Mollus
 "$app" --voice-regression --live
 "$app" --voice-regression --live --audio --earlybird Resources/Earlybird --min-audio-recall 1 --max-audio-false-wakes 0
 python3 scripts/bench_wake.py ../benson
@@ -11,9 +11,11 @@ python3 scripts/bench_wake.py .
 python3 scripts/latency.py
 ```
 
-The last command summarizes the existing stage-timings.jsonl file by input source. Times are cumulative since speech ended or Return was pressed. Open sessions and Live share the open category. A missing stage is omitted instead of counted as zero. For a useful comparison, use the same microphone, provider, speech mode and command mix. Separate local actions from requests requiring model output.
+The last command summarizes the existing stage-timings.jsonl file by input source. Times are cumulative since speech ended or Return was pressed. Live and push-to-talk are reported separately. Old open rows may include Live. A missing stage is omitted instead of counted as zero. For a useful comparison, use the same microphone, provider, speech mode and command mix. Separate local actions from requests requiring model output.
 
 ## Local results
+
+The wake matcher and wake corpus below are legacy regression checks. The application no longer listens for names. See [Live latency](live-latency.md) for the current speech benchmarks.
 
 | Check | Result | Interpretation |
 | --- | --- | --- |

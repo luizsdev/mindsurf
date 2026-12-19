@@ -1,4 +1,9 @@
-# Mollus for Mac
+# Current direction
+
+Explicit Live and push-to-talk only, with typed input. Use the native mint cloud and the compact green controls in docs/controls-review.md. Measure speech changes with scripts/bench_live.sh.
+
+## Original plan through 0.1.3
+
 
 Build on Benson 9d8bb4e. Port Freefall 67d3757 ideas into native Swift. Keep the two checkouts untouched. Use the existing compact HUD and pointer, SF Symbols, white labels on black, blue waveform accents and 28 pt controls. See docs/controls.html.
 

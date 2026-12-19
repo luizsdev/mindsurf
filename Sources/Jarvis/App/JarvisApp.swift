@@ -16,7 +16,6 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
     private var appBeforePopover: NSRunningApplication?
     private var parakeetUnloadTask: Task<Void, Never>?
     private var lockObservers: [NSObjectProtocol] = []
-    private var wasListeningBeforeLock = false
     private var unlockResumeRetryTask: Task<Void, Never>?
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
@@ -112,9 +111,11 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
         OpenAIClient.shared.useWebSocketMode = state.useOpenAIWebSocket
 
         Task {
-            // Skips Speech Recognition prompt when Earlybird is on disk (.earlybird/.parakeet)
-            // and starts listening once required audio permissions are granted.
-            _ = await WakeAndSTTManager.shared.requestPermissions()
+            // Loading recognition weights does not allocate an input graph or install a tap.
+            if state.pushToTalkTrigger != .off && state.sttMode.usesEarlybirdTriggerWhenAvailable {
+                EarlybirdLocalSTT.shared.warmLoadIfAvailable()
+            }
+            WakeAndSTTManager.shared.refreshPermissionStatus()
             state.permissions.accessibility = AccessibilityEngine.shared.isTrusted(prompt: false)
             state.permissions.screenRecording = ScreenVisionEngine.shared.hasScreenRecordingPermission()
             state.refreshMemoryUsage()
@@ -156,7 +157,7 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
         }
 
         state.$phase
-            .combineLatest(state.$isWakeListeningEnabled, state.$isSessionAwake, state.$activeWatcherSummary)
+            .combineLatest(state.$isHoldingToTalk, state.$isLiveMode, state.$activeWatcherSummary)
             .receive(on: RunLoop.main)
             .sink { [weak self] _, _, _, _ in
                 self?.refreshMenuBarAppearance()
@@ -592,7 +593,7 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
                 symbolName = "eye.circle.fill"
             } else if state.micFailureNote != nil {
                 symbolName = "mic.slash.circle.fill"
-            } else if !state.isWakeListeningEnabled || state.isListeningPausedForLock {
+            } else if !state.isLiveMode || state.isListeningPausedForLock {
                 symbolName = "waveform.slash"
             } else {
                 symbolName = state.isSessionAwake ? "waveform.circle.fill" : "waveform.circle"
@@ -622,7 +623,7 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
                 ? (state.parakeetStatusNote.isEmpty ? "Downloading the voice pack" : state.parakeetStatusNote)
                 : nil
         )
-        button.setAccessibilityLabel(Self.menuBarAccessibilityLabel(phase: state.phase, listening: state.isWakeListeningEnabled))
+        button.setAccessibilityLabel(Self.menuBarAccessibilityLabel(phase: state.phase, listening: state.isLiveMode || state.isHoldingToTalk))
     }
 
     /// Tooltip lines for the menu-bar item, most urgent first. Nil when there is nothing to say.
@@ -647,7 +648,7 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
         if pausedForLock {
             lines.append("Listening is paused while the Mac is locked or asleep")
         } else if openMicActive {
-            lines.append("Listening for follow-ups without the wake word")
+            lines.append("Live is listening for your next command")
         }
         // An old error is history, not status: show it for an hour.
         if let lastError, !lastError.isEmpty, let at = lastErrorAt, now.timeIntervalSince(at) < 3_600 {
@@ -732,15 +733,9 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
         unlockResumeRetryTask?.cancel()
         unlockResumeRetryTask = nil
         let state = AppState.shared
-        guard state.pauseListeningWhenLocked || state.isLiveMode, !state.isListeningPausedForLock else { return }
-        wasListeningBeforeLock = WakeAndSTTManager.shared.isRunning
+        guard !state.isListeningPausedForLock else { return }
         state.isListeningPausedForLock = true
-        if state.isSessionAwake {
-            state.isSessionAwake = false
-        }
-        if wasListeningBeforeLock {
-            WakeAndSTTManager.shared.stopListening()
-        }
+        WakeAndSTTManager.shared.stopListening()
         state.appendLog("Listening paused (\(reason))")
     }
 
@@ -781,11 +776,7 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
         let state = AppState.shared
         guard state.isListeningPausedForLock else { return }
         state.isListeningPausedForLock = false
-        if wasListeningBeforeLock && state.isWakeListeningEnabled && !WakeAndSTTManager.shared.isRunning {
-            WakeAndSTTManager.shared.startListening()
-        }
-        wasListeningBeforeLock = false
-        state.appendLog("Listening resumed")
+        state.appendLog("Mac unlocked. Voice input stays off until you start it.")
     }
 
     /// True while the login window owns the screen (locked, or at the fast-user-switching screen).

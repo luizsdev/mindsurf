@@ -654,7 +654,7 @@ public final class HUDOverlayController {
             let openMicActive = StatusPillController.showsOpenMicIndicator(
                 phase: appState.phase,
                 isSessionAwake: appState.isSessionAwake,
-                isListeningEnabled: appState.isWakeListeningEnabled,
+                isListeningEnabled: appState.isLiveMode,
                 isPausedForLock: appState.isListeningPausedForLock,
                 hasOtherPillContent: StatusPillController.hasBlockingPillContent(
                     phase: appState.phase,

@@ -2,7 +2,7 @@ Mollus for macOS
 
 Based on Benson, Copyright (c) 2026 Kenvero, MIT.
 https://github.com/kenveroworks/benson/tree/9d8bb4eaaa78f5383149c2489ba1525a64429029
-The app code, tests, scripts, app icon, voice resources and original HUD reference
+The app code, tests, scripts, voice resources and original HUD reference
 were adapted from this snapshot. The original MIT notice is in LICENSE in the
 repository and Benson-MIT.txt in the application.
 

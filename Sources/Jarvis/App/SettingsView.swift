@@ -5,6 +5,118 @@ import ServiceManagement
 import Speech
 import SwiftUI
 
+/// Shared by the popover and the setup wizard. The square shell has its
+/// own palette. The primary action always uses dark text over mint.
+enum MollusPanel {
+    static let mint = Color(red: 0.50, green: 0.92, blue: 0.72)
+    static let graphite = Color(red: 0.123, green: 0.123, blue: 0.134)
+    static let ink = Color(red: 0.10, green: 0.077, blue: 0.073)
+    static let rowHeight: CGFloat = 50
+    static let radius: CGFloat = 12
+}
+
+struct PushToTalkKeyMenu: View {
+    @Binding var trigger: PushToTalkTrigger
+
+    var body: some View {
+        Menu {
+            Picker("Push to talk", selection: $trigger) {
+                ForEach(PushToTalkTrigger.allCases) { item in
+                    Text(item.displayName).tag(item)
+                }
+            }.pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 6) {
+                Text(trigger == .off ? "Off" : "Hold \(trigger.displayName)")
+                    .font(.system(size: 13, weight: .medium))
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 29)
+            .background(.primary.opacity(0.075), in: RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(.primary.opacity(0.16), lineWidth: 0.75))
+        }
+        .menuIndicator(.hidden)
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .accessibilityLabel("Push to talk shortcut")
+        .accessibilityValue(trigger.displayName)
+        .help("Choose a key to hold while speaking")
+    }
+}
+
+private extension View {
+    func mollusPanelSurface() -> some View {
+        let shape = RoundedRectangle(cornerRadius: MollusPanel.radius, style: .continuous)
+        return background(Color.primary.opacity(0.045), in: shape)
+            .overlay(shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.8))
+    }
+}
+
+@MainActor
+enum MollusAccess {
+    /// Refreshing permission state must never start a recording. Only the
+    /// Live button, push-to-talk key or explicit enrollment may do that.
+    static func refresh(_ state: AppState) {
+        var access = state.permissions
+        access.microphone = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        access.speechRecognition = SFSpeechRecognizer.authorizationStatus() == .authorized
+        access.accessibility = AccessibilityEngine.shared.isTrusted(prompt: false)
+        access.screenRecording = ScreenVisionEngine.shared.hasScreenRecordingPermission()
+        if access.accessibility { InputInjector.shared.startHardwareMonitor() }
+        access.inputMonitoring = InputInjector.tapShortcutsWork(
+            health: InputInjector.shared.eventTapHealth,
+            hasListenAccess: InputInjector.hasInputMonitoringAccess(),
+            hasAccessibility: access.accessibility
+        )
+        guard access != state.permissions else { return }
+        if access.microphone && !state.permissions.microphone { state.micFailureNote = nil }
+        state.permissions = access
+    }
+
+    enum Permission: String {
+        case microphone = "Microphone"
+        case speech = "SpeechRecognition"
+        case shortcuts = "ListenEvent"
+        case accessibility = "Accessibility"
+        case screen = "ScreenCapture"
+    }
+
+    static func request(_ permission: Permission, for state: AppState) {
+        switch permission {
+        case .microphone:
+            if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+                Task { @MainActor in
+                    _ = await WakeAndSTTManager.shared.requestPermissions()
+                    refresh(state)
+                }
+                return
+            }
+        case .speech:
+            if SFSpeechRecognizer.authorizationStatus() == .notDetermined {
+                Task { @MainActor in
+                    _ = await WakeAndSTTManager.shared.requestSpeechPermission()
+                    refresh(state)
+                }
+                return
+            }
+        case .shortcuts:
+            InputInjector.requestInputMonitoringAccess()
+            InputInjector.shared.startHardwareMonitor()
+        case .accessibility:
+            _ = AccessibilityEngine.shared.isTrusted(prompt: true)
+        case .screen:
+            _ = ScreenVisionEngine.shared.requestScreenRecordingPermission()
+        }
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(permission.rawValue)") {
+            NSWorkspace.shared.open(url)
+        }
+        refresh(state)
+    }
+}
+
 public struct SettingsView: View {
     @ObservedObject var appState: AppState
     private let onOpenNotchBar: (() -> Void)?
@@ -13,7 +125,7 @@ public struct SettingsView: View {
 
     private enum FocusField: Hashable {
         case anthropicKey, openAIKey, openRouterKey, customBaseURL, customModelID, customKey, jevKey, geminiDecisionKey, groqKey
-        case wakeWord, manualCommand, newBlockedApp, cdpPort
+        case manualCommand, newBlockedApp, cdpPort
     }
 
     @FocusState private var focusedField: FocusField?
@@ -30,7 +142,7 @@ public struct SettingsView: View {
     @State private var mcpCopiedNote: Bool = false
     @State private var manualCommand: String = ""
     enum Section: String, CaseIterable {
-        case home = "Home", model = "Model", voice = "Voice", advanced = "Advanced"
+        case home = "Home", model = "Account", voice = "Voice", advanced = "More"
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -53,8 +165,9 @@ public struct SettingsView: View {
     @State private var showThingsToTry: Bool = false
     @State private var diagnosticsCopiedNote: Bool = false
     @State private var inputDevices: [AudioInputDeviceInfo] = []
-    @State private var showCustomWakeField: Bool = false
-    @State private var customWakeWordDraft: String = ""
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var showPermissions = false
+    @State private var showActivity = false
     @State private var permissionRepairNote: String = ""
 
     public init(
@@ -69,7 +182,7 @@ public struct SettingsView: View {
         self.onQuit = onQuit
     }
 
-    private var isSetupNeeded: Bool {
+    private var needsAccount: Bool {
         JarvisAppDelegate.needsSetup(
             providerChoice: appState.providerChoice,
             codexEnabled: appState.codexEnabled,
@@ -79,8 +192,7 @@ public struct SettingsView: View {
             hasOpenRouterKey: appState.hasOpenRouterKey,
             customBaseURL: appState.customBaseURL,
             customModelID: appState.customModelID,
-            hasAccessibility: appState.permissions.accessibility,
-            hasScreenRecording: appState.permissions.screenRecording
+            hasAccessibility: true, hasScreenRecording: true
         )
     }
 
@@ -99,16 +211,15 @@ public struct SettingsView: View {
                 : SpeakerVerifierController.shared.pendingEnrollmentCount(deviceID: SpeakerVerifierController.currentDefaultInputDeviceUID())
             appState.isEnhancerModelInstalled = SpeechEnhancerController.isModelCachedOnDisk()
             ParakeetLocalSTT.shared.refreshInstallState()
-            appState.refreshMemoryUsage()
             launchAtLogin = (SMAppService.mainApp.status == .enabled)
-            inputDevices = AudioInputDevices.availableInputs()
             refreshPermissions()
             dismissFocus()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            refreshPermissions()
+            if PopoverMetricsState.shared.isVisible || showPermissions { refreshPermissions() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .mollusSettingsPopoverClosed)) { _ in
+            showPermissions = false
             cancelPendingKeyVerification()
             openAIInput = ""
             openRouterInput = ""
@@ -129,65 +240,73 @@ public struct SettingsView: View {
 
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
-                if !appState.permissions.microphone || !appState.permissions.accessibility
-                    || !appState.permissions.screenRecording || !appState.permissions.inputMonitoring {
+                if !Task.isCancelled && needsPermissions && (showPermissions || PopoverMetricsState.shared.isVisible) {
                     refreshPermissions()
                 }
             }
         }
     }
 
-    // Keep the mic switch and navigation visible even deep in the audio settings.
+    // Fixed navigation keeps Live and the Account tab one click away.
     var settingsContent: some View {
         VStack(spacing: 0) {
             headerRow
-                .padding(.horizontal, 17)
-                .padding(.top, 16)
-            Picker("Settings", selection: $section) {
-                ForEach(Section.allCases, id: \.self) { page in
-                    Text(page.rawValue).tag(page)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 13)
-            .onChange(of: section) { _, _ in dismissFocus() }
-            Divider()
+                .padding(.horizontal, 21)
+                .padding(.vertical, 17)
+            navigation
+                .padding(.horizontal, 18)
             ScrollView {
                 pageContent(section)
-                    .padding(16)
+                    .padding(18)
                     .background(Color.clear.contentShape(Rectangle()).onTapGesture { dismissFocus() })
             }
             .id(section)
             .transition(.opacity)
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: section)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: section)
+    }
+
+    private var navigation: some View {
+        HStack(spacing: 2) {
+            ForEach(Section.allCases, id: \.self) { page in
+                let selected = page == section
+                Button {
+                    section = page
+                } label: {
+                    Text(page.rawValue)
+                        .font(.system(size: 14, weight: selected ? .semibold : .medium))
+                        .foregroundStyle(Color.primary.opacity(selected ? 1 : 0.70))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 30)
+                        .background(MollusPanel.mint.opacity(selected ? (colorScheme == .dark ? 0.25 : 0.45) : 0),
+                                    in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.9))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Settings")
+        .onChange(of: section) { _, _ in dismissFocus() }
     }
 
     func pageContent(_ page: Section) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             switch page {
             case .home:
                 listeningStatusBanner
-                liveControls
-                stalePermissionCard
-                sessionBar
-                Button { section = .model } label: {
-                    HStack(spacing: 9) {
-                        Image(systemName: "person.crop.circle").foregroundStyle(.secondary)
-                        Text("Model & account").fontWeight(.medium)
-                        Spacer()
-                        Text(appState.providerChoice.displayName).foregroundStyle(.secondary)
-                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                    }
-                    .contentShape(Rectangle())
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
+                voiceControls
+                commandField
+                shortcuts
+                keyboardHints
+                if appState.sessionTurnCount > 0 || !appState.drawings.isEmpty || appState.activeWatcherSummary != nil {
+                    sessionBar
                 }
-                .buttonStyle(.plain)
-                permissionsAndTestCard(prominentDemo: isSetupNeeded)
-                thingsToTryCard
             case .model:
                 apiCard
             case .voice:
@@ -199,142 +318,183 @@ public struct SettingsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private var micStatus: String {
+        if appState.isSpeakerEnrollingPhrase { return "Recording voice sample" }
+        if appState.isLiveMode {
+            return appState.isOpenMicHeldForMedia ? "Live paused" : "Live"
+        }
+        return appState.isHoldingToTalk ? "Listening" : "Mic off"
+    }
+
+    private var headerRow: some View {
+        HStack(spacing: 12) {
+            MollusCloud(size: 46)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Mollus")
+                    .font(.system(size: 22, weight: .semibold))
+                    .tracking(-0.25)
+                Text(micStatus)
+                    .font(.system(size: 12))
+                    .foregroundStyle(appState.isLiveMode ? accent : Color.primary.opacity(0.65))
+                    .contentTransition(.opacity)
+            }
+            Spacer()
+            if section != .home && appState.isLiveMode {
+                Button("End Live") { WakeAndSTTManager.shared.toggleLiveMode() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+            Menu {
+                if let onOpenNotchBar {
+                    Button("Open command bar  \(appState.notchBarHotkey.displayName)", action: onOpenNotchBar)
+                }
+                Button("New session") { JarvisOrchestrator.shared.clearSession(showConfirmation: true) }
+                if let onRerunSetup { Button("Run setup again", action: onRerunSetup) }
+                Divider()
+                Button("Quit Mollus") {
+                    if let onQuit { onQuit() }
+                    else {
+                        WakeAndSTTManager.shared.stopListening()
+                        appState.flushLogsNow()
+                        NSApplication.shared.terminate(nil)
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 15, weight: .bold))
+                    .frame(width: 34, height: 34)
+                    .background(Color.primary.opacity(0.065), in: Circle())
+                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.15), lineWidth: 0.9))
+                    .contentShape(Circle())
+            }
+            .menuIndicator(.hidden)
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .accessibilityLabel("Mollus menu")
+            .help("Command bar, new session, setup and quit")
+        }
+    }
+
+    private var accent: Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                ? NSColor(srgbRed: 0.50, green: 0.92, blue: 0.72, alpha: 1)
+                : NSColor(srgbRed: 0.02, green: 0.39, blue: 0.26, alpha: 1)
+        })
+    }
+
+    private func rowIcon(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 18, weight: .medium))
+            .frame(width: 22)
+            .foregroundStyle(Color.primary.opacity(0.9))
+            .accessibilityHidden(true)
+    }
+
+    private var voiceControls: some View {
+        VStack(spacing: 7) {
+            liveControls
+                .padding(.horizontal, 13)
+                .mollusPanelSurface()
+            HStack(spacing: 13) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Push to talk").font(.system(size: 15, weight: .medium))
+                    if appState.pushToTalkTrigger != .off && !appState.permissions.inputMonitoring {
+                        Button("Allow shortcuts") { MollusAccess.request(.shortcuts, for: appState) }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 12))
+                            .foregroundStyle(accent)
+                    } else if appState.pushToTalkMode == .smartDictation && appState.pushToTalkTrigger != .off {
+                        Text("Dictate into the active app").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 5)
+                PushToTalkKeyMenu(trigger: $appState.pushToTalkTrigger)
+            }
+            .padding(.leading, 15)
+            .padding(.trailing, 8)
+            .frame(minHeight: 45)
+            .mollusPanelSurface()
+        }
+    }
+
     private var liveControls: some View {
         let live = appState.isLiveMode
-        return HStack(spacing: 12) {
-            Image(systemName: live ? "waveform" : "mic.fill")
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(.white)
-                .frame(width: 36, height: 36)
-                .background(live ? Color.blue : Color(white: 0.13), in: Circle())
-                .contentTransition(.opacity)
+        let needsMic = !live && !appState.permissions.microphone
+        let needsSpeech = !live && usesAppleSpeech && !appState.permissions.speechRecognition
+        let available = live || needsMic || needsSpeech || appState.canStartLive
+        return HStack(spacing: 13) {
+            Image(systemName: live ? "waveform" : "mic")
+                .font(.system(size: 23, weight: .medium))
+                .frame(width: 42, height: 42)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(live ? "Live is on" : "Live").font(.headline)
-                Text(live ? "Keep talking without a wake word." :
-                        (appState.isWakeListeningEnabled ? "Talk hands-free until you end Live." : "Turn on Listening to start Live."))
-                    .font(.caption).foregroundStyle(.secondary)
+            Divider().frame(height: 40)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(live ? "Live is on" : "Live").font(.system(size: 17, weight: .semibold))
+                Text(live ? "End Live to turn the mic off" : "Keep listening until you stop")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color.primary.opacity(0.74))
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: 0)
+            Spacer(minLength: 5)
             Button {
-                WakeAndSTTManager.shared.toggleLiveMode()
+                if needsMic { MollusAccess.request(.microphone, for: appState) }
+                else if needsSpeech { MollusAccess.request(.speech, for: appState) }
+                else { WakeAndSTTManager.shared.toggleLiveMode() }
             } label: {
-                Text(live ? "End Live" : "Start Live")
-                    .font(.system(size: 12, weight: .semibold))
-                    .frame(width: 84, height: 30)
-                    .foregroundStyle(Color(nsColor: .windowBackgroundColor))
-                    .background(Color.primary, in: Capsule())
+                Text(live ? "End Live" : (needsMic ? "Allow mic" : (needsSpeech ? "Allow speech" : "Start Live")))
+                    .font(.system(size: 13, weight: .semibold))
+                    .padding(.horizontal, 16)
+                    .frame(height: 35)
+                    .foregroundStyle(MollusPanel.ink)
+                    .background(MollusPanel.mint, in: Capsule())
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .disabled(!live && !appState.canStartLive)
-            .opacity(live || appState.canStartLive ? 1 : 0.45)
+            .disabled(!available)
+            .opacity(available ? 1 : 0.5)
         }
-        .padding(13)
-        .background((live ? Color.blue : Color.primary).opacity(live ? 0.10 : 0.045),
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.20), value: live)
+        .frame(minHeight: 73)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: live)
+    }
+
+    private var commandField: some View {
+        let blank = manualCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return HStack(spacing: 10) {
+            TextField("Type a command", text: $manualCommand)
+                .font(.system(size: 14))
+                .textFieldStyle(.plain)
+                .focused($focusedField, equals: .manualCommand)
+                .onSubmit(runManual)
+            if appState.phase == .acting || appState.phase == .thinking {
+                Button("Stop", role: .destructive) { JarvisOrchestrator.shared.emergencyStop() }
+                    .controlSize(.small)
+            }
+            Button(action: runManual) {
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(blank ? Color.primary.opacity(0.66) : MollusPanel.ink)
+                    .frame(width: 32, height: 32)
+                    .background(blank ? Color.primary.opacity(0.11) : MollusPanel.mint, in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(blank)
+            .accessibilityLabel("Send command")
+            .help("Send command with Return")
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 10)
+        .frame(height: 48)
+        .background(Color.primary.opacity(0.075), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous)
+            .strokeBorder(focusedField == .manualCommand ? accent : Color.primary.opacity(0.25), lineWidth: 1))
     }
 
     private func dismissFocus() {
         focusedField = nil
         NSApp.keyWindow?.makeFirstResponder(nil)
-    }
-
-    // MARK: - Header
-
-    private var headerRow: some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(statusColor)
-                .frame(width: 9, height: 9)
-                .help(statusTooltip)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text("Mollus")
-                        .font(.system(size: 17, weight: .semibold, design: .rounded))
-                    if hasMonthlyUsageStats {
-                        Text("\(appState.monthlyUsageStats.formattedCost) / 30d")
-                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.primary.opacity(0.07), in: Capsule())
-                            .help("Last 30 days: \(appState.monthlyUsageStats.formattedCost) · This session: \(appState.usageStats.formattedCost) · \(appState.monthlyUsageStats.cacheHitPercent)% prompt-cached")
-                    }
-                }
-                PopoverMemorySubtitleView(isSessionAwake: appState.isSessionAwake)
-            }
-            Spacer()
-
-            if let onOpenNotchBar {
-                Button(action: onOpenNotchBar) {
-                    Image(systemName: "rectangle.topthird.inset.filled")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .help("Open Notch Command Bar (\(appState.notchBarHotkey.displayName))")
-                .accessibilityLabel("Open command bar")
-            }
-
-            HStack(spacing: 5) {
-                Text("Listening")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                Toggle("Listening", isOn: $appState.isWakeListeningEnabled)
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .accessibilityLabel("Wake word listening")
-            }
-            .help("Turn the microphone and wake word on or off. Mollus remembers this after a restart.")
-            .onChange(of: appState.isWakeListeningEnabled) { _, enabled in
-                if enabled {
-                    guard !appState.isListeningPausedForLock else { return }
-                    let micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
-                    switch micStatus {
-                    case .authorized:
-                        appState.micFailureNote = nil
-                        WakeAndSTTManager.shared.startListening()
-                    case .notDetermined:
-                        appState.micFailureNote = "Microphone access is needed before Mollus can listen."
-                        Task { @MainActor in
-                            let perms = await WakeAndSTTManager.shared.requestPermissions()
-                            refreshPermissions()
-                            if perms.mic {
-                                appState.micFailureNote = nil
-                            } else {
-                                appState.micFailureNote = "Microphone permission is off. Allow Mollus in System Settings > Privacy & Security > Microphone."
-                            }
-                        }
-                    case .denied, .restricted:
-                        appState.permissions.microphone = false
-                        appState.micFailureNote = "Microphone permission is off. Allow Mollus in System Settings > Privacy & Security > Microphone."
-                    @unknown default:
-                        appState.micFailureNote = "Microphone permission is unavailable. Check System Settings > Privacy & Security > Microphone."
-                    }
-                } else {
-                    appState.micFailureNote = nil
-                    WakeAndSTTManager.shared.stopListening()
-                }
-            }
-
-            Button("Quit") {
-                if let onQuit {
-                    onQuit()
-                } else {
-                    WakeAndSTTManager.shared.stopListening()
-                    AppState.shared.flushLogsNow()
-                    NSApplication.shared.terminate(nil)
-                }
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .help("Quit Mollus completely")
-        }
     }
 
     /// Says why Mollus cannot hear right now, instead of leaving it to a log line.
@@ -366,7 +526,7 @@ public struct SettingsView: View {
             noticeBanner(
                 icon: "speaker.wave.2.fill",
                 tint: .secondary,
-                text: "Media is playing through the speakers, so follow-ups need the wake word.",
+                text: "Live is paused while media plays through the speakers. Hold your talk key for a command.",
                 buttonTitle: nil,
                 action: nil
             )
@@ -479,82 +639,190 @@ public struct SettingsView: View {
         refreshPermissions()
     }
 
-    /// Example commands, how to stop, and the two files that teach Mollus your preferences.
-    private var thingsToTryCard: some View {
-        DisclosureGroup("Things to Try", isExpanded: $showThingsToTry) {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(ThingsToTry.examples) { example in
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("\"\(example.phrase)\"")
-                            .font(.caption.weight(.medium))
-                        Text(example.note)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                    .accessibilityElement(children: .combine)
-                }
-                Divider()
-                Text(ThingsToTry.howToStop)
-                    .font(.caption)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("Moving the mouse while Mollus is clicking also takes control back.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                Divider()
-                HStack(spacing: 6) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Teach Mollus your preferences")
-                            .font(.caption.weight(.medium))
-                        Text("Standing instructions live in memory.md, voice shortcuts in shortcuts.md. Both stay on your Mac.")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 4)
-                    Button("Instructions") {
-                        JarvisMemoryStore.shared.openInDefaultEditor()
-                    }
-                    .controlSize(.mini)
-                    .help("Open memory.md (for example: \"Use Apple Mail for email\")")
-                    Button("Shortcuts") {
-                        JarvisShortcutStore.shared.openInDefaultEditor()
-                    }
-                    .controlSize(.mini)
-                    .help("Open shortcuts.md")
-                }
-            }
-            .padding(.top, 8)
+    // MARK: - Home shortcuts
+
+    private var usesAppleSpeech: Bool {
+        !appState.isEarlybirdAvailable || !appState.sttMode.usesEarlybirdTriggerWhenAvailable
+    }
+
+    private var needsPermissions: Bool {
+        let permissions = appState.permissions
+        return !permissions.microphone || !permissions.accessibility || !permissions.screenRecording
+            || !permissions.inputMonitoring || (usesAppleSpeech && !permissions.speechRecognition)
+    }
+
+    private var accountLabel: String {
+        switch appState.providerChoice {
+        case .codex: return "ChatGPT"
+        case .auto: return "Account"
+        default: return appState.providerChoice.displayName
         }
-        .font(.subheadline.weight(.medium))
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private var shortcuts: some View {
+        VStack(spacing: 0) {
+            shortcutRow("Permissions", icon: "gearshape", expanded: showPermissions) {
+                if needsPermissions {
+                    Text("Review").font(.system(size: 12, weight: .medium)).foregroundStyle(accent)
+                } else {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(Color.green)
+                        .accessibilityLabel("All permissions granted")
+                }
+            } action: {
+                showPermissions.toggle()
+                if showPermissions { refreshPermissions() }
+            }
+            if showPermissions {
+                permissionsList
+                stalePermissionCard
+            }
+            Divider()
+            shortcutRow(accountLabel, icon: "person.crop.circle") {
+                if needsAccount {
+                    Text("Set up").font(.system(size: 12, weight: .medium)).foregroundStyle(accent)
+                }
+            } action: {
+                dismissFocus()
+                section = .model
+            }
+            Divider()
+            shortcutRow("Try an example", icon: "sparkle", expanded: showThingsToTry) {
+                EmptyView()
+            } action: {
+                showThingsToTry.toggle()
+            }
+            if showThingsToTry { examples }
+        }
+        .padding(.horizontal, 14)
+        .mollusPanelSurface()
+        .animation(reduceMotion ? nil : .smooth(duration: 0.19), value: showPermissions)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.19), value: showThingsToTry)
+    }
+
+    private func shortcutRow<Status: View>(
+        _ title: String, icon: String, expanded: Bool = false,
+        @ViewBuilder status: () -> Status, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 16) {
+                rowIcon(icon)
+                Text(title).font(.system(size: 15, weight: .medium))
+                Spacer()
+                status()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(expanded ? 90 : 0))
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 6)
+            .frame(minHeight: MollusPanel.rowHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var permissionsList: some View {
+        let access = appState.permissions
+        return VStack(alignment: .leading, spacing: 10) {
+            permissionRow(.microphone, "Microphone", "Speak with Live or push to talk.", access.microphone)
+            if usesAppleSpeech {
+                permissionRow(.speech, "Speech Recognition", "Turn speech into text with Apple Speech.", access.speechRecognition)
+            }
+            permissionRow(.shortcuts, "Input Monitoring", "Use push to talk and double Escape.", access.inputMonitoring)
+            permissionRow(.accessibility, "Accessibility", "Click, type and scroll on your behalf.", access.accessibility)
+            permissionRow(.screen, "Screen Recording", "Answer questions about your screen.", access.screenRecording)
+        }.padding(.bottom, 12)
+    }
+
+    private func permissionRow(_ kind: MollusAccess.Permission, _ title: String, _ detail: String, _ granted: Bool) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 13, weight: .medium))
+                Text(detail).font(.system(size: 12)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            if granted {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(Color.green)
+                    .accessibilityLabel("\(title) allowed")
+            } else {
+                Button("Allow") { MollusAccess.request(kind, for: appState) }
+                    .controlSize(.small)
+                    .accessibilityLabel("Allow \(title)")
+            }
+        }
+    }
+
+    private var keyboardHints: some View {
+        HStack(spacing: 10) {
+            Label(appState.notchBarHotkey.displayName, systemImage: "keyboard")
+                .help("Open the command bar")
+                .accessibilityLabel("Open the command bar with \(appState.notchBarHotkey.displayName)")
+            Spacer()
+            Text("Stop · \(appState.abortHotkey.displayName)")
+        }
+        .padding(.horizontal, 5)
+        .font(.system(size: 11.5, weight: .medium))
+        .foregroundStyle(.secondary)
+    }
+
+    private var examples: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text("Choose a phrase to edit it before sending.")
+                    .foregroundStyle(.secondary)
+                    .font(.caption)
+                Spacer()
+                Button {
+                    PopoverMetricsState.shared.onRequestCloseSettingsPopover?()
+                    appState.playOfflineDemoTour()
+                } label: {
+                    Label("Play demo", systemImage: "play.circle")
+                }
+                .controlSize(.small)
+                .disabled(appState.phase != .sleeping || appState.pendingConfirmation != nil)
+                .help("See Mollus in action without sending a request")
+            }
+            ForEach(ThingsToTry.examples) { example in
+                Button {
+                    manualCommand = example.phrase
+                    showThingsToTry = false
+                    focusedField = .manualCommand
+                } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(example.phrase).font(.system(size: 13, weight: .medium))
+                        Text(example.note).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Places this example in the command field")
+            }
+            Divider()
+            Text(ThingsToTry.howToStop).font(.caption).fixedSize(horizontal: false, vertical: true)
+            Text("Move the mouse while Mollus is clicking to take control back.")
+                .font(.caption).foregroundStyle(.secondary)
+            Divider()
+            Text("Personalize Mollus").font(.system(size: 13, weight: .medium))
+            Text("Instructions and voice shortcuts are stored in text files on this Mac.")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Button("Instructions") { JarvisMemoryStore.shared.openInDefaultEditor() }
+                Button("Shortcuts") { JarvisShortcutStore.shared.openInDefaultEditor() }
+            }
+            .controlSize(.small)
+        }
+        .padding(.bottom, 14)
     }
 
     private var hasMonthlyUsageStats: Bool {
         appState.monthlyUsageStats.totalInputTokens > 0
             || appState.monthlyUsageStats.totalCachedReadTokens > 0
             || appState.monthlyUsageStats.totalEstimatedUSD > 0
-    }
-
-    private var statusColor: Color {
-        if !appState.isWakeListeningEnabled { return .gray }
-        if !appState.permissions.microphone { return .orange }
-        switch appState.phase {
-        case .sleeping: return .green
-        case .listening: return .blue
-        case .thinking: return .purple
-        case .acting: return .blue
-        case .confirming: return .orange
-        case .error: return .red
-        }
-    }
-
-    private var statusTooltip: String {
-        if !appState.isWakeListeningEnabled { return "Wake word listening is off" }
-        if !appState.permissions.microphone { return "Microphone permission required" }
-        return ""
     }
 
     // MARK: - Session Quick Bar
@@ -685,7 +953,12 @@ public struct SettingsView: View {
     }
 
     private var apiCard: some View {
-        card("Model & account") {
+        card("Account") {
+            if appState.providerChoice != .custom && appState.providerChoice != .codex {
+                Text("Already use ChatGPT? Choose ChatGPT to connect your plan through Codex. Other providers need an API key.")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if appState.providerChoice == .custom {
                 HStack(spacing: 8) {
                     Image(systemName: "server.rack")
@@ -716,7 +989,7 @@ public struct SettingsView: View {
                     Text("Anthropic").tag(LLMProviderChoice.anthropic)
                     Text("OpenAI").tag(LLMProviderChoice.openAI)
                     Text("OpenRouter").tag(LLMProviderChoice.openRouter)
-                    Text("Codex").tag(LLMProviderChoice.codex)
+                    Text("ChatGPT").tag(LLMProviderChoice.codex)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -743,7 +1016,7 @@ public struct SettingsView: View {
                             .background(Color.primary.opacity(0.07), in: Capsule())
                         Spacer()
                     }
-                    Text("Mollus is tuned best for Claude Haiku 5.5.")
+                    Text("For a ChatGPT plan, choose ChatGPT above. OpenAI uses an API key.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     keyRow(
@@ -835,7 +1108,7 @@ public struct SettingsView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
-                    Text("Effort")
+                    Text("Response")
                         .font(.subheadline)
                         .frame(width: 84, alignment: .leading)
                     Picker("Effort", selection: simpleEffortBinding) {
@@ -852,7 +1125,7 @@ public struct SettingsView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .help("How hard the model thinks before acting (also controllable by voice). The exact level is under Advanced.")
+            .help("How hard the model thinks before acting (also controllable by voice). The exact level is under More.")
         }
     }
 
@@ -966,10 +1239,28 @@ public struct SettingsView: View {
     // MARK: - Listening & Privacy
 
     private var voiceAndPrivacyCard: some View {
-        card("Listening & Privacy") {
-            wakePhraseRows
-
-            PopoverLiveMicRow()
+        card("Voice and privacy") {
+            HStack {
+                Text("Push to talk").fontWeight(.medium)
+                Spacer()
+                PushToTalkKeyMenu(trigger: $appState.pushToTalkTrigger)
+            }
+            if appState.pushToTalkTrigger != .off {
+                Picker("When I hold the key", selection: $appState.pushToTalkMode) {
+                    Text("Give a command").tag(PushToTalkMode.command)
+                    Text("Dictate text").tag(PushToTalkMode.smartDictation)
+                }.pickerStyle(.segmented).labelsHidden()
+                Text(appState.pushToTalkMode == .command
+                     ? "Speak while holding the key. Release it to send one request."
+                     : "Release the key to insert your words in the active text field.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Divider()
+            advMicrophoneSection
+                .onAppear { inputDevices = AudioInputDevices.availableInputs() }
+            if appState.isLiveMode || appState.isHoldingToTalk || appState.isSpeakerEnrollingPhrase {
+                PopoverLiveMicRow()
+            }
 
             voicePackSummaryRow
 
@@ -979,7 +1270,7 @@ public struct SettingsView: View {
 
             Toggle(isOn: $appState.enablePrivacyShield) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Local Privacy Shield")
+                    Text("Privacy Shield")
                         .font(.subheadline)
                     let redNote = appState.lastRedactionCount > 0 ? " · Redacted \(appState.lastRedactionCount) item(s) last shot" : ""
                     Text("Hides blocked apps & masks keys, cards & passwords locally\(redNote)")
@@ -1028,77 +1319,7 @@ public struct SettingsView: View {
         }
     }
 
-    // MARK: - Wake phrase, voice pack summary, voice reply
-
-    private var wakePhraseBinding: Binding<WakePhraseChoice> {
-        Binding(
-            get: {
-                if showCustomWakeField { return .custom }
-                return WakePhraseChoice.from(wakeWord: appState.wakeWord)
-            },
-            set: { choice in
-                switch choice {
-                case .preset(let phrase):
-                    showCustomWakeField = false
-                    appState.wakeWord = phrase
-                case .custom:
-                    // Keep the current phrase until a custom name is typed, so Mollus is never left
-                    // with an empty wake word.
-                    customWakeWordDraft = WakePhraseChoice.from(wakeWord: appState.wakeWord) == .custom ? appState.wakeWord : ""
-                    showCustomWakeField = true
-                }
-            }
-        )
-    }
-
-    @ViewBuilder
-    private var wakePhraseRows: some View {
-        let presets = VoiceLexicon.active.wake.selectablePhrases
-        let isCustom = showCustomWakeField || WakePhraseChoice.from(wakeWord: appState.wakeWord) == .custom
-        HStack {
-            Text("Wake Phrase")
-                .font(.subheadline)
-            Spacer()
-            Picker("Wake Phrase", selection: wakePhraseBinding) {
-                ForEach(presets, id: \.self) { preset in
-                    Text(WakePhraseChoice.displayName(forPreset: preset)).tag(WakePhraseChoice.preset(preset))
-                }
-                Text("Custom…").tag(WakePhraseChoice.custom)
-            }
-            .labelsHidden()
-            .frame(width: 150)
-            .accessibilityLabel("Wake phrase")
-        }
-        .help("\"Hey Mollus\" is harder to trigger by accident than the name alone.")
-        if isCustom {
-            HStack {
-                Text("Custom name")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                TextField("for example: Athena", text: $customWakeWordDraft)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 150)
-                    .focused($focusedField, equals: .wakeWord)
-                    .onChange(of: customWakeWordDraft) { _, draft in
-                        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !trimmed.isEmpty {
-                            appState.wakeWord = trimmed
-                        }
-                    }
-                    .onAppear {
-                        if customWakeWordDraft.isEmpty, WakePhraseChoice.from(wakeWord: appState.wakeWord) == .custom {
-                            customWakeWordDraft = appState.wakeWord
-                        }
-                    }
-            }
-            Text("Pick a name of two or more syllables that you do not say often.")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    /// One line on the main view about speech recognition. The engine pickers live under Advanced.
+    /// One line on the main view about speech recognition. The engine pickers live under More.
     @ViewBuilder
     private var voicePackSummaryRow: some View {
         let isLocalHybrid = (appState.sttMode == .earlybird || appState.sttMode == .parakeet)
@@ -1143,7 +1364,7 @@ public struct SettingsView: View {
                     showAdvVoice = true
                 }
                 .controlSize(.mini)
-                .help("Speech engine options are under Advanced, Voice & Audio")
+                .help("Speech engine options are under More → Voice & Audio")
             }
             if !appState.parakeetStatusNote.isEmpty && !appState.isParakeetInstalled {
                 Text(appState.parakeetStatusNote)
@@ -1159,7 +1380,7 @@ public struct SettingsView: View {
         case .earlybird, .parakeet:
             return appState.isParakeetInstalled
                 ? "Speech is recognized on this Mac (\(appState.parakeetModelChoice.shortName) voice pack installed)."
-                : "Speech is recognized on this Mac with the lighter built-in engine. The voice pack (~630 MB) is more accurate."
+                : "Speech is recognized on this Mac with the lighter built-in engine. Add the 630 MB voice pack for better accuracy."
         case .appleLocal:
             return "Speech is recognized on this Mac with Apple Speech."
         case .openAI:
@@ -1185,7 +1406,7 @@ public struct SettingsView: View {
     private var voiceReplyRows: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                Text("Voice Reply")
+                Text("Read aloud")
                     .font(.subheadline)
                     .frame(width: 84, alignment: .leading)
                 Picker("Voice Reply", selection: $appState.voiceReplyChoice) {
@@ -1317,7 +1538,7 @@ public struct SettingsView: View {
                     }
                 }
                 if !appState.isEarlybirdAvailable {
-                    Text("Earlybird weights missing · using Apple Speech for live trigger")
+                    Text("Using Apple Speech because Earlybird is unavailable")
                         .font(.caption2)
                         .foregroundStyle(.orange)
                 }
@@ -1375,121 +1596,6 @@ public struct SettingsView: View {
 
     // MARK: - Permissions & Quick Test
 
-    private func permissionsAndTestCard(prominentDemo: Bool) -> some View {
-        card("Permissions & quick command") {
-            HStack(spacing: 6) {
-                permButton("Mic", ok: appState.permissions.microphone) {
-                    let status = AVCaptureDevice.authorizationStatus(for: .audio)
-                    if status == .denied || status == .restricted {
-                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
-                            NSWorkspace.shared.open(url)
-                        }
-                        refreshPermissions()
-                    } else {
-                        Task { _ = await WakeAndSTTManager.shared.requestPermissions() }
-                    }
-                }
-                if !appState.isEarlybirdAvailable || !appState.sttMode.usesEarlybirdTriggerWhenAvailable {
-                    permButton("Speech", ok: appState.permissions.speechRecognition) {
-                        let status = SFSpeechRecognizer.authorizationStatus()
-                        if status == .denied || status == .restricted {
-                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition") {
-                                NSWorkspace.shared.open(url)
-                            }
-                            refreshPermissions()
-                        } else {
-                            Task { _ = await WakeAndSTTManager.shared.requestSpeechPermission() }
-                        }
-                    }
-                }
-                permButton("Accessibility", ok: appState.permissions.accessibility) {
-                    _ = AccessibilityEngine.shared.isTrusted(prompt: true)
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                        NSWorkspace.shared.open(url)
-                    }
-                    refreshPermissions()
-                }
-                permButton("Screen", ok: appState.permissions.screenRecording) {
-                    _ = ScreenVisionEngine.shared.requestScreenRecordingPermission()
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-                        NSWorkspace.shared.open(url)
-                    }
-                    refreshPermissions()
-                }
-                if !appState.permissions.inputMonitoring {
-                    permButton("Shortcuts", ok: false) {
-                        InputInjector.requestInputMonitoringAccess()
-                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") {
-                            NSWorkspace.shared.open(url)
-                        }
-                        InputInjector.shared.startHardwareMonitor()
-                        refreshPermissions()
-                    }
-                }
-            }
-            if !appState.permissions.inputMonitoring {
-                Text("Allow Shortcuts for push-to-talk and double Escape. You can also click Stop.")
-                    .font(.caption2)
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            HStack(spacing: 8) {
-                TextField("Type a command", text: $manualCommand)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($focusedField, equals: .manualCommand)
-                    .onSubmit(runManual)
-                Button("Run", action: runManual)
-                    .controlSize(.small)
-                if appState.phase == .acting || appState.phase == .thinking {
-                    Button("Stop", role: .destructive) {
-                        JarvisOrchestrator.shared.emergencyStop()
-                    }
-                    .controlSize(.small)
-                }
-            }
-
-            HStack(spacing: 8) {
-                Text("\(appState.notchBarHotkey.displayName): Notch bar · \(appState.abortHotkey.displayName): halt")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Spacer()
-                tryDemoButton(prominent: prominentDemo)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func tryDemoButton(prominent: Bool) -> some View {
-        let disabled = appState.phase != .sleeping || appState.pendingConfirmation != nil
-        if prominent {
-            Button {
-                PopoverMetricsState.shared.onRequestCloseSettingsPopover?()
-                appState.playOfflineDemoTour()
-            } label: {
-                Label("Try Demo", systemImage: "play.circle")
-                    .font(.caption2.weight(.medium))
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.mini)
-            .disabled(disabled)
-            .help("Preview Mollus's orb, hand-drawn overlay, and reply card offline (no API key or permissions needed)")
-        } else {
-            Button {
-                PopoverMetricsState.shared.onRequestCloseSettingsPopover?()
-                appState.playOfflineDemoTour()
-            } label: {
-                Label("Try Demo", systemImage: "play.circle")
-                    .font(.caption2.weight(.medium))
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.mini)
-            .disabled(disabled)
-            .help("Preview Mollus's orb, hand-drawn overlay, and reply card offline (no API key or permissions needed)")
-        }
-    }
-
     // MARK: - Collapsible Advanced
 
     private var advancedDisclosure: some View {
@@ -1509,56 +1615,69 @@ public struct SettingsView: View {
                 }
 
                 Divider().padding(.vertical, 5)
-                Text("Activity").font(.headline)
-                HStack {
-                    Text("Browser: \(SystemToolsEngine.defaultBrowserName()) · Msgs: \(appState.sessionTurnCount)")
+                PopoverMemorySubtitleView(isSessionAwake: appState.isLiveMode)
+                if hasMonthlyUsageStats {
+                    Text("Estimated cost · \(appState.monthlyUsageStats.formattedCost) in 30 days · \(appState.usageStats.formattedCost) this session")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Spacer()
-                    if hasMonthlyUsageStats {
-                        Button("Reset 30d") { appState.resetMonthlyUsage() }
-                            .controlSize(.mini)
-                    }
-                    if !appState.recentLog.isEmpty {
-                        Button("Clear Log") { appState.clearLogs() }
-                            .controlSize(.mini)
-                            .help("Clear the activity log (in memory and on disk)")
-                    }
-                    if let onRerunSetup {
-                        Button("Setup", action: onRerunSetup)
-                            .controlSize(.mini)
-                            .help("Re-run the first-run setup & voice pack window")
-                    }
-                    Button("Refresh") { refreshPermissions() }
-                        .controlSize(.mini)
-                        .help("Refresh macOS permissions and RAM usage")
+                        .help("\(appState.monthlyUsageStats.cacheHitPercent)% of input tokens came from cache")
                 }
-                .padding(.top, 2)
-
-                if !appState.recentLog.isEmpty {
-                    Text(appState.recentLog.suffix(8).joined(separator: "\n"))
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(8)
-                        .background(Color.black.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-                }
+                DisclosureGroup("Activity", isExpanded: $showActivity) {
+                    activity
+                }.padding(.vertical, 8)
             }
-            .padding(.top, 8)
+            .padding(.top, 2)
             .font(.subheadline)
         }
-        .font(.subheadline.weight(.medium))
+    }
+
+    private var activity: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Browser: \(SystemToolsEngine.defaultBrowserName()) · Msgs: \(appState.sessionTurnCount)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if hasMonthlyUsageStats {
+                    Button("Reset 30d") { appState.resetMonthlyUsage() }
+                        .controlSize(.mini)
+                }
+                if !appState.recentLog.isEmpty {
+                    Button("Clear Log") { appState.clearLogs() }
+                        .controlSize(.mini)
+                        .help("Clear the activity log (in memory and on disk)")
+                }
+                if let onRerunSetup {
+                    Button("Setup", action: onRerunSetup)
+                        .controlSize(.mini)
+                        .help("Re-run the first-run setup & voice pack window")
+                }
+                Button("Refresh") { refreshPermissions() }
+                    .controlSize(.mini)
+                    .help("Refresh macOS permissions and RAM usage")
+            }
+            .padding(.top, 2)
+
+            if !appState.recentLog.isEmpty {
+                Text(appState.recentLog.suffix(8).joined(separator: "\n"))
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+                    .background(Color.black.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            }
+        }
+        .padding(.top, 8)
     }
 
     private func advGroupCard<Content: View>(
         _ title: String,
         isExpanded: Binding<Bool>,
-        @ViewBuilder content: () -> Content
+        @ViewBuilder content: @escaping () -> Content
     ) -> some View {
-        let inner = content()
-        return DisclosureGroup(title, isExpanded: isExpanded) {
+        DisclosureGroup(title, isExpanded: isExpanded) {
             VStack(alignment: .leading, spacing: 10) {
-                inner
+                if isExpanded.wrappedValue { content() }
             }
             .padding(.top, 8)
             .font(.subheadline)
@@ -1892,7 +2011,7 @@ public struct SettingsView: View {
 
         Toggle(isOn: $appState.enableTTSBargeIn) {
             VStack(alignment: .leading, spacing: 1) {
-                Text("Interrupt While Speaking (Beta)")
+                Text("Interrupt spoken replies during Live")
                 Text(bargeInSubtitle)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
@@ -1901,12 +2020,10 @@ public struct SettingsView: View {
         }
         .disabled(appState.voiceReplyChoice == .off)
 
-        advMicrophoneSection
-
         Toggle(isOn: $appState.useLocalAddresseeFilter) {
             VStack(alignment: .leading, spacing: 1) {
-                Text("Ignore Side Conversation")
-                Text("Follow-ups that read as talk with someone else are dropped on this Mac. No cloud key needed.")
+                Text("Ignore side conversations")
+                Text("Filter out words addressed to someone else before sending a request.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1915,20 +2032,11 @@ public struct SettingsView: View {
 
         Toggle(isOn: $appState.requireWakeWordDuringMedia) {
             VStack(alignment: .leading, spacing: 1) {
-                Text("Wake Word While Media Plays")
-                Text("While another app plays through the speakers, follow-ups need the wake word. This detects playback, not loudness.")
+                Text("Pause Live during media")
+                Text("Ignore speech from the speakers while media plays. Push to talk still works.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-
-        Toggle(isOn: $appState.pauseListeningWhenLocked) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Pause When Locked or Asleep")
-                Text("Stops listening while the Mac is locked or the display is asleep")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
             }
         }
 
@@ -1981,34 +2089,6 @@ public struct SettingsView: View {
 
         Divider()
 
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 8) {
-                Text("Push-to-Talk")
-                    .frame(width: 84, alignment: .leading)
-                Picker("Push-to-Talk", selection: $appState.pushToTalkTrigger) {
-                    ForEach(PushToTalkTrigger.allCases) { trigger in
-                        Text(trigger.displayName).tag(trigger)
-                    }
-                }
-                .labelsHidden()
-            }
-            if appState.pushToTalkTrigger != .off {
-                HStack(spacing: 8) {
-                    Text("PTT Mode")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 84, alignment: .leading)
-                    Picker("PTT Mode", selection: $appState.pushToTalkMode) {
-                        ForEach(PushToTalkMode.allCases) { mode in
-                            Text(mode.displayName).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                }
-            }
-        }
-
         // C9: Opt-In On-Device System Audio Ear (default OFF, RAM-only, strictly on-demand!)
         VStack(alignment: .leading, spacing: 6) {
             Toggle(isOn: $appState.enableSystemAudioEar) {
@@ -2039,7 +2119,7 @@ public struct SettingsView: View {
         }
     }
 
-    /// What the barge-in toggle really does: only "stop" or the wake word interrupt, not any speech.
+    /// Spoken interruption is limited to a stop command during Live.
     private var bargeInSubtitle: String {
         if appState.voiceReplyChoice == .off {
             return "Turn on a voice reply first."
@@ -2047,7 +2127,7 @@ public struct SettingsView: View {
         if DarianTTSPlayer.resolvedEngine(for: appState.voiceReplyChoice) == .systemVoice {
             return "Not available with the system voice, which mutes the mic while it speaks."
         }
-        return "Say \"stop\" or the wake phrase to cut Mollus off mid-reply. Keeps the mic open with echo cancellation; other speech does not interrupt."
+        return "Say “stop” during Live to interrupt a spoken reply. Echo cancellation keeps the mic available."
     }
 
     @ViewBuilder
@@ -2160,7 +2240,7 @@ public struct SettingsView: View {
         Toggle(isOn: $appState.stealthOnScreenShare) {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Stealth on Screen Share")
-                Text("Hide Mollus orb, status pill & HUD drawings during Zoom/Meet/Discord shares")
+                Text("Hide the status pill and drawings when you share your screen")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -2196,9 +2276,9 @@ public struct SettingsView: View {
 
         // C17b: Configurable Hotkeys
         HStack(spacing: 8) {
-            Text("Notch Bar")
+            Text("Command bar")
                 .frame(width: 84, alignment: .leading)
-            Picker("Notch Bar Hotkey", selection: $appState.notchBarHotkey) {
+            Picker("Command bar shortcut", selection: $appState.notchBarHotkey) {
                 ForEach(NotchBarHotkey.allCases) { hk in
                     Text(hk.displayName).tag(hk)
                 }
@@ -2263,7 +2343,7 @@ public struct SettingsView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Personal Memory (memory.md)")
                     .font(.subheadline)
-                Text(memoryClearedNote ? "Memory cleared." : "Say \"Mollus, remember that…\" · 0 tokens when empty")
+                Text(memoryClearedNote ? "Memory cleared." : "Say “Remember that…” to save a preference")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -2342,23 +2422,6 @@ public struct SettingsView: View {
         .padding(11)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-
-    private func permButton(_ title: String, ok: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                    .foregroundStyle(ok ? .green : .orange)
-                Text(title)
-                    .font(.caption.weight(.medium))
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(Color.primary.opacity(0.06), in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .help(ok ? "\(title) granted" : "Click to grant \(title)")
-        .accessibilityLabel(ok ? "\(title) permission granted" : "Grant \(title) permission")
     }
 
     private var sileroVADSubtitle: String {
@@ -2457,8 +2520,12 @@ public struct SettingsView: View {
 
     private func recordSpeakerEnrollmentPhrase() {
         Task { @MainActor in
-            guard WakeAndSTTManager.shared.isRunning else {
-                appState.speakerStatusNote = "Enable wake listening and Microphone access to record."
+            guard appState.permissions.microphone else {
+                appState.speakerStatusNote = "Allow microphone access to record a sample."
+                return
+            }
+            guard !appState.isLiveMode, !appState.isHoldingToTalk else {
+                appState.speakerStatusNote = "End Live or release your shortcut before recording a sample."
                 return
             }
             let previousCount = appState.speakerEnrollProgress
@@ -2519,7 +2586,7 @@ public struct SettingsView: View {
     private var speakerStatusIsWarning: Bool {
         let note = appState.speakerStatusNote.lowercased()
         return note.contains("failed") || note.contains("blocked") || note.contains("could not")
-            || note.contains("requires") || note.contains("enable wake listening")
+            || note.contains("requires") || note.contains("allow microphone")
     }
 
     private var speakerVerifierSubtitle: String {
@@ -2668,37 +2735,7 @@ public struct SettingsView: View {
     }
 
     private func refreshPermissions() {
-        let wasMic = appState.permissions.microphone
-        let wasSpeech = appState.permissions.speechRecognition
-        let micGranted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-        let speechGranted = SFSpeechRecognizer.authorizationStatus() == .authorized
-        appState.permissions.microphone = micGranted
-        appState.permissions.speechRecognition = speechGranted
-        if micGranted && !wasMic {
-            appState.micFailureNote = nil
-        }
-        let canUseEarlybirdOnly = EarlybirdLocalSTT.isAvailableOnDisk()
-            && appState.sttMode.usesEarlybirdTriggerWhenAvailable
-        if micGranted && (speechGranted || canUseEarlybirdOnly)
-            && appState.isWakeListeningEnabled
-            && !WakeAndSTTManager.shared.isRunning
-            && (!wasMic || (!wasSpeech && speechGranted)) {
-            WakeAndSTTManager.shared.startListening()
-        }
-        let axTrusted = AccessibilityEngine.shared.isTrusted(prompt: false)
-        appState.permissions.accessibility = axTrusted
-        appState.permissions.screenRecording = ScreenVisionEngine.shared.hasScreenRecordingPermission()
-        if axTrusted {
-            InputInjector.shared.startHardwareMonitor()
-        }
-        let shortcutsWork = InputInjector.tapShortcutsWork(
-            health: InputInjector.shared.eventTapHealth,
-            hasListenAccess: InputInjector.hasInputMonitoringAccess(),
-            hasAccessibility: axTrusted
-        )
-        if appState.permissions.inputMonitoring != shortcutsWork {
-            appState.permissions.inputMonitoring = shortcutsWork
-        }
+        MollusAccess.refresh(appState)
         appState.refreshMemoryUsage()
     }
 }
@@ -2709,7 +2746,7 @@ private struct PopoverMemorySubtitleView: View {
     @ObservedObject private var metrics = PopoverMetricsState.shared
 
     var body: some View {
-        Text((isSessionAwake ? "Active session" : "Standby") + (metrics.memoryMB > 0 ? " · \(metrics.memoryMB) MB RAM" : ""))
+        Text((isSessionAwake ? "Live" : "Live off") + (metrics.memoryMB > 0 ? " · \(metrics.memoryMB) MB RAM" : ""))
             .font(.caption)
             .foregroundStyle(.secondary)
     }

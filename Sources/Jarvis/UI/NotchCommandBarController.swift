@@ -85,7 +85,7 @@ enum NotchBarLayout {
 /// - Solid black on every macOS version (no Liquid Glass) so it blends into the notch
 /// - Drops seamlessly from the MacBook webcam notch for silent public typing (0 extra RAM, 100% accuracy)
 /// - Saves and restores the previously focused app on submit so Jarvis ALWAYS observes your real target window
-/// - Also includes a 1-click mic button to jump straight into hands-free voice mode
+/// - One explicit control starts or ends hands-free Live mode.
 @MainActor
 public final class NotchCommandBarController: NSObject, NSWindowDelegate {
     public static let shared = NotchCommandBarController()
@@ -219,9 +219,6 @@ public final class NotchCommandBarController: NSObject, NSWindowDelegate {
                 viewModel: viewModel,
                 onSubmit: { [weak self] cmd in
                     self?.submitCommand(cmd)
-                },
-                onVoiceTap: { [weak self] in
-                    self?.switchToVoice()
                 },
                 onDismiss: { [weak self] in
                     self?.hide(restoreFocus: true)
@@ -367,18 +364,25 @@ public final class NotchCommandBarController: NSObject, NSWindowDelegate {
             )
             StageTimingRecorder.shared.mark(.dispatch)
             Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 90_000_000)
+                // Keep the original 90 ms grace period when activation is slow,
+                // but submit as soon as the intended app regains the foreground.
+                let clock = ContinuousClock()
+                let deadline = clock.now + .milliseconds(90)
+                if let prev, !prev.isTerminated {
+                    while !prev.isActive || NSWorkspace.shared.frontmostApplication?.processIdentifier != prev.processIdentifier {
+                        guard clock.now < deadline else { break }
+                        try? await clock.sleep(until: min(deadline, clock.now + .milliseconds(8)))
+                        guard !Task.isCancelled else { return }
+                    }
+                } else {
+                    try? await clock.sleep(until: deadline)
+                }
+                guard !Task.isCancelled else { return }
                 JarvisOrchestrator.shared.handleUserCommand(cmd)
             }
         }
     }
 
-    private func switchToVoice() {
-        let prev = previousApp
-        hide(restoreFocus: false)
-        restoreFocus(to: prev)
-        WakeAndSTTManager.shared.triggerManualListen()
-    }
 }
 
 @MainActor
@@ -396,7 +400,6 @@ struct NotchCommandBarView: View {
     @ObservedObject var viewModel: NotchBarViewModel
     @ObservedObject private var state = AppState.shared
     let onSubmit: (String) -> Void
-    let onVoiceTap: () -> Void
     let onDismiss: () -> Void
     let onHistoryUp: () -> Void
     let onHistoryDown: () -> Void
@@ -422,13 +425,14 @@ struct NotchCommandBarView: View {
             }
 
             HStack(spacing: 10) {
-                Image(systemName: viewModel.isSteeringMode ? "arrow.triangle.turn.up.right.diamond.fill" : "waveform")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(
-                        viewModel.isSteeringMode
-                            ? Color(red: 0.36, green: 0.88, blue: 0.54)
-                            : Color(red: 0.35, green: 0.78, blue: 1.0)
-                    )
+                if viewModel.isSteeringMode {
+                    Image(systemName: "arrow.triangle.turn.up.right.diamond.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Color(red: 0.36, green: 0.88, blue: 0.54))
+                        .accessibilityHidden(true)
+                } else {
+                    MollusCloud(size: 20)
+                }
 
                 TextField(viewModel.isSteeringMode ? "Steer Mollus…" : viewModel.placeholder, text: $viewModel.inputText)
                     .accessibilityLabel(viewModel.isSteeringMode ? "Steer Mollus" : "Command for Mollus")
@@ -452,9 +456,11 @@ struct NotchCommandBarView: View {
                     WakeAndSTTManager.shared.toggleLiveMode()
                     if state.isLiveMode && viewModel.inputText.isEmpty { onDismiss() }
                 } label: {
-                    Text(state.isLiveMode ? "End Live" : "Live")
+                    Label(state.isLiveMode ? "End Live" : "Start Live",
+                          systemImage: state.isLiveMode ? "stop.fill" : "mic.fill")
+                        .labelStyle(.titleAndIcon)
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(state.isLiveMode ? Color.cyan : Color.white)
+                        .foregroundStyle(state.isLiveMode ? Color(red: 0.50, green: 0.92, blue: 0.72) : Color.white)
                         .padding(.horizontal, 10)
                         .frame(height: 28)
                         .background(Color.white.opacity(0.12), in: Capsule())
@@ -464,30 +470,7 @@ struct NotchCommandBarView: View {
                 .animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .smooth(duration: 0.20),
                            value: state.isLiveMode)
                 .disabled(!state.isLiveMode && !state.canStartLive)
-                .help(state.isLiveMode ? "Return to wake-word listening" : "Listen continuously without a wake word")
-
-                Button {
-                    if state.isLiveMode {
-                        WakeAndSTTManager.shared.toggleLiveMode()
-                        state.isWakeListeningEnabled = false
-                        WakeAndSTTManager.shared.stopListening()
-                    } else if !state.isWakeListeningEnabled {
-                        state.isWakeListeningEnabled = true
-                        WakeAndSTTManager.shared.startListening()
-                    } else {
-                        onVoiceTap()
-                    }
-                } label: {
-                    Image(systemName: state.isWakeListeningEnabled ? "mic.fill" : "mic.slash.fill")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.68))
-                        .frame(width: 28, height: 28)
-                        .background(Color.white.opacity(0.08), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .disabled(state.isListeningPausedForLock || !state.permissions.microphone)
-                .help(state.isLiveMode ? "Mute microphone and end Live" : (state.isWakeListeningEnabled ? "Speak a command" : "Enable wake-word listening"))
-                .accessibilityLabel(state.isLiveMode ? "Mute microphone" : (state.isWakeListeningEnabled ? "Speak a command" : "Unmute microphone"))
+                .help(state.isLiveMode ? "End Live and turn off the microphone" : "Keep listening until you end Live")
 
                 Button {
                     onSubmit(viewModel.inputText)

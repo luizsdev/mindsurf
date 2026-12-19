@@ -314,7 +314,7 @@ final class RestingTypeBarController {
         watch(appState.$isScreenRecording.removeDuplicates())
         watch(appState.$screenRecordingCountdown.map { ($0 ?? 0) > 0 }.removeDuplicates())
         watch(appState.$isSessionAwake.removeDuplicates())
-        watch(appState.$isWakeListeningEnabled.removeDuplicates())
+        watch(appState.$isLiveMode.removeDuplicates())
         watch(appState.$isListeningPausedForLock.removeDuplicates())
         watch(appState.$statusPillPlacement.removeDuplicates())
         watch(appState.$replyText.map { $0 != nil }.removeDuplicates())
@@ -463,7 +463,7 @@ final class RestingTypeBarController {
         let openMic = StatusPillController.showsOpenMicIndicator(
             phase: appState.phase,
             isSessionAwake: appState.isSessionAwake,
-            isListeningEnabled: appState.isWakeListeningEnabled,
+            isListeningEnabled: appState.isLiveMode,
             isPausedForLock: appState.isListeningPausedForLock,
             hasOtherPillContent: blocking
         )

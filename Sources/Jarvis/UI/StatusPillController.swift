@@ -255,7 +255,7 @@ public final class StatusPillController {
 
         // The open-mic indicator, the error state, user pause and the chosen position also drive the pill.
         appState.$isSessionAwake
-            .combineLatest(appState.$errorPillLabel, appState.$statusPillPlacement, appState.$isWakeListeningEnabled)
+            .combineLatest(appState.$errorPillLabel, appState.$statusPillPlacement, appState.$isLiveMode)
             .combineLatest(appState.$isListeningPausedForLock, appState.$pausedByUserTakeover)
             .receive(on: RunLoop.main)
             .sink { [weak self] _, _, _ in
@@ -408,7 +408,7 @@ public final class StatusPillController {
         Self.showsOpenMicIndicator(
             phase: appState.phase,
             isSessionAwake: appState.isSessionAwake,
-            isListeningEnabled: appState.isWakeListeningEnabled,
+            isListeningEnabled: appState.isLiveMode,
             isPausedForLock: appState.isListeningPausedForLock,
             hasOtherPillContent: hasPillContent(appState: appState)
         )
@@ -663,188 +663,49 @@ private struct DarkGlassPillBackdrop: NSViewRepresentable {
     }
 }
 
-/// Isolated ~20 Hz voice-reactive orb observing ONLY `VoiceMeterState.shared` so audio-level updates
-/// redraw strictly the orb while `phase == .listening` (never the outer pill or SettingsView).
-private struct VoiceReactiveOrbView: View {
-    let phase: JarvisPhase
-    let isRecording: Bool
-    let isActive: Bool
-    var isError: Bool = false
-    @ObservedObject private var voiceMeter = VoiceMeterState.shared
-
-    @State private var orbitAngle: Double = 0
-    @State private var breatheScale: CGFloat = 1.0
-    @State private var isOrbitRunning: Bool = false
-
-    private var isListening: Bool { phase == .listening }
-    private var audioLevel: CGFloat { isListening ? CGFloat(voiceMeter.level) : 0 }
-
-    private var orbColors: (outer: Color, core: Color, rim: Color) {
-        if isError {
-            return (
-                Color(red: 1.0, green: 0.52, blue: 0.40),
-                Color(red: 0.90, green: 0.30, blue: 0.22),
-                Color(red: 1.0, green: 0.86, blue: 0.80)
-            )
-        }
-        if isRecording {
-            return (
-                Color(red: 1.0, green: 0.36, blue: 0.38),
-                Color(red: 0.90, green: 0.16, blue: 0.22),
-                Color(red: 1.0, green: 0.80, blue: 0.82)
-            )
-        }
-        switch phase {
-        case .listening:
-            return (
-                Color(red: 0.36, green: 0.78, blue: 1.0),
-                Color(red: 0.16, green: 0.56, blue: 0.98),
-                Color(red: 0.78, green: 0.94, blue: 1.0)
-            )
-        case .thinking:
-            return (
-                Color(red: 0.48, green: 0.70, blue: 1.0),
-                Color(red: 0.34, green: 0.52, blue: 0.98),
-                Color(red: 0.84, green: 0.90, blue: 1.0)
-            )
-        case .acting:
-            return (
-                Color(red: 0.34, green: 0.76, blue: 1.0),
-                Color(red: 0.14, green: 0.54, blue: 0.98),
-                Color(red: 0.80, green: 0.95, blue: 1.0)
-            )
-        case .confirming:
-            return (
-                Color(red: 1.0, green: 0.72, blue: 0.32),
-                Color(red: 0.95, green: 0.52, blue: 0.14),
-                Color(red: 1.0, green: 0.92, blue: 0.76)
-            )
-        default:
-            return (
-                Color(red: 0.40, green: 0.76, blue: 1.0),
-                Color(red: 0.20, green: 0.55, blue: 0.96),
-                Color(red: 0.82, green: 0.94, blue: 1.0)
-            )
-        }
-    }
-
-    private var baseGlowOpacity: Double {
-        if isRecording { return 0.48 }
-        switch phase {
-        case .listening: return 0.42
-        case .thinking: return 0.46
-        case .acting: return 0.38
-        case .confirming: return 0.50
-        default: return 0.34
-        }
-    }
-
-    private var phaseScaleMultiplier: CGFloat {
-        if isRecording { return 1.03 }
-        switch phase {
-        case .listening: return 1.02
-        case .thinking: return 1.04
-        case .acting: return 1.0
-        case .confirming: return 1.03
-        default: return 1.0
-        }
-    }
-
+struct MollusCloud: View {
+    let size: CGFloat
+    var lift: CGFloat = 0
     var body: some View {
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let glowOpacity = min(0.82, baseGlowOpacity + Double(audioLevel) * 0.32)
-        let petalOffset: CGFloat = 6.5 + (reduceMotion ? 0 : audioLevel * 2.2)
-        let phaseReactiveBoost: CGFloat = reduceMotion ? 1.0 : (phaseScaleMultiplier + audioLevel * 0.05)
-
         ZStack {
-            Circle()
-                .fill(orbColors.outer.opacity(glowOpacity))
-                .frame(width: 48, height: 48)
-                .blur(radius: 8)
-                .animation(.easeInOut(duration: 0.30), value: phase)
-                .animation(.easeInOut(duration: 0.30), value: isRecording)
-                .animation(.easeOut(duration: 0.08), value: audioLevel)
-
-            ZStack {
-                ZStack {
-                    ForEach(0..<5, id: \.self) { i in
-                        let rad = Double(i) * (360.0 / 5.0) * .pi / 180.0
-                        Circle()
-                            .fill(
-                                RadialGradient(
-                                    colors: [orbColors.rim.opacity(0.92), orbColors.outer.opacity(0.88), orbColors.core.opacity(0.75)],
-                                    center: .center,
-                                    startRadius: 2,
-                                    endRadius: 17
-                                )
-                            )
-                            .frame(width: 24, height: 24)
-                            .offset(x: CGFloat(cos(rad)) * petalOffset, y: CGFloat(sin(rad)) * petalOffset)
-                    }
-                }
-                .animation(.easeInOut(duration: 0.30), value: phase)
-                .animation(.easeInOut(duration: 0.30), value: isRecording)
-                .animation(.easeOut(duration: 0.08), value: petalOffset)
-                .rotationEffect(.degrees(orbitAngle))
-
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [orbColors.rim.opacity(0.95), orbColors.outer.opacity(0.92), orbColors.core],
-                            center: .topLeading,
-                            startRadius: 3,
-                            endRadius: 22
-                        )
-                    )
-                    .frame(width: 30, height: 30)
-                    .animation(.easeInOut(duration: 0.30), value: phase)
-                    .animation(.easeInOut(duration: 0.30), value: isRecording)
-            }
-            .scaleEffect(breatheScale)
-            .scaleEffect(phaseReactiveBoost)
-            .animation(.easeInOut(duration: 0.32), value: phase)
-            .animation(.easeOut(duration: 0.08), value: audioLevel)
-            .shadow(color: orbColors.core.opacity(0.35 + Double(audioLevel) * 0.20), radius: 9, y: 3)
-
-            OrbPointerEmblem(isListening: isListening, level: audioLevel)
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: isListening)
-                .frame(width: 14, height: 14)
-                .shadow(color: Color.white.opacity(0.45), radius: 2, y: 0.5)
-        }
-        .frame(width: 48, height: 42)
-        .onAppear {
-            syncOrbit(active: isActive)
-        }
-        .onChange(of: isActive) { _, active in
-            syncOrbit(active: active)
-        }
+            Capsule().fill(LinearGradient(colors: [.mint, Color(red: 0.02, green: 0.55, blue: 0.39)], startPoint: .top, endPoint: .bottom))
+                .frame(width: size * 0.91, height: size * 0.39).offset(y: size * 0.11)
+            puff(0.47, -0.25, 0.06 - lift * 0.07)
+            puff(0.62, -0.02, -0.065 - lift * 0.11)
+            puff(0.49, 0.24, 0.04 + lift * 0.035)
+            puff(0.39, 0.035, 0.11 - lift * 0.03)
+        }.frame(width: size, height: size * 0.84).accessibilityHidden(true)
     }
 
-    private func syncOrbit(active: Bool) {
-        let shouldRun = active && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        guard shouldRun != isOrbitRunning else { return }
-        isOrbitRunning = shouldRun
-        if shouldRun {
-            var resetTx = Transaction(animation: nil)
-            resetTx.disablesAnimations = true
-            withTransaction(resetTx) {
-                orbitAngle = 0
-                breatheScale = 1.0
+    private func puff(_ d: CGFloat, _ x: CGFloat, _ y: CGFloat) -> some View {
+        Circle().fill(RadialGradient(colors: [Color(red: 0.93, green: 1, blue: 0.96),
+            Color(red: 0.53, green: 0.99, blue: 0.76), Color(red: 0.11, green: 0.78, blue: 0.53),
+            Color(red: 0.01, green: 0.50, blue: 0.38)], center: UnitPoint(x: 0.36, y: 0.13),
+            startRadius: 0, endRadius: size * d * 0.92))
+            .frame(width: size * d, height: size * d).offset(x: size * x, y: size * y)
+    }
+}
+
+private struct VoiceCloud: View {
+    @ObservedObject private var meter = VoiceMeterState.shared
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    let phase: JarvisPhase
+    let size: CGFloat
+    @State private var drift = false
+    var body: some View {
+        let working = phase == .thinking || phase == .acting
+        let level = reduced ? 0 : (phase == .listening ? min(1, CGFloat(meter.level) * 2) : 0)
+        MollusCloud(size: size, lift: working && drift ? 0.82 : level)
+            .rotationEffect(.degrees(working && drift ? -7 : 0))
+            .animation(reduced ? nil : .easeOut(duration: 0.105), value: level)
+            .task(id: working && !reduced) {
+                drift = false
+                guard working && !reduced else { return }
+                while !Task.isCancelled {
+                    withAnimation(.easeInOut(duration: 0.78)) { drift.toggle() }
+                    try? await Task.sleep(for: .milliseconds(800))
+                }
             }
-            withAnimation(.linear(duration: 9.0).repeatForever(autoreverses: false)) {
-                orbitAngle = 360
-            }
-            withAnimation(.easeInOut(duration: 1.5).repeatForever(autoreverses: true)) {
-                breatheScale = 1.06
-            }
-        } else {
-            var stopTx = Transaction(animation: nil)
-            stopTx.disablesAnimations = true
-            withTransaction(stopTx) {
-                orbitAngle = 0
-                breatheScale = 1.0
-            }
-        }
     }
 }
 
@@ -1002,7 +863,7 @@ struct SkydiveStatusWidgetView: View {
         let expanded = hasExpandedContent
         let compact = StatusPillController.showsOpenMicIndicator(
             phase: appState.phase, isSessionAwake: appState.isSessionAwake,
-            isListeningEnabled: appState.isWakeListeningEnabled,
+            isListeningEnabled: appState.isLiveMode,
             isPausedForLock: appState.isListeningPausedForLock, hasOtherPillContent: expanded)
         let undo = isUndoChipOnly
         let animate = !reduceMotion && appState.pendingConfirmation == nil
@@ -1010,12 +871,8 @@ struct SkydiveStatusWidgetView: View {
             if undo {
                 undoChip
                     .transition(ListeningHandoff.transition(compact: true))
-            } else if compact {
-                openMicIndicator
-                    .transition(ListeningHandoff.transition(compact: true))
-            } else if expanded {
-                expandedContent
-                    .transition(ListeningHandoff.transition(compact: false))
+            } else if compact || expanded {
+                content(compact: compact)
             }
         }
         // This panel stays presented between utterances. Animate only the change
@@ -1047,24 +904,17 @@ struct SkydiveStatusWidgetView: View {
         }
     }
 
-    @ViewBuilder var expandedContent: some View {
-        let isRecording = appState.isScreenRecording || (appState.screenRecordingCountdown ?? 0) > 0
-        VStack(spacing: 3) {
-            // 1. Luminous Organic Frosted-Blue Orb with crisp voice-reactive / pointer emblem inside
-            VoiceReactiveOrbView(
-                phase: appState.phase,
-                isRecording: isRecording,
-                isActive: visibility.isVisible && !isUndoChipOnly,
-                isError: isErrorState
-            )
+    var expandedContent: some View { content(compact: false) }
+    var openMicIndicator: some View { content(compact: true) }
 
-            // 2. Frosted dark narrating single-line pill, Guide Mode bar, or Confirm popover
+    @ViewBuilder private func content(compact: Bool) -> some View {
+        VStack(spacing: 3) {
             if let pending = appState.pendingConfirmation {
                 confirmPill(pending)
             } else if guideController.isActive && appState.phase == .sleeping {
                 guideModePill
             } else {
-                statusPill
+                statusPill(compact: compact)
             }
 
             // 3. C13: Clickable Background Browser Mini-PiP tucked cleanly beneath the pill
@@ -1076,11 +926,14 @@ struct SkydiveStatusWidgetView: View {
         }
     }
 
-    private var statusPill: some View {
+    private func statusPill(compact: Bool) -> some View {
         let isRecActive = appState.isScreenRecording || (appState.screenRecordingCountdown ?? 0) > 0
         let canSteer = (appState.phase == .thinking || appState.phase == .acting)
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        return HStack(spacing: 8) {
+        let label = compact ? (appState.isOpenMicHeldForMedia ? "Live · Media" : "Live") : statusTitle
+        return HStack(spacing: 7) {
+            VoiceCloud(phase: appState.phase, size: compact ? 23 : 34)
+            Rectangle().fill(Color.white.opacity(0.28)).frame(width: 1, height: compact ? 14 : 19)
             HStack(spacing: 8) {
                 if isRecActive {
                     Circle()
@@ -1088,18 +941,18 @@ struct SkydiveStatusWidgetView: View {
                         .frame(width: 7, height: 7)
                 }
 
-                Text(statusTitle)
+                Text(label)
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(Color.white)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .fixedSize(horizontal: false, vertical: true)
                     .contentTransition(.opacity)
-                    .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: statusTitle)
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: label)
             }
             .contentShape(Rectangle())
             .onTapGesture {
-                if isErrorState {
+                if compact { WakeAndSTTManager.shared.toggleLiveMode() } else if isErrorState {
                     PopoverMetricsState.shared.onRequestOpenSettingsPopover?()
                 } else if canSteer {
                     NotchCommandBarController.shared.show()
@@ -1111,10 +964,15 @@ struct SkydiveStatusWidgetView: View {
                     .onChanged { _ in StatusPillController.shared.continueDrag() }
                     .onEnded { _ in StatusPillController.shared.finishDrag(appState: appState) }
             )
-            .help(pillHoverText)
+            .help(compact ? "End Live" : pillHoverText)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("Mollus status: \(statusTitle)")
+            .accessibilityLabel("Mollus status: \(label)")
 
+            if compact {
+                Button { WakeAndSTTManager.shared.toggleLiveMode() } label: {
+                    Image(systemName: "mic.fill").foregroundStyle(Color.mint).frame(width: 19, height: 24)
+                }.buttonStyle(.plain).help("End Live").accessibilityLabel("End Live")
+            } else {
             PauseResumeButton(appState: appState)
 
             if isErrorState {
@@ -1162,83 +1020,15 @@ struct SkydiveStatusWidgetView: View {
             .help(isRecActive ? "Stop screen recording" : "Stop Mollus immediately")
             }
         }
+        }
         .padding(.leading, 11)
-        .padding(.trailing, 5.5)
-        .padding(.vertical, 4.5)
-        .background {
-            // Real Liquid Glass on macOS 26+, pinned dark with a near-black scrim so the white
-            // label stays readable in Light Mode (see `MollusGlass.darkBackdrop`); painted
-            // frosted-dark fallback on macOS 14–25. HIG "Materials"/"Adopting Liquid Glass".
-            if #available(macOS 26.0, *) {
-                MollusGlass.darkBackdrop(in: Capsule())
-                    .overlay {
-                        if appState.steeringNotedFlash {
-                            Capsule()
-                                .strokeBorder(Color(red: 0.30, green: 0.86, blue: 0.54).opacity(0.85), lineWidth: 1.15)
-                                .animation(.easeInOut(duration: 0.2), value: appState.steeringNotedFlash)
-                        }
-                    }
-            } else {
-                Capsule()
-                    .fill(.ultraThinMaterial)
-                    .environment(\.colorScheme, .dark)
-                    .overlay(
-                        Capsule()
-                            .fill(MollusGlass.darkTint.opacity(MollusGlass.legacyScrimOpacity))
-                    )
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(
-                                appState.steeringNotedFlash
-                                    ? Color(red: 0.30, green: 0.86, blue: 0.54).opacity(0.85)
-                                    : Color.white.opacity(0.12),
-                                lineWidth: appState.steeringNotedFlash ? 1.15 : 0.8
-                            )
-                            .animation(.easeInOut(duration: 0.2), value: appState.steeringNotedFlash)
-                    )
-            }
-        }
-        .shadow(color: Color.black.opacity(0.28), radius: 12, y: 4)
-        .frame(maxWidth: appState.pausedByUserTakeover ? 336 : 240)
-    }
-
-    /// Open-mic indicator: a compact pure-black capsule matching the reply card, shown while Mollus
-    /// accepts follow-ups without the wake word. Clicking it ends the open-mic window.
-    var openMicIndicator: some View {
-        Button {
-            WakeAndSTTManager.shared.endOpenSessionNow()
-        } label: {
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(Color(red: 0.36, green: 0.78, blue: 1.0))
-                    .frame(width: 6, height: 6)
-                if appState.isLiveMode {
-                    Text(appState.isOpenMicHeldForMedia ? "Live · Media" : "Live")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-                Image(systemName: "mic.fill")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.92))
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(
-                Capsule()
-                    .fill(Color.black)
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.85)
-                    )
-            )
-            .shadow(color: Color.black.opacity(0.28), radius: 10, y: 3)
-            .frame(minWidth: 28, minHeight: 28)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(appState.isLiveMode ? "End Live and return to wake-word listening" : "End follow-up listening")
-        .accessibilityLabel("Mollus is listening for follow-ups")
-        .accessibilityHint("Stops listening until the wake phrase is said again")
+        .padding(.trailing, 8)
+        .frame(minWidth: compact ? 98 : 156, minHeight: compact ? 34 : 44)
+        .background(Capsule().fill(LinearGradient(colors: [Color(white: 0.16), Color(white: 0.065)],
+                                                  startPoint: .top, endPoint: .bottom)))
+        .overlay(Capsule().strokeBorder(appState.steeringNotedFlash ? Color.mint : Color.white.opacity(0.2), lineWidth: 1))
+        .shadow(color: .black.opacity(0.23), radius: 8, y: 3)
+        .frame(maxWidth: appState.pausedByUserTakeover ? 336 : 270)
     }
 
     private var guideModePill: some View {

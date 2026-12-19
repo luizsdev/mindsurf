@@ -160,11 +160,11 @@ public enum ThingsToTry {
     }
 
     public static let examples: [Example] = [
-        Example(phrase: "Mollus, open YouTube", note: "Instant, handled on your Mac"),
+        Example(phrase: "Open YouTube", note: "Instant, handled on your Mac"),
         Example(phrase: "What is this?", note: "Explains what is under your cursor"),
         Example(phrase: "Summarize this page", note: "Reads the screen and answers in a card"),
         Example(phrase: "Type in the chat: running late", note: "Types as you speak"),
-        Example(phrase: "Scroll down... more... up", note: "Keeps going without the wake word"),
+        Example(phrase: "Scroll down... more... up", note: "Changes direction as you speak in Live"),
         Example(phrase: "Reply to the last email and say thanks", note: "A multi-step task across apps"),
         Example(phrase: "Undo that", note: "Rewinds Mollus's last reversible actions"),
         Example(phrase: "Remember that I use Apple Mail for email", note: "Saved to memory.md on your Mac"),
@@ -172,7 +172,7 @@ public enum ThingsToTry {
     ]
 
     /// How to stop Mollus, in one line. Shown wherever examples are shown.
-    public static let howToStop = "To stop Mollus: press Esc twice, say \"stop\", or click the square on the pill."
+    public static let howToStop = "Press Esc twice or click the stop square. In Live, you can also say \"stop listening\"."
 
     /// Short typed examples that rotate in the command bar placeholder.
     public static let commandBarPlaceholders: [String] = [
@@ -188,5 +188,34 @@ public enum ThingsToTry {
         guard !commandBarPlaceholders.isEmpty else { return "Ask Mollus anything…" }
         let count = commandBarPlaceholders.count
         return commandBarPlaceholders[((index % count) + count) % count]
+    }
+}
+
+/// All microphone starts pass this policy. Enrollment records only its bounded sample.
+enum VoiceInputMode: Equatable, Sendable {
+    case off, live, pushToTalk, enrollment
+
+    func canOpen(microphone: Bool, locked: Bool, live: Bool, confirming: Bool) -> Bool {
+        guard microphone, !locked, !confirming else { return false }
+        switch self {
+        case .off: return false
+        case .live: return live
+        case .pushToTalk, .enrollment: return !live
+        }
+    }
+
+    func acceptsTranscript(live: Bool, held: Bool) -> Bool {
+        switch self {
+        case .off, .enrollment: false
+        case .live: live
+        case .pushToTalk: held
+        }
+    }
+
+    /// With a settled local transcript, credit quiet PCM already captured
+    /// before key-up. Keep Apple's finalization grace and uncertain last words.
+    static func releaseGraceMs(earlybird: Bool, hasText: Bool, quietSamples: Int64) -> UInt64 {
+        if earlybird && hasText && quietSamples >= 2_880 { return 0 }
+        return earlybird || hasText ? 140 : 180
     }
 }
