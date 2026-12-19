@@ -673,8 +673,40 @@ struct MollusCloud: View {
             puff(0.47, -0.25, 0.06 - lift * 0.07)
             puff(0.62, -0.02, -0.065 - lift * 0.11)
             puff(0.49, 0.24, 0.04 + lift * 0.035)
-            puff(0.39, 0.035, 0.11 - lift * 0.03)
+            // A tapered slipstream cradles the pointer. Keep the same vector
+            // geometry at menu bar size and in the full-resolution Finder icon.
+            Path { path in
+                func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: size*x, y: size*y) }
+                path.move(to: point(0.005, 0.758))
+                path.addCurve(to: point(0.69, 0.395), control1: point(0.22, 0.81), control2: point(0.54, 0.56))
+                path.addCurve(to: point(0.005, 0.758), control1: point(0.54, 0.69), control2: point(0.20, 0.93))
+            }
+            .fill(LinearGradient(colors: [.mint, .white], startPoint: .leading, endPoint: .trailing))
+            .frame(width: size, height: size * 0.84)
+            .offset(x: -lift * size * 0.04, y: lift * size * 0.025)
+            pointer
+                .fill(LinearGradient(colors: [.white, Color(red: 0.83, green: 1, blue: 0.95)], startPoint: .top, endPoint: .bottom))
+                .overlay(pointer.stroke(Color(red: 0.01, green: 0.21, blue: 0.18),
+                                        style: StrokeStyle(lineWidth: size * 0.043, lineJoin: .round)))
+                .shadow(color: .black.opacity(0.26), radius: size * 0.017, y: size * 0.021)
+                .frame(width: size, height: size * 0.84)
+                .scaleEffect(0.84, anchor: UnitPoint(x: 0.92, y: 0.30))
+                .offset(x: size * 0.048 * lift, y: -size * 0.06 * lift)
         }.frame(width: size, height: size * 0.84).accessibilityHidden(true)
+    }
+
+    private var pointer: Path {
+        Path { path in
+            func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: size*x, y: size*y) }
+            path.move(to: point(0.88, 0.075))
+            path.addLine(to: point(0.32, 0.34))
+            path.addLine(to: point(0.525, 0.39))
+            path.addLine(to: point(0.335, 0.58))
+            path.addLine(to: point(0.435, 0.68))
+            path.addLine(to: point(0.625, 0.48))
+            path.addLine(to: point(0.69, 0.68))
+            path.closeSubpath()
+        }
     }
 
     private func puff(_ d: CGFloat, _ x: CGFloat, _ y: CGFloat) -> some View {

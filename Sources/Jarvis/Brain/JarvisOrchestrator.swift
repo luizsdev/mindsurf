@@ -3593,7 +3593,7 @@ public final class JarvisOrchestrator {
                 return
             }
 
-            // 2. User directly told Jarvis to stop listening -> go fully Live ended!
+            // 2. An explicit request to stop listening ends Live.
             if plan.sleep_listening {
                 if didStreamSay { state.dismissReply() }
                 if sessionMessages.count > prevSessionCount {

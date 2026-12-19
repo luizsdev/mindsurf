@@ -29,6 +29,19 @@ extension MollusTests {
         guard let path = ProcessInfo.processInfo.environment["MOLLUS_RENDER_UI"] else { return }
         let folder = URL(fileURLWithPath: path).appendingPathComponent("Mollus.iconset")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // Sample a complete rise and return for visual inspection.
+        for i in 0...32 {
+            let t = Double(i) / 32
+            let amplitude = (1 - cos(2 * .pi * t)) / 2
+            let preview = MollusCloud(size: 96, lift: 0.82 * amplitude)
+                .rotationEffect(.degrees(-7 * amplitude))
+                .frame(width: 160, height: 120).background(Color(white: 0.105))
+            let renderer = ImageRenderer(content: preview)
+            renderer.scale = 2
+            let bitmap = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+            let png = try #require(bitmap.representation(using: .png, properties: [:]))
+            try png.write(to: URL(fileURLWithPath: path).appendingPathComponent(String(format: "cloud%02d.png", i)))
+        }
         for side in [16,32,128,256,512] {
             for scale in [1,2] {
                 let icon = ZStack {

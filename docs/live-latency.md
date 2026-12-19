@@ -33,7 +33,23 @@ and the normal endpoint still determine when commands can commit. Reuse the
 result across late text-only changes while the PCM, session, model and wake mode
 remain compatible. The normal draft gate stays separate from the acoustic trigger.
 
-The timing file now distinguishes live follow-ups from timed open sessions.
+The timing file now separates Live from push-to-talk. Timed open sessions are retired.
 The optional earlyDecode field records availability of a valid early pass at
 commit. Run python3 scripts/latency.py to see the STT wait and post-dispatch
 waits separately. The old open rows may include either mode.
+
+## Release comparison on this Mac
+
+On the 0.1.4 speech code used in 0.1.5, the same 24 Samantha clips gave the following results.
+These are offline measurements. A real request can include additional device, VAD, model and network delays.
+
+| Measurement | Baseline | Updated |
+| --- | ---: | ---: |
+| Median Live silence target | 460 ms | 300 ms |
+| 95th percentile Live silence target | 2,200 ms | 540 ms |
+| Earlybird prediction steps in paired replay | 664 | 126 |
+| Total Earlybird processing in paired replay | 11.161 s | 9.537 s |
+
+The paired runs alternate execution order and use the same PCM with broad versus navigation-only prediction. All 761 updates retained identical text, timestamps and word confidence scores. Parakeet v2 took 37 ms median on the warm pass. Its normalized text agreed on 24 of 24 short and long tail pairs.
+
+Complete Live questions such as “What am I looking at?” now use the instant delay. Unfinished continuations keep their existing allowance. The legacy wake-word replay is retained as a library check only. It cannot open the mic or enter Live.

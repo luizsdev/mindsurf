@@ -44,7 +44,7 @@ Use Swift 6.2 or newer with macOS SDK 26 or newer. SwiftPM fetches FluidAudio at
 ```zsh
 ./scripts/swiftpm.sh test
 MOLLUS_SIGN_IDENTITY=- ./scripts/build_app.sh
-open build/0.1.4/Mollus.app
+open build/0.1.5/Mollus.app
 ```
 
 The packaging script prints the exact path and uses a fresh subdirectory for repeated builds so it never overwrites a running copy. Quit the previous copy before opening a different one. The local ad-hoc build is not notarized. Changing copies or signatures can require reauthorizing permissions. Use a consistent signing identity for development if you have one. This fork does not check Benson for updates.

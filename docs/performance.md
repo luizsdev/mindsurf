@@ -3,7 +3,7 @@
 Run from the Mollus checkout. The first two commands work without microphone access. The audio pass uses the system voice to synthesize WAV files, runs Earlybird locally and removes its temporary files. No API key is needed.
 
 ```zsh
-app=build/0.1.4/Mollus.app/Contents/MacOS/Mollus
+app=build/0.1.5/Mollus.app/Contents/MacOS/Mollus
 "$app" --voice-regression --live
 "$app" --voice-regression --live --audio --earlybird Resources/Earlybird --min-audio-recall 1 --max-audio-false-wakes 0
 python3 scripts/bench_wake.py ../benson
