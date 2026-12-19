@@ -105,4 +105,20 @@ extension MollusTests {
             }
         }
     }
+
+    @Test func testGuessGateCoversNavigationGrammar() {
+        for lead in ["open up", "open", "go onto", "go on", "go to", "head to", "navigate to",
+                     "take me to", "switch to", "pull up", "bring up", "launch", "start", "visit", "get on"] {
+            for preface in ["", "Please ", "Can you ", "Could you ", "Would you ", "I want you to "] {
+                let start = preface + lead
+                #expect(WakeAndSTTManager.canPredictNavigation(after: start), "\(start)")
+                #expect(WakeAndSTTManager.canPredictNavigation(after: start + " Safari"), "\(start)")
+                #expect(WakeAndSTTManager.extractSpeculativeTarget(from: start + " Safari and search") != nil)
+            }
+        }
+        for text in ["", "Please", "What is this?", "openly", "go back", "I might open Safari",
+                      "why did that happen", "stop", "type open Safari and browse"] {
+            #expect(!WakeAndSTTManager.canPredictNavigation(after: text), "\(text)")
+        }
+    }
 }

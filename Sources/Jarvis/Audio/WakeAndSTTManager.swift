@@ -1206,7 +1206,11 @@ public final class WakeAndSTTManager {
     private var baselineTextBeforeCapture = ""
     private var cachedEndpoint: (context: VoiceEndpointPolicy.Context, decision: VoiceEndpointPolicy.Decision)?
     private var latestCommandText = "" {
-        didSet { if oldValue != latestCommandText { cachedEndpoint = nil } }
+        didSet {
+            guard oldValue != latestCommandText else { return }
+            cachedEndpoint = nil
+            if usingEarlybird && isCommandActive { syncEarlybirdGuessGate() }
+        }
     }
     private var lastNormalizedCommand = ""
     private var lastCommandChangedAt: CFAbsoluteTime = 0
@@ -1217,7 +1221,9 @@ public final class WakeAndSTTManager {
     }
 
     private func syncEarlybirdGuessGate() {
-        let enabled = isCommandActive && !isSteeringCapture && !isLiveDictating && !hasFiredSpeculativeTarget
+        let enabled = usingEarlybird && isCommandActive && !isSteeringCapture && !isLiveDictating
+            && !hasFiredSpeculativeTarget && !requiresVerificationBeforeLiveActions
+            && Self.canPredictNavigation(after: latestCommandText)
         EarlybirdLocalSTT.shared.setGuessEnabled(enabled)
     }
 
@@ -2717,8 +2723,11 @@ public final class WakeAndSTTManager {
 
     private func handleEarlybirdUpdate(_ update: EarlybirdUpdate) {
         guard !isCommittingCommand else { return }
+        let changed = update.text != latestEarlybirdUpdate?.text
         latestEarlybirdUpdate = update
-        if !update.text.isEmpty {
+        // A changed prediction does not amend committed text. Only the
+        // pre-open consumer below needs to see that prediction.
+        if changed && !update.text.isEmpty {
             handleTranscript(update.text, isFinal: false)
         }
 
@@ -2727,6 +2736,8 @@ public final class WakeAndSTTManager {
            !isSteeringCapture,
            !isLiveDictating,
            !hasFiredSpeculativeTarget,
+           !isLiveScrollingPure,
+           !requiresVerificationBeforeLiveActions,
            !latestCommandText.isEmpty,
            !update.guess.isEmpty,
            Self.isEarlybirdConfidentForSpeculativePreOpen(update) {
@@ -5079,11 +5090,24 @@ public final class WakeAndSTTManager {
         let regex: NSRegularExpression
     }
 
+    // All three expressions must agree. A predicted word is consumed only by
+    // pre-open, and pre-open needs a navigation lead, a target and a continuation.
+    private nonisolated static let navigationLead = #"^(?:please\s+|can you\s+|could you\s+|would you\s+|i want you to\s+)?(?:open up|open|go onto|go on|go to|head to|navigate to|take me to|switch to|pull up|bring up|launch|start|visit|get on)"#
+    private nonisolated static let predictedNavigationLead = (try? NSRegularExpression(
+        pattern: #"\#(navigationLead)(?:\s|$)"#
+    )).map(STTRegex.init)
+
+    public nonisolated static func canPredictNavigation(after command: String) -> Bool {
+        guard !command.isEmpty, let regex = predictedNavigationLead?.regex else { return false }
+        let text = command.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        return regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    }
+
     private nonisolated static let speculativeMultiRegex: STTRegex? = (try? NSRegularExpression(
-        pattern: #"^(?:please\s+|can you\s+|could you\s+|would you\s+|i want you to\s+)?(?:open up|open|go onto|go on|go to|head to|navigate to|take me to|switch to|pull up|bring up|launch|start|visit|get on)\s+(?:the\s+|my\s+)?([a-z0-9 .]{1,24}?)\s+(?:and|then|to|so)\b"#
+        pattern: #"\#(navigationLead)\s+(?:the\s+|my\s+)?([a-z0-9 .]{1,24}?)\s+(?:and|then|to|so)\b"#
     )).map(STTRegex.init)
     private nonisolated static let speculativeDirectRegex: STTRegex? = (try? NSRegularExpression(
-        pattern: #"^(?:please\s+|can you\s+|could you\s+|would you\s+|i want you to\s+)?(?:open up|open|go onto|go on|go to|head to|navigate to|take me to|switch to|pull up|bring up|launch|start|visit|get on)\s+(?:the\s+|my\s+)?([a-z0-9.\-]+(?:\s+[a-z0-9.\-]+)?)\s+\S+"#
+        pattern: #"\#(navigationLead)\s+(?:the\s+|my\s+)?([a-z0-9.\-]+(?:\s+[a-z0-9.\-]+)?)\s+\S+"#
     )).map(STTRegex.init)
 
     /// Gates mid-speech speculative pre-opening so low-confidence Earlybird partial drafts (e.g. "no..." -> "Notes")
