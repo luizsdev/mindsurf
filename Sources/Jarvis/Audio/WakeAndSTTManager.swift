@@ -2429,6 +2429,14 @@ public final class WakeAndSTTManager {
                 beginRecognitionSession()
             }
             state.beginLiveSession()
+            // Pay CLI startup during the initial pause before a first command.
+            // Only a local handshake. No screenshot, model turn or draft.
+            if state.isLiveMode && state.providerChoice == .codex && state.codexEnabled {
+                Task { @MainActor in
+                    guard state.isLiveMode, state.providerChoice == .codex, state.codexEnabled else { return }
+                    try? await CodexPlanner.shared.warm()
+                }
+            }
             resetOpenSessionIdleTimer()
             state.appendLog("Live started")
         }
@@ -3663,6 +3671,10 @@ public final class WakeAndSTTManager {
         extraTerms: [String],
         cloudPrompt: String
     ) {
+        // English v2 ignores vocabulary. Never block its start on a focused-window
+        // AX query, a memory file read, or building an unused cloud prompt.
+        let cloud = AppState.shared.sttMode.isCloud
+        guard cloud || ParakeetLocalSTT.modelVersion.isV3Family else { return (nil, nil, nil, [], "") }
         let memory = JarvisMemoryStore.shared.loadPromptSnippet()
         let front = currentSafeFrontmostApp()
         let app = front?.name
@@ -3679,12 +3691,12 @@ public final class WakeAndSTTManager {
             return (raw?.isEmpty == false) ? raw : nil
         }
         let extraTerms = ParakeetLocalSTT.extractWindowTitleTerms(from: windowTitle, maxTerms: 10)
-        let prompt = CloudSTTClient.buildContextPrompt(
+        let prompt = cloud ? CloudSTTClient.buildContextPrompt(
             wakeWord: wakeWord,
             memorySnippet: memory,
             frontmostApp: app,
             extraTerms: extraTerms
-        )
+        ) : ""
         return (memory, app, windowTitle, extraTerms, prompt)
     }
 
@@ -4004,7 +4016,7 @@ public final class WakeAndSTTManager {
                 )
             // Without a refinement engine the live text is final. Keep AX and
             // personal-memory file I/O out of the main-thread commit path.
-            let sttCtx = (cloudChoice != nil || ParakeetLocalSTT.isModelDownloaded())
+            let sttCtx = (AppState.shared.sttMode.isCloud || (prestartedPauseRefine == nil && ParakeetLocalSTT.isModelDownloaded()))
                 ? currentSTTContext(wakeWord: wakeWord)
                 : (memorySnippet: nil, frontmostApp: nil, windowTitle: nil, extraTerms: [], cloudPrompt: "")
             cloudRefineTask = Task { @MainActor [weak self] in
@@ -4259,7 +4271,6 @@ public final class WakeAndSTTManager {
                 }
             }
         } else if let backend = activeRefinementBackend(forLocalTranscript: cmd), !pcmSnapshot.isEmpty {
-            let sttCtx = currentSTTContext(wakeWord: wakeWord)
             // Post-VAD hybrid refinement:
             // - Parakeet Ultra (100% offline CoreML ANE, ~80–110ms)
             // - OpenAI gpt-4o-mini-transcribe / Groq whisper-large-v3-turbo
@@ -4270,6 +4281,9 @@ public final class WakeAndSTTManager {
                 resetPhaseToSleepingIfIdle()
                 return
             }
+            let sttCtx = (AppState.shared.sttMode.isCloud || prestartedPauseRefine == nil)
+                ? currentSTTContext(wakeWord: wakeWord)
+                : (memorySnippet: nil, frontmostApp: nil, windowTitle: nil, extraTerms: [], cloudPrompt: "")
             // Overlap Turn-1 perception (AX + CDP + Screenshot) IN PARALLEL with Parakeet / OpenAI STT!
             isCommittingCommand = true
             sessionGeneration += 1

@@ -558,7 +558,10 @@ public final class ParakeetLocalSTT {
                 return .unavailable
             }
             if Self.activeChoice == choice {
-                AppState.shared.isParakeetLoadedInRAM = await worker.isLoaded(version: version)
+                let loaded = await worker.isLoaded(version: version)
+                if Self.activeChoice == choice && AppState.shared.isParakeetLoadedInRAM != loaded {
+                    AppState.shared.isParakeetLoadedInRAM = loaded
+                }
             }
             let elapsed = start.duration(to: clock.now)
             let ms = Int(Double(elapsed.components.seconds) * 1000.0 + Double(elapsed.components.attoseconds) / 1e15)
