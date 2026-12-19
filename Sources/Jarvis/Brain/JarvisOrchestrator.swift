@@ -4576,8 +4576,12 @@ public final class JarvisOrchestrator {
         let frontAppNow = NSWorkspace.shared.frontmostApplication
         let frontNameLow = (frontAppNow?.localizedName ?? "").lowercased()
         let isBrowserFront = Self.browserAppNames.contains(frontNameLow)
-        if let keys = InstantBrowser.keys(for: low, browser: isBrowserFront),
-           !untrustedOrigin, let pid = frontAppNow?.processIdentifier {
+        // Reserve exact browser phrases even in other apps. In particular,
+        // "open find bar" must not fall through to the generic app launcher.
+        if let browserAction = InstantBrowser.action(for: low) {
+            guard isBrowserFront, !untrustedOrigin, !raw.contains(where: \.isNewline),
+                  let pid = frontAppNow?.processIdentifier else { return (nil, nil) }
+            let keys = browserAction.keys
             await runTier0KeyAction {
                 guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return }
                 InputInjector.shared.pressHotkey(keys)

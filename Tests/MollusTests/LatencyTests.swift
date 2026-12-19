@@ -121,4 +121,27 @@ extension MollusTests {
             #expect(!WakeAndSTTManager.canPredictNavigation(after: text), "\(text)")
         }
     }
+
+    @Test func testBrowserChordsAreExactAndScoped() {
+        for (text, keys) in [
+            ("Go to the next tab.", ["ctrl", "tab"]),
+            ("switch  to the previous tab", ["ctrl", "shift", "tab"]),
+            ("Go to prev tab", ["ctrl", "shift", "tab"]),
+            ("show find bar", ["cmd", "f"]), ("search the page", ["cmd", "f"]),
+            ("buscar en la pagina", ["cmd", "f"]), ("volver atrás", ["cmd", "["]),
+            ("abre nueva pestaña", ["cmd", "t"]), ("actualiza esta página", ["cmd", "r"])
+        ] {
+            #expect(InstantBrowser.keys(for: text, browser: true) == keys)
+            #expect(InstantBrowser.keys(for: text, browser: false) == nil)
+            #expect(InstantBrowser.needsNoPerception(text))
+        }
+        for text in ["forward", "go back to my email", "the next tab and search", "search the page for a card",
+                     "\"refresh\"", "go to\nthe next tab", "click the next tab", "open a new tab and type"] {
+            #expect(InstantBrowser.keys(for: text, browser: true) == nil, "\(text)")
+        }
+        let live = VoiceEndpointPolicy.Context(usingEarlybird: true, isLiveSession: true)
+        #expect(VoiceEndpointPolicy.targetSilenceMs(for: "switch to the previous tab", context: live) == 210)
+        #expect(VoiceEndpointPolicy.targetSilenceMs(for: "find on this page", context: live) == 300)
+        #expect(VoiceEndpointPolicy.targetSilenceMs(for: "refresh this page", context: live) == 540)
+    }
 }

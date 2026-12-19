@@ -274,6 +274,16 @@ public enum VoiceEndpointPolicy {
         if context.isLiveDictating { return result(engine.liveDictationMs) }
         if isTrailing { return result(endpoint.trailingContinuationMs) }
         if complete { return result(engine.instantCommandMs) }
+        if context.isLiveCommand, wordCount >= 3, let browser = InstantBrowser.action(for: partial) {
+            switch browser {
+            case .nextTab, .previousTab, .back:
+                return result(min(engine.instantCommandMs, context.usingEarlybird ? 210 : 250))
+            case .find, .newTab:
+                return result(engine.instantCommandMs)
+            case .forward, .reload, .hardReload:
+                break
+            }
+        }
         if isCompleteInstantCommand(partial, lexicon: lexicon) {
             if context.isLiveSession {
                 switch partial.lowercased().trimmingCharacters(in: edgeTrim) {
