@@ -1,0 +1,19 @@
+Mollus for macOS
+
+Based on Benson, Copyright (c) 2026 Kenvero, MIT.
+https://github.com/kenveroworks/benson/tree/9d8bb4eaaa78f5383149c2489ba1525a64429029
+The app code, tests, scripts, app icon, voice resources and original HUD reference
+were adapted from this snapshot. The original MIT notice is in LICENSE in the
+repository and Benson-MIT.txt in the application.
+
+Includes adaptations of Freefall, Copyright (c) 2026 Freefall contributors, MIT.
+https://github.com/walidboulanouar/freefall/tree/67d375713405aab12cea4bc5eadab121d822af71
+The local early transcription guard draws on src/freefall/audio/early.py.
+The browser command grammar draws on src/freefall/instant.py. Stop during
+spoken feedback draws on src/freefall/live/agent.py.
+The ChatGPT plan provider adapts the local Codex app-server transport and
+tool isolation in src/freefall/providers/chatgpt.py. See Freefall-MIT.txt.
+
+The native app uses FluidAudio and bundled Earlybird weights and tokenizer.
+Additional upstream notices are in Resources/LICENSES in the source and in
+Contents/Resources/LICENSES in the application.

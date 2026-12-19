@@ -1,0 +1,1639 @@
+import AppKit
+import AVFoundation
+import Security
+import ServiceManagement
+import Speech
+import SwiftUI
+
+/// Neutral first-run & voice-pack setup window matching macOS Light/Dark appearance automatically.
+@MainActor
+public final class OnboardingWindowController: NSObject, NSWindowDelegate {
+    public static let shared = OnboardingWindowController()
+
+    private var window: NSWindow?
+
+    private override init() {
+        super.init()
+    }
+
+    /// Returns `true` when required voice-pack downloads are still missing for the selected STT and VAD settings.
+    /// Earlybird and Parakeet require Parakeet; Apple Speech and cloud modes do not.
+    /// Silero VAD is only required when Smart Speech Detection (`useSileroVAD`) is enabled.
+    public nonisolated static func needsVoicePack(
+        sttMode: STTProviderMode,
+        isParakeetInstalled: Bool,
+        isSileroVADInstalled: Bool,
+        useSileroVAD: Bool = true
+    ) -> Bool {
+        let needsSilero = useSileroVAD && !isSileroVADInstalled
+        let needsParakeet: Bool
+        switch sttMode {
+        case .earlybird, .parakeet:
+            needsParakeet = !isParakeetInstalled
+        case .appleLocal, .openAI, .groq:
+            needsParakeet = false
+        }
+        return needsSilero || needsParakeet
+    }
+
+    /// Title of the voice step's main button.
+    /// First-run setup requires downloading any missing voice-pack models needed for the active
+    /// STT and VAD settings before finishing setup; once installed, the button finishes setup.
+    public nonisolated static func voiceStepPrimaryTitle(
+        sttMode: STTProviderMode,
+        isParakeetInstalled: Bool,
+        isSileroVADInstalled: Bool,
+        useSileroVAD: Bool = true,
+        isDownloading: Bool,
+        hasDownloadError: Bool = false
+    ) -> String {
+        let missing = needsVoicePack(
+            sttMode: sttMode,
+            isParakeetInstalled: isParakeetInstalled,
+            isSileroVADInstalled: isSileroVADInstalled,
+            useSileroVAD: useSileroVAD
+        )
+        if !missing { return "Finish Setup" }
+        if isDownloading { return "Downloading Voice Pack…" }
+        if hasDownloadError { return "Retry Voice Pack Download" }
+        return "Download Voice Pack"
+    }
+
+    /// Returns the initial onboarding step to auto-present on launch (`0` = Welcome, `3` = Voice Pack),
+    /// or `nil` when onboarding should stay hidden.
+    /// Never reopens onboarding once `hasCompletedOnboarding` is true.
+    public nonisolated static func autoPresentStep(
+        hasCompletedOnboarding: Bool,
+        needsSetup: Bool,
+        needsVoicePack: Bool
+    ) -> Int? {
+        if hasCompletedOnboarding { return nil }
+        if needsSetup { return 0 }
+        if needsVoicePack { return 3 }
+        return nil
+    }
+
+    public func show(startStep: Int = 0) {
+        if let existing = window {
+            existing.delegate = nil
+            existing.close()
+            window = nil
+        }
+
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 536),
+            styleMask: [.titled, .closable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        win.titlebarAppearsTransparent = true
+        win.titleVisibility = .hidden
+        win.isMovableByWindowBackground = true
+        win.isOpaque = false
+        win.backgroundColor = .clear
+        win.isReleasedWhenClosed = false
+        win.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        win.standardWindowButton(.zoomButton)?.isHidden = true
+        win.delegate = self
+
+        let rootView = OnboardingRootView(
+            appState: AppState.shared,
+            initialStep: startStep,
+            onClose: { [weak self] in
+                self?.close()
+            }
+        )
+        let hosting = NSHostingView(rootView: rootView)
+        hosting.frame = NSRect(x: 0, y: 0, width: 460, height: 536)
+        win.contentView = hosting
+        win.center()
+        win.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        self.window = win
+    }
+
+    public func close() {
+        window?.close()
+        window = nil
+    }
+
+    public func windowWillClose(_ notification: Notification) {
+        window = nil
+    }
+}
+
+// MARK: - Neutral Apple/OpenAI Palette
+
+private struct OnboardingPalette {
+    let isDark: Bool
+
+    var bg: Color { isDark ? Color(white: 0.055) : Color(white: 0.985) }
+    var surface: Color { isDark ? Color(white: 0.095) : Color.white }
+    var surfaceSelected: Color { isDark ? Color(white: 0.125) : Color.white }
+    var fieldBg: Color { isDark ? Color(white: 0.09) : Color.white }
+
+    var border: Color { isDark ? Color.white.opacity(0.085) : Color.black.opacity(0.085) }
+    var borderStrong: Color { isDark ? Color.white.opacity(0.26) : Color.black.opacity(0.32) }
+
+    var textPrimary: Color { isDark ? Color.white.opacity(0.95) : Color.black.opacity(0.90) }
+    var textSecondary: Color { isDark ? Color.white.opacity(0.55) : Color.black.opacity(0.54) }
+    var textTertiary: Color { isDark ? Color.white.opacity(0.36) : Color.black.opacity(0.38) }
+
+    var primaryBg: Color { isDark ? Color.white : Color(white: 0.08) }
+    var primaryFg: Color { isDark ? Color.black : Color.white }
+    var primaryMutedBg: Color { isDark ? Color.white.opacity(0.13) : Color.black.opacity(0.075) }
+    var primaryMutedFg: Color { isDark ? Color.white.opacity(0.84) : Color.black.opacity(0.80) }
+
+    var secondaryBg: Color { isDark ? Color.white.opacity(0.075) : Color.black.opacity(0.05) }
+    var secondaryFg: Color { isDark ? Color.white.opacity(0.78) : Color.black.opacity(0.74) }
+
+    var segmentTrack: Color { isDark ? Color.white.opacity(0.07) : Color.black.opacity(0.055) }
+    var segmentSelectedBg: Color { isDark ? Color(white: 0.19) : Color.white }
+    var segmentSelectedBorder: Color { isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.06) }
+    var segmentSelectedFg: Color { isDark ? Color.white : Color.black.opacity(0.90) }
+
+    var dotActive: Color { isDark ? Color.white.opacity(0.90) : Color.black.opacity(0.84) }
+    var dotInactive: Color { isDark ? Color.white.opacity(0.18) : Color.black.opacity(0.15) }
+
+    var badgeBg: Color { isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.055) }
+    var badgeFg: Color { isDark ? Color.white.opacity(0.56) : Color.black.opacity(0.52) }
+
+    var iconTileBg: Color { isDark ? Color.white.opacity(0.065) : Color.black.opacity(0.045) }
+    var iconTileFg: Color { isDark ? Color.white.opacity(0.82) : Color.black.opacity(0.76) }
+
+    var cardShadow: Color { isDark ? Color.clear : Color.black.opacity(0.035) }
+    var replyCardBg: Color { isDark ? Color(white: 0.105) : Color.white }
+    var replyCardShadow: Color { isDark ? Color.black.opacity(0.45) : Color.black.opacity(0.09) }
+}
+
+private enum OnboardingProvider: String, CaseIterable, Identifiable {
+    case anthropic = "Anthropic"
+    case openAI = "OpenAI"
+    case openRouter = "OpenRouter"
+    case codex = "Codex"
+    case local = "Local"
+    var id: String { rawValue }
+}
+
+private enum OnboardingCloudSTT: String, CaseIterable, Identifiable {
+    case openAI = "OpenAI"
+    case groq = "Groq"
+    var id: String { rawValue }
+}
+
+private enum OnboardingPreviewStage: Equatable {
+    case idle, listening, thinking, opening, replied
+}
+
+// MARK: - Orb
+
+private struct MollusOnboardingOrb: View {
+    var size: CGFloat = 84
+    var isComplete: Bool = false
+    var isDark: Bool = true
+
+    @State private var orbitAngle: Double = 0
+    @State private var breathe: CGFloat = 1.0
+
+    private let outer = Color(red: 0.34, green: 0.72, blue: 1.0)
+    private let core = Color(red: 0.14, green: 0.49, blue: 0.96)
+    private let rim = Color(red: 0.84, green: 0.94, blue: 1.0)
+
+    var body: some View {
+        let scale = size / 84.0
+        ZStack {
+            Circle()
+                .fill(outer.opacity(isDark ? 0.16 : 0.08))
+                .frame(width: 90 * scale, height: 90 * scale)
+                .blur(radius: 16 * scale)
+
+            ZStack {
+                ForEach(0..<5, id: \.self) { i in
+                    let angle = Double(i) * 72.0 + orbitAngle
+                    let rad = angle * .pi / 180.0
+                    Circle()
+                        .fill(
+                            RadialGradient(
+                                colors: [rim.opacity(0.90), outer.opacity(0.84), core.opacity(0.74)],
+                                center: .center,
+                                startRadius: 3 * scale,
+                                endRadius: 28 * scale
+                            )
+                        )
+                        .frame(width: 42 * scale, height: 42 * scale)
+                        .offset(x: CGFloat(cos(rad)) * 10.5 * scale, y: CGFloat(sin(rad)) * 10.5 * scale)
+                }
+
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [rim.opacity(0.95), outer.opacity(0.92), core],
+                            center: .topLeading,
+                            startRadius: 4 * scale,
+                            endRadius: 38 * scale
+                        )
+                    )
+                    .frame(width: 54 * scale, height: 54 * scale)
+            }
+            .scaleEffect(breathe)
+            .shadow(color: core.opacity(isDark ? 0.30 : 0.22), radius: 14 * scale, y: 5 * scale)
+
+            Image(systemName: isComplete ? "checkmark" : "cursorarrow")
+                .font(.system(size: (isComplete ? 22 : 19) * scale, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.96))
+                .shadow(color: Color.black.opacity(0.16), radius: 2, y: 1)
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .frame(width: size, height: size)
+        .onAppear {
+            // Honor Reduce Motion (HIG "Motion"): the perpetual orbit/breathe loop is
+            // decorative and must not run when the user prefers reduced motion.
+            guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+            withAnimation(.linear(duration: 12.0).repeatForever(autoreverses: false)) {
+                orbitAngle = 360
+            }
+            withAnimation(.easeInOut(duration: 2.2).repeatForever(autoreverses: true)) {
+                breathe = 1.045
+            }
+        }
+    }
+}
+
+// MARK: - Root View
+
+struct OnboardingRootView: View {
+    @ObservedObject var appState: AppState
+    let initialStep: Int
+    let onClose: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var step: Int
+    @State private var goingForward: Bool = true
+
+    // Step 0 preview
+    @State private var previewStage: OnboardingPreviewStage = .idle
+    @State private var previewTask: Task<Void, Never>?
+
+    // Step 1 provider / API key
+    @State private var provider: OnboardingProvider
+    @State private var apiKeyInput: String = ""
+    @State private var localHostInput: String
+    @State private var localModelInput: String
+    @State private var localKeyInput: String = ""
+    @State private var keyError: String? = nil
+    @State private var isCheckingKey: Bool = false
+    /// Set after a key was rejected once, so a second press continues anyway.
+    @State private var allowContinueDespiteKeyProblem: Bool = false
+    @State private var lastRejectedKey: String? = nil
+    @State private var keyValidationGeneration: Int = 0
+
+    // Step 3 voice pack
+    @State private var useCloudSTT: Bool
+    @State private var voiceModeEditedByUser: Bool = false
+    @State private var cloudSTT: OnboardingCloudSTT
+    @State private var groqKeyInput: String = ""
+    @State private var downloadError: String? = nil
+    @State private var launchAtLogin: Bool = (SMAppService.mainApp.status == .enabled)
+    @State private var launchAtLoginNote: String? = nil
+
+    init(appState: AppState, initialStep: Int, onClose: @escaping () -> Void) {
+        self.appState = appState
+        self.initialStep = initialStep
+        self.onClose = onClose
+        self._step = State(initialValue: initialStep)
+        let initialProv: OnboardingProvider = {
+            switch appState.providerChoice {
+            case .openAI: return .openAI
+            case .openRouter: return .openRouter
+            case .codex: return .codex
+            case .custom: return .local
+            case .anthropic, .auto: return .anthropic
+            }
+        }()
+        self._provider = State(initialValue: initialProv)
+        let savedURL = appState.customBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isLocal = CustomOpenAIClient.resolvedEndpointURL(from: savedURL).map(CustomOpenAIClient.isLocalEndpoint) ?? false
+        self._localHostInput = State(initialValue: isLocal ? savedURL : "http://localhost:11434/v1")
+        let savedModel = appState.customModelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        self._localModelInput = State(initialValue: isLocal && !savedModel.isEmpty ? savedModel : "qwen3.5:9b")
+        let startsCloud = (appState.sttMode == .openAI || appState.sttMode == .groq)
+        self._useCloudSTT = State(initialValue: startsCloud)
+        self._cloudSTT = State(initialValue: appState.sttMode == .groq ? .groq : .openAI)
+    }
+
+    private var isDark: Bool { colorScheme == .dark }
+    private var p: OnboardingPalette { OnboardingPalette(isDark: isDark) }
+
+    private var selectedKeySaved: Bool {
+        switch provider {
+        case .anthropic: return appState.hasAnthropicKey
+        case .openAI: return appState.hasOpenAIKey
+        case .openRouter: return appState.hasOpenRouterKey
+        case .codex: return appState.codexEnabled
+        case .local:
+            let modelOK = !localModelInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let endpointOK = CustomOpenAIClient.resolvedEndpointURL(from: localHostInput).map(CustomOpenAIClient.isLocalEndpoint) ?? false
+            return modelOK && endpointOK
+        }
+    }
+
+    private var hasKeyOrLocalReady: Bool {
+        if selectedKeySaved { return true }
+        if provider == .local || provider == .codex { return false }
+        return apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).count >= 6
+    }
+
+    private var allPermsGranted: Bool {
+        appState.permissions.microphone && appState.permissions.accessibility && appState.permissions.screenRecording
+    }
+
+    private var effectiveSTTMode: STTProviderMode {
+        guard voiceModeEditedByUser else { return appState.sttMode }
+        if useCloudSTT { return cloudSTT == .groq ? .groq : .openAI }
+        return EarlybirdLocalSTT.isAvailableOnDisk() ? .earlybird : .parakeet
+    }
+
+    private var requiresParakeet: Bool {
+        effectiveSTTMode == .earlybird || effectiveSTTMode == .parakeet
+    }
+
+    private var requiresSilero: Bool {
+        appState.useSileroVAD
+    }
+
+    private var cloudKeyReady: Bool {
+        guard effectiveSTTMode == .openAI || effectiveSTTMode == .groq else { return true }
+        switch effectiveSTTMode {
+        case .openAI: return appState.hasOpenAIKey
+        case .groq:
+            return appState.hasGroqKey || groqKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).count >= 6
+        default:
+            return true
+        }
+    }
+
+    private func go(to next: Int) {
+        keyValidationGeneration &+= 1
+        isCheckingKey = false
+        previewTask?.cancel()
+        previewTask = nil
+        previewStage = .idle
+        goingForward = next >= step
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            // Reduce Motion: swap steps without the sliding spring (HIG "Motion").
+            step = next
+        } else {
+            withAnimation(.smooth(duration: 0.26)) {
+                step = next
+            }
+        }
+    }
+
+    private func stepTransition() -> AnyTransition {
+        let insertion = AnyTransition.offset(x: goingForward ? 18 : -18).combined(with: .opacity)
+        let removal = AnyTransition.offset(x: goingForward ? -12 : 12).combined(with: .opacity)
+        return .asymmetric(insertion: insertion, removal: removal)
+    }
+
+    var setupContent: some View {
+        ZStack {
+            p.bg.ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                topBar
+
+                ZStack {
+                    switch step {
+                    case 0:
+                        welcomeStep.transition(stepTransition())
+                    case 1:
+                        apiKeyStep.transition(stepTransition())
+                    case 2:
+                        permissionsStep.transition(stepTransition())
+                    case 3:
+                        voicePackStep.transition(stepTransition())
+                    default:
+                        doneStep.transition(stepTransition())
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+            }
+            .padding(.horizontal, 28)
+            .padding(.top, 10)
+            .padding(.bottom, 26)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea()
+    }
+
+    var body: some View {
+        setupContent
+        .onAppear {
+            appState.refreshKeychainStatus()
+            appState.isSileroVADInstalled = SileroVADController.isModelCachedOnDisk()
+            ParakeetLocalSTT.shared.refreshInstallState()
+            refreshPermissions()
+        }
+        .onDisappear {
+            previewTask?.cancel()
+        }
+        .task(id: step) {
+            guard step == 2 else { return }
+            while !Task.isCancelled {
+                refreshPermissions()
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
+    }
+
+    // MARK: - Top Bar
+
+    private var topBar: some View {
+        HStack(spacing: 6) {
+            if (1...3).contains(step) && initialStep == 0 {
+                ForEach(1...3, id: \.self) { idx in
+                    Capsule()
+                        .fill(idx <= step ? p.dotActive : p.dotInactive)
+                        .frame(width: idx == step ? 20 : 6, height: 5)
+                }
+            }
+        }
+        .frame(height: 24)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Step \(step) of 3")
+        .accessibilityHidden(!(1...3).contains(step) || initialStep != 0)
+    }
+
+    // MARK: - Step 0: Welcome
+
+    private var welcomeStep: some View {
+        VStack(spacing: 0) {
+            Spacer()
+
+            MollusOnboardingOrb(size: 96, isComplete: false, isDark: isDark)
+                .padding(.bottom, 24)
+
+            Text("Meet Mollus")
+                .font(.system(size: 27, weight: .semibold))
+                .tracking(-0.5)
+                .foregroundStyle(p.textPrimary)
+
+            Text("Control your Mac by voice. Start Live to keep\ntalking without repeating a wake word.")
+                .font(.system(size: 14))
+                .foregroundStyle(p.textSecondary)
+                .multilineTextAlignment(.center)
+                .lineSpacing(3)
+                .padding(.top, 9)
+                .padding(.horizontal, 12)
+
+            ZStack {
+                if previewStage == .idle {
+                    HStack(spacing: 7) {
+                        Image(systemName: "waveform")
+                            .foregroundStyle(Color.blue)
+                        Text("“Open Notes”")
+                            .font(.system(size: 13, weight: .medium))
+                    }
+                    .foregroundStyle(p.textPrimary)
+                    .padding(.horizontal, 15)
+                    .padding(.vertical, 9)
+                    .background(p.segmentTrack, in: Capsule())
+                } else {
+                    miniPreviewCard
+                        .transition(.scale(scale: 0.96).combined(with: .opacity))
+                }
+            }
+            .frame(height: 88)
+            .padding(.top, 18)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.23), value: previewStage)
+
+            Spacer()
+
+            VStack(spacing: 10) {
+                Button { go(to: 1) } label: {
+                    Text("Get Started")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(p.primaryFg)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 41)
+                        .background(Capsule().fill(p.primaryBg))
+                }
+                .buttonStyle(.plain)
+
+                Button { runMiniPreview() } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: previewStage == .idle ? "play.fill" : "arrow.clockwise")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(previewStage == .idle ? "Play preview" : "Replay preview")
+                            .font(.system(size: 13, weight: .medium))
+                    }
+                    .foregroundStyle(p.textSecondary)
+                    .frame(height: 30)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var miniPreviewCard: some View {
+        switch previewStage {
+        case .idle:
+            EmptyView()
+        case .listening, .thinking, .opening:
+            let label = previewStage == .listening ? "Listening" : (previewStage == .thinking ? "Thinking" : "Opening")
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    Text(label)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                    ZStack {
+                        Circle().fill(Color.white).frame(width: 17, height: 17)
+                        RoundedRectangle(cornerRadius: 2).fill(Color.black).frame(width: 6, height: 6)
+                    }
+                }
+                .padding(.leading, 12)
+                .padding(.trailing, 5)
+                .padding(.vertical, 4.5)
+                .background(
+                    Capsule()
+                        .fill(Color.black.opacity(0.90))
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75))
+                )
+                .shadow(color: Color.black.opacity(isDark ? 0.45 : 0.16), radius: 10, y: 4)
+
+                Text(previewStage == .listening ? "\"Mollus, open Notes\"" : "Handled locally")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(p.textTertiary)
+            }
+        case .replied:
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Mollus")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(p.textSecondary)
+                Text("Opened Notes. You can keep talking while Live is on.")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(p.textPrimary)
+                    .lineSpacing(2)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(maxWidth: 310, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(p.replyCardBg)
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(p.border, lineWidth: 0.8))
+            )
+            .shadow(color: p.replyCardShadow, radius: 12, y: 5)
+        }
+    }
+
+    private func runMiniPreview() {
+        previewTask?.cancel()
+        previewTask = Task { @MainActor in
+            previewStage = .listening
+            try? await Task.sleep(nanoseconds: 950_000_000)
+            guard !Task.isCancelled else { return }
+            previewStage = .thinking
+            try? await Task.sleep(nanoseconds: 650_000_000)
+            guard !Task.isCancelled else { return }
+            previewStage = .opening
+            try? await Task.sleep(nanoseconds: 650_000_000)
+            guard !Task.isCancelled else { return }
+            previewStage = .replied
+        }
+    }
+
+    // MARK: - Step 1: API Key
+
+    private var apiKeyStep: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            stepHeader(
+                title: "Connect a model",
+                subtitle: "Use your ChatGPT plan through Codex, an API key or a local model."
+            )
+            .padding(.top, 22)
+
+            HStack(spacing: 3) {
+                ForEach(OnboardingProvider.allCases) { item in
+                    let selected = provider == item
+                    Button {
+                        withAnimation(reduceMotion ? nil : .smooth(duration: 0.20)) {
+                            keyValidationGeneration &+= 1
+                            isCheckingKey = false
+                            provider = item
+                            apiKeyInput = ""
+                            keyError = nil
+                            allowContinueDespiteKeyProblem = false
+                            lastRejectedKey = nil
+                        }
+                    } label: {
+                        Text(item.rawValue)
+                            .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.88)
+                            .foregroundStyle(selected ? p.segmentSelectedFg : p.textSecondary)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 30)
+                            .background(
+                                Capsule()
+                                    .fill(selected ? p.segmentSelectedBg : Color.clear)
+                                    .overlay(Capsule().strokeBorder(selected ? p.segmentSelectedBorder : Color.clear, lineWidth: 0.6))
+                                    .shadow(color: selected && !isDark ? Color.black.opacity(0.07) : Color.clear, radius: 2, y: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isCheckingKey)
+                }
+            }
+            .padding(3)
+            .background(Capsule().fill(p.segmentTrack))
+            .opacity(isCheckingKey ? 0.65 : 1.0)
+            .padding(.top, 24)
+
+            if provider == .codex {
+                CodexAccountView(state: appState)
+                    .padding(.top, 20)
+            } else if provider == .local {
+                let isGemini = localHostInput.lowercased().contains("googleapis.com")
+                    || localHostInput.lowercased().contains("gemini")
+                    || localModelInput.lowercased().contains("gemini")
+                VStack(alignment: .leading, spacing: 12) {
+                    inputField(label: "Endpoint URL", placeholder: "http://localhost:11434/v1", text: $localHostInput, isSecure: false)
+                    inputField(label: "Model ID", placeholder: "qwen3.5:9b", text: $localModelInput, isSecure: false)
+                    inputField(label: "API Key (optional)", placeholder: "Only if your server requires one", text: $localKeyInput, isSecure: true)
+                    // With three fields the page is full, so an error takes the hint's place.
+                    if keyError == nil {
+                        Text(isGemini
+                             ? "Experimental. Gemini uses 0-1000 click coordinates automatically. Mollus is tuned best for Claude Haiku 5.5."
+                             : "Experimental. Ollama, LM Studio and MLX need no key. Smaller local models miss clicks more often than Haiku 5.5.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(p.textTertiary)
+                    }
+                }
+                .padding(.top, 20)
+            } else {
+                let (placeholder, modelHint) = cloudKeyDetails
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("\(provider.rawValue) API key")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(p.textSecondary)
+
+                    if selectedKeySaved && apiKeyInput.isEmpty {
+                        HStack(spacing: 8) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 15))
+                                .foregroundStyle(Color.green)
+                            Text("Saved in macOS Keychain")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(p.textPrimary)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(height: 40)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(p.fieldBg)
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(p.border, lineWidth: 0.85))
+                        )
+                    } else {
+                        HStack(spacing: 8) {
+                            SecureField(placeholder, text: $apiKeyInput)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 13, design: .monospaced))
+                                .foregroundStyle(p.textPrimary)
+                                .disabled(isCheckingKey)
+                                .onChange(of: apiKeyInput) { _, _ in
+                                    keyValidationGeneration &+= 1
+                                    allowContinueDespiteKeyProblem = false
+                                    lastRejectedKey = nil
+                                    keyError = nil
+                                }
+                            if isCheckingKey {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .accessibilityLabel("Checking key")
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(height: 40)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(p.fieldBg)
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(p.border, lineWidth: 0.85))
+                        )
+                        .shadow(color: p.cardShadow, radius: 1.5, y: 1)
+                    }
+
+                    Text(modelHint)
+                        .font(.system(size: 12))
+                        .foregroundStyle(p.textTertiary)
+                        .padding(.top, 2)
+                }
+                .padding(.top, 22)
+            }
+
+            if let err = keyError {
+                Text(err)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.orange)
+                    .padding(.top, 10)
+            }
+
+            Spacer()
+
+            HStack(spacing: 6) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(p.textTertiary)
+                Text(provider == .codex ? "Codex manages your sign-in. Mollus never copies your login." : "Stored in macOS Keychain. Sent only to your chosen provider.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(p.textTertiary)
+            }
+            .padding(.bottom, 16)
+
+            footerNav(
+                backStep: 0,
+                backDisabled: isCheckingKey,
+                primaryTitle: isCheckingKey
+                    ? "Checking key…"
+                    : (allowContinueDespiteKeyProblem ? "Continue anyway" : (hasKeyOrLocalReady ? "Continue" : "Skip for now")),
+                primaryHighlighted: hasKeyOrLocalReady && !isCheckingKey,
+                primaryDisabled: isCheckingKey,
+                primaryAction: { commitProviderAndContinue() }
+            )
+        }
+    }
+
+    private var cloudKeyDetails: (String, String) {
+        switch provider {
+        case .anthropic: return ("sk-ant-api03-...", "Recommended. Mollus is tuned for Claude Haiku 5.5.")
+        case .openAI: return ("sk-proj-...", "Uses GPT-6 Luna. Mollus is tuned best for Claude Haiku 5.5.")
+        case .openRouter: return ("sk-or-v1-...", "Uses \(appState.openRouterModelID). Change models from the Mollus menu.")
+        case .codex, .local: return ("", "")
+        }
+    }
+
+    private func commitProviderAndContinue() {
+        keyError = nil
+        switch provider {
+        case .codex:
+            if appState.codexEnabled { appState.providerChoice = .codex }
+            go(to: 2)
+        case .anthropic, .openAI, .openRouter:
+            let account: KeychainStore.Account
+            let choice: LLMProviderChoice
+            let validatorProvider: APIKeyValidator.Provider
+            switch provider {
+            case .anthropic:
+                account = .anthropic
+                choice = .anthropic
+                validatorProvider = .anthropic
+            case .openAI:
+                account = .openAI
+                choice = .openAI
+                validatorProvider = .openAI
+            case .openRouter:
+                account = .openRouter
+                choice = .openRouter
+                validatorProvider = .openRouter
+            case .codex, .local:
+                return
+            }
+
+            let trimmed = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+            appState.providerChoice = choice
+            guard !trimmed.isEmpty else {
+                go(to: 2)
+                return
+            }
+            if allowContinueDespiteKeyProblem && lastRejectedKey == trimmed {
+                // The user saw the warning for this exact key and chose to continue anyway.
+                allowContinueDespiteKeyProblem = false
+                lastRejectedKey = nil
+                apiKeyInput = ""
+                go(to: 2)
+                return
+            }
+            let status = KeychainStore.saveWithStatus(trimmed, for: account)
+            guard status == errSecSuccess else {
+                keyError = KeychainStore.describeError(status)
+                return
+            }
+            appState.refreshKeychainStatus()
+            // Check the key now, so a typo shows up here instead of on the first real command.
+            allowContinueDespiteKeyProblem = false
+            lastRejectedKey = nil
+            isCheckingKey = true
+            keyValidationGeneration &+= 1
+            let generation = keyValidationGeneration
+            Task { @MainActor in
+                let result = await APIKeyValidator.validate(provider: validatorProvider, key: trimmed)
+                guard keyValidationGeneration == generation else { return }
+                isCheckingKey = false
+                if result.isProblem {
+                    keyError = result.note
+                    lastRejectedKey = trimmed
+                    allowContinueDespiteKeyProblem = true
+                } else {
+                    apiKeyInput = ""
+                    go(to: 2)
+                }
+            }
+        case .local:
+            let url = localHostInput.trimmingCharacters(in: .whitespacesAndNewlines)
+            let model = localModelInput.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !url.isEmpty {
+                appState.customBaseURL = url
+            }
+            if !model.isEmpty {
+                appState.customModelID = model
+            }
+            let localKey = localKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !localKey.isEmpty {
+                let status = KeychainStore.saveWithStatus(localKey, for: .custom)
+                guard status == errSecSuccess else {
+                    keyError = KeychainStore.describeError(status)
+                    return
+                }
+                localKeyInput = ""
+                appState.refreshKeychainStatus()
+            }
+            if selectedKeySaved {
+                appState.providerChoice = .custom
+            }
+            go(to: 2)
+        }
+    }
+
+    // MARK: - Step 2: Permissions
+
+    private var permissionsStep: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            stepHeader(
+                title: "Allow permissions",
+                subtitle: "Choose what Mollus can access on this Mac."
+            )
+            .padding(.top, 22)
+
+            VStack(spacing: 10) {
+                permissionRow(
+                    icon: "mic.fill",
+                    title: "Microphone",
+                    detail: "Hear your wake word and voice commands",
+                    granted: appState.permissions.microphone,
+                    onAllow: { requestMicPermission() }
+                )
+                permissionRow(
+                    icon: "hand.point.up.left.fill",
+                    title: "Accessibility",
+                    detail: "Click, type, scroll, and read UI labels for you",
+                    granted: appState.permissions.accessibility,
+                    onAllow: { requestAccessibilityPermission() }
+                )
+                permissionRow(
+                    icon: "macwindow",
+                    title: "Screen Recording",
+                    detail: "Use screen context for requests and Live",
+                    granted: appState.permissions.screenRecording,
+                    onAllow: { requestScreenPermission() }
+                )
+            }
+            .padding(.top, 24)
+
+            Spacer()
+
+            HStack(spacing: 6) {
+                Image(systemName: "shield.lefthalf.filled")
+                    .font(.system(size: 11))
+                    .foregroundStyle(p.textTertiary)
+                Text("Privacy Shield masks password managers, keys, and cards before upload.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(p.textTertiary)
+            }
+            .padding(.bottom, 16)
+
+            footerNav(
+                backStep: 1,
+                primaryTitle: allPermsGranted ? "Continue" : "Continue anyway",
+                primaryHighlighted: allPermsGranted,
+                primaryDisabled: false,
+                primaryAction: { go(to: 3) }
+            )
+        }
+    }
+
+    private func requestMicPermission() {
+        let status = AVCaptureDevice.authorizationStatus(for: .audio)
+        if status == .denied || status == .restricted {
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
+                NSWorkspace.shared.open(url)
+            }
+            refreshPermissions()
+        } else {
+            Task { @MainActor in
+                _ = await WakeAndSTTManager.shared.requestPermissions()
+                refreshPermissions()
+            }
+        }
+    }
+
+    private func requestAccessibilityPermission() {
+        _ = AccessibilityEngine.shared.isTrusted(prompt: true)
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+        refreshPermissions()
+    }
+
+    private func requestScreenPermission() {
+        _ = ScreenVisionEngine.shared.requestScreenRecordingPermission()
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+            NSWorkspace.shared.open(url)
+        }
+        refreshPermissions()
+    }
+
+    private func refreshPermissions() {
+        appState.permissions.microphone = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        appState.permissions.speechRecognition = SFSpeechRecognizer.authorizationStatus() == .authorized
+        appState.permissions.accessibility = AccessibilityEngine.shared.isTrusted(prompt: false)
+        appState.permissions.screenRecording = ScreenVisionEngine.shared.hasScreenRecordingPermission()
+        if appState.permissions.accessibility {
+            InputInjector.shared.startHardwareMonitor()
+        }
+        let canEarlybird = EarlybirdLocalSTT.isAvailableOnDisk() && appState.sttMode.usesEarlybirdTriggerWhenAvailable
+        if appState.permissions.microphone && (appState.permissions.speechRecognition || canEarlybird)
+            && appState.isWakeListeningEnabled && !WakeAndSTTManager.shared.isRunning {
+            WakeAndSTTManager.shared.startListening()
+        }
+    }
+
+    // MARK: - Step 3: Voice (required offline voice pack so every user gets accurate voice from command #1)
+
+    private var areRequiredVoiceModelsReady: Bool {
+        !OnboardingWindowController.needsVoicePack(
+            sttMode: effectiveSTTMode,
+            isParakeetInstalled: appState.isParakeetInstalled,
+            isSileroVADInstalled: appState.isSileroVADInstalled,
+            useSileroVAD: appState.useSileroVAD
+        )
+    }
+
+    private var isVoicePackBusy: Bool {
+        (requiresSilero && appState.isSileroVADDownloading)
+            || (requiresParakeet && appState.isParakeetDownloading)
+    }
+
+    private var voicePackStep: some View {
+        let primaryTitle = OnboardingWindowController.voiceStepPrimaryTitle(
+            sttMode: effectiveSTTMode,
+            isParakeetInstalled: appState.isParakeetInstalled,
+            isSileroVADInstalled: appState.isSileroVADInstalled,
+            useSileroVAD: appState.useSileroVAD,
+            isDownloading: isVoicePackBusy,
+            hasDownloadError: downloadError != nil
+        )
+
+        return VStack(alignment: .leading, spacing: 0) {
+            stepHeader(
+                title: "Set up your voice",
+                subtitle: "Keep speech recognition on this Mac or choose a cloud service."
+            )
+            .padding(.top, 16)
+
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 10) {
+                    if requiresParakeet {
+                        voicePackRow
+                    } else if !useCloudSTT {
+                        appleSpeechRow
+                    } else {
+                        cloudSTTSection
+                    }
+
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            let switchToCloud = requiresParakeet
+                            voiceModeEditedByUser = true
+                            useCloudSTT = switchToCloud
+                            downloadError = nil
+                        }
+                    } label: {
+                        Text(requiresParakeet ? "Use cloud transcription instead (OpenAI / Groq)" : "Use on-device speech instead ($0)")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(p.textSecondary)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isVoicePackBusy)
+
+                    wakePhraseRow
+
+                    optionalVoiceSafetySection
+
+                    if initialStep == 0 {
+                        launchAtLoginRow
+                    }
+
+                    if let err = downloadError {
+                        Text(err)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.orange)
+                            .lineLimit(3)
+                    }
+                }
+                .padding(.top, 14)
+                .padding(.bottom, 8)
+            }
+
+            footerNav(
+                backStep: (initialStep == 0 && !isVoicePackBusy) ? 2 : nil,
+                primaryTitle: primaryTitle,
+                primaryHighlighted: cloudKeyReady && !isVoicePackBusy,
+                primaryDisabled: !cloudKeyReady || isVoicePackBusy,
+                primaryAction: { finishVoiceSetup() }
+            )
+            .padding(.top, 6)
+        }
+        .onChange(of: appState.isParakeetInstalled) { _, _ in
+            advanceIfVoicePackFinished()
+        }
+        .onChange(of: appState.isSileroVADInstalled) { _, _ in
+            advanceIfVoicePackFinished()
+        }
+        .onChange(of: appState.isParakeetDownloading) { _, downloading in
+            if !downloading && requiresParakeet && !appState.isParakeetInstalled {
+                let note = appState.parakeetStatusNote.trimmingCharacters(in: .whitespacesAndNewlines)
+                downloadError = note.isEmpty ? "Download did not finish. Check your connection and try again." : note
+            }
+        }
+    }
+
+    /// The required on-device voice pack, with real download progress.
+    private var voicePackRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Voice pack (\(appState.parakeetModelChoice.shortName))")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(p.textPrimary)
+                    Text(parakeetDetailLine)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(p.textSecondary)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                if areRequiredVoiceModelsReady {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 18))
+                        .foregroundStyle(Color.green)
+                        .accessibilityLabel("Installed")
+                } else {
+                    Text(isVoicePackBusy ? "Downloading…" : "Required")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(p.badgeFg)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(p.badgeBg))
+                }
+            }
+            if isVoicePackBusy {
+                if let fraction = appState.parakeetDownloadFraction {
+                    ProgressView(value: fraction)
+                        .controlSize(.small)
+                        .accessibilityLabel("Voice pack download")
+                } else {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .fill(p.surface)
+                .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(p.border, lineWidth: 0.8))
+        )
+        .shadow(color: p.cardShadow, radius: 2, y: 1)
+    }
+
+    private var appleSpeechRow: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Apple Speech")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(p.textPrimary)
+                Text(areRequiredVoiceModelsReady
+                    ? "Active in Settings (no Parakeet download needed)."
+                    : "Active in Settings. Downloading Smart Speech Detection (~2 MB).")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(p.textSecondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            if areRequiredVoiceModelsReady {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 18))
+                    .foregroundStyle(Color.green)
+                    .accessibilityLabel("Ready")
+            } else {
+                Text(isVoicePackBusy ? "Downloading…" : "Required")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(p.badgeFg)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(p.badgeBg))
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .fill(p.surface)
+                .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(p.border, lineWidth: 0.8))
+        )
+        .shadow(color: p.cardShadow, radius: 2, y: 1)
+    }
+
+    private var cloudSTTSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 3) {
+                ForEach(OnboardingCloudSTT.allCases) { item in
+                    let selected = cloudSTT == item
+                    Button {
+                        voiceModeEditedByUser = true
+                        cloudSTT = item
+                        downloadError = nil
+                    } label: {
+                        Text(item.rawValue)
+                            .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                            .foregroundStyle(selected ? p.segmentSelectedFg : p.textSecondary)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 28)
+                            .background(Capsule().fill(selected ? p.segmentSelectedBg : Color.clear))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(3)
+            .background(Capsule().fill(p.segmentTrack))
+
+            if cloudSTT == .groq && !appState.hasGroqKey {
+                inputField(label: "Groq API key", placeholder: "gsk_...", text: $groqKeyInput, isSecure: true)
+            } else if cloudSTT == .openAI && !appState.hasOpenAIKey {
+                Text("Add an OpenAI API key in step 1 (or in Settings) to use OpenAI cloud voice.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.orange)
+            } else {
+                Text("Only short command clips are sent for transcription.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(p.textTertiary)
+            }
+        }
+    }
+
+    /// "Hey Mollus" is harder to trigger by accident than the name alone.
+    private var wakePhraseRow: some View {
+        let presets = VoiceLexicon.active.wake.selectablePhrases
+        let current = WakePhraseChoice.from(wakeWord: appState.wakeWord, presets: presets)
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Wake phrase")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(p.textPrimary)
+                Text("\"Hey Mollus\" is harder to trigger by accident")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(p.textSecondary)
+            }
+            Spacer(minLength: 8)
+            HStack(spacing: 3) {
+                ForEach(presets, id: \.self) { preset in
+                    let selected = current == .preset(preset)
+                    Button {
+                        appState.wakeWord = preset
+                    } label: {
+                        Text(WakePhraseChoice.displayName(forPreset: preset))
+                            .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
+                            .foregroundStyle(selected ? p.segmentSelectedFg : p.textSecondary)
+                            .padding(.horizontal, 10)
+                            .frame(height: 26)
+                            .background(Capsule().fill(selected ? p.segmentSelectedBg : Color.clear))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            .padding(3)
+            .background(Capsule().fill(p.segmentTrack))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(p.surface)
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(p.border, lineWidth: 0.8))
+        )
+    }
+
+    /// Voice ID and echo cancellation are Beta and stay off unless chosen here or in Settings.
+    private var optionalVoiceSafetySection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Optional (Beta)")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(p.textSecondary)
+            betaToggleRow(
+                title: "Voice ID",
+                detail: SpeakerVerifierController.isSupportedOnThisOS
+                    ? "Only act on your voice (~8 MB). Record three short phrases in Settings to finish."
+                    : "Only act on your voice. Needs macOS 15 or later.",
+                isOn: Binding(
+                    get: { appState.useSpeakerVerification },
+                    set: { enabled in
+                        appState.useSpeakerVerification = enabled
+                        if enabled && !appState.isSpeakerModelInstalled {
+                            Task { @MainActor in
+                                _ = await SpeakerVerifierController.shared.downloadModelIfNeeded { _ in }
+                                appState.isSpeakerModelInstalled = SpeakerVerifierController.shared.isModelInstalled
+                            }
+                        }
+                    }
+                ),
+                enabled: SpeakerVerifierController.isSupportedOnThisOS
+            )
+            betaToggleRow(
+                title: "Echo cancellation",
+                detail: SystemAudioLoopback.isSupported
+                    ? "Hears you over music or video from the Mac's speakers (~19 MB). macOS asks for audio-capture permission."
+                    : "Hears you over the Mac's speakers. Needs macOS 14.2 or later.",
+                isOn: Binding(
+                    get: { appState.useSpeechEnhancement },
+                    set: { enabled in
+                        appState.useSpeechEnhancement = enabled
+                        if enabled && !appState.isEnhancerModelInstalled {
+                            Task { @MainActor in
+                                _ = await SpeechEnhancerController.shared.downloadModelIfNeeded { _ in }
+                                appState.isEnhancerModelInstalled = SpeechEnhancerController.shared.isModelInstalled
+                            }
+                        }
+                    }
+                ),
+                enabled: SystemAudioLoopback.isSupported
+            )
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(p.surface)
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(p.border, lineWidth: 0.8))
+        )
+    }
+
+    private func betaToggleRow(title: String, detail: String, isOn: Binding<Bool>, enabled: Bool) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(p.textPrimary)
+                Text(detail)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(p.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Toggle(title, isOn: isOn)
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .controlSize(.small)
+                .disabled(!enabled)
+                .accessibilityLabel(title)
+        }
+    }
+
+    private var launchAtLoginRow: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Launch at login")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(p.textPrimary)
+                Text(launchAtLoginNote ?? "Keep Mollus ready in your menu bar")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(launchAtLoginNote == nil ? p.textSecondary : Color.orange)
+                    .lineLimit(2)
+            }
+            Spacer()
+            Toggle("Launch at login", isOn: Binding(
+                get: { launchAtLogin },
+                set: { enabled in toggleLaunchAtLogin(enabled) }
+            ))
+            .toggleStyle(.switch)
+            .labelsHidden()
+            .controlSize(.small)
+            .accessibilityLabel("Launch at login")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(p.surface)
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(p.border, lineWidth: 0.8))
+        )
+    }
+
+    private var parakeetDetailLine: String {
+        if areRequiredVoiceModelsReady {
+            return "Installed. Runs on the Apple Neural Engine ($0, offline)."
+        }
+        let note = appState.parakeetStatusNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        if isVoicePackBusy {
+            return note.isEmpty ? "Downloading voice pack…" : note
+        }
+        if !note.isEmpty {
+            return note
+        }
+        if requiresSilero {
+            return "Silero VAD + \(appState.parakeetModelChoice.shortName) ($0 offline, one-time download)."
+        }
+        return "\(appState.parakeetModelChoice.shortName) ($0 offline, one-time download)."
+    }
+
+    private func advanceIfVoicePackFinished() {
+        guard step == 3, areRequiredVoiceModelsReady else { return }
+        downloadError = nil
+        appState.hasCompletedOnboarding = true
+        go(to: 4)
+    }
+
+    /// Downloads any missing required voice-pack models before advancing to Done.
+    /// Never overwrites existing STT or Silero preferences unless the user explicitly changed mode here.
+    private func finishVoiceSetup() {
+        if effectiveSTTMode == .groq && !appState.hasGroqKey {
+            let trimmed = groqKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                let status = KeychainStore.saveWithStatus(trimmed, for: .groq)
+                guard status == errSecSuccess else {
+                    downloadError = KeychainStore.describeError(status)
+                    return
+                }
+                groqKeyInput = ""
+                appState.refreshKeychainStatus()
+            }
+        }
+        downloadError = nil
+        if voiceModeEditedByUser {
+            appState.sttMode = effectiveSTTMode
+        }
+        if areRequiredVoiceModelsReady {
+            appState.hasCompletedOnboarding = true
+            go(to: 4)
+            return
+        }
+        if requiresSilero && !appState.isSileroVADInstalled && !appState.isSileroVADDownloading {
+            SileroVADController.shared.downloadAndLoad()
+        }
+        if requiresParakeet && !appState.isParakeetInstalled && !appState.isParakeetDownloading {
+            ParakeetLocalSTT.shared.downloadModel()
+        }
+    }
+
+    private func toggleLaunchAtLogin(_ enabled: Bool) {
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+            launchAtLogin = (SMAppService.mainApp.status == .enabled)
+            launchAtLoginNote = nil
+        } catch {
+            launchAtLogin = (SMAppService.mainApp.status == .enabled)
+            launchAtLoginNote = "Requires running Mollus.app (enable in System Settings > Login Items)."
+        }
+    }
+
+    // MARK: - Step 4: Done
+
+    private var doneStep: some View {
+        VStack(spacing: 0) {
+            MollusOnboardingOrb(size: 62, isComplete: true, isDark: isDark)
+                .padding(.top, 10)
+                .padding(.bottom, 12)
+
+            Text("You're all set")
+                .font(.system(size: 23, weight: .semibold))
+                .tracking(-0.4)
+                .foregroundStyle(p.textPrimary)
+
+            Text("Find Mollus in the menu bar whenever you need it.")
+                .font(.system(size: 13))
+                .foregroundStyle(p.textSecondary)
+                .multilineTextAlignment(.center)
+                .padding(.top, 5)
+
+            VStack(spacing: 7) {
+                tipRow(
+                    icon: "waveform",
+                    headline: "\"\(WakePhraseChoice.displayName(forPreset: appState.wakeWord.lowercased())), open YouTube\"",
+                    detail: "Say it once, then keep talking naturally"
+                )
+                tipRow(
+                    icon: "cursorarrow.rays",
+                    headline: "\"What is this?\"",
+                    detail: "Explains what is under your cursor"
+                )
+                tipRow(
+                    icon: "doc.text.magnifyingglass",
+                    headline: "\"Summarize this page\"",
+                    detail: "Reads the screen and answers in a card"
+                )
+                tipRow(
+                    icon: "waveform.circle",
+                    headline: appState.notchBarHotkey.displayName + "  ·  Live",
+                    detail: "Choose Live for hands-free follow-ups or type a request"
+                )
+                tipRow(
+                    icon: "stop.circle",
+                    headline: "To stop Mollus",
+                    detail: "Press Esc twice, say \"stop\", or click the square on the pill"
+                )
+            }
+            .padding(.top, 14)
+
+            Spacer(minLength: 8)
+
+            Button(action: onClose) {
+                Text("Start Using Mollus")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(p.primaryFg)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 41)
+                    .background(Capsule().fill(p.primaryBg))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    // MARK: - Shared Helpers
+
+    private func stepHeader(title: String, subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.system(size: 22, weight: .semibold))
+                .tracking(-0.35)
+                .foregroundStyle(p.textPrimary)
+            Text(subtitle)
+                .font(.system(size: 13))
+                .foregroundStyle(p.textSecondary)
+                .lineSpacing(2)
+        }
+    }
+
+    private func inputField(label: String, placeholder: String, text: Binding<String>, isSecure: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(p.textSecondary)
+            Group {
+                if isSecure {
+                    SecureField(placeholder, text: text)
+                } else {
+                    TextField(placeholder, text: text)
+                }
+            }
+            .textFieldStyle(.plain)
+            .font(.system(size: 13, design: .monospaced))
+            .foregroundStyle(p.textPrimary)
+            .padding(.horizontal, 12)
+            .frame(height: 38)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(p.fieldBg)
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(p.border, lineWidth: 0.85))
+            )
+            .shadow(color: p.cardShadow, radius: 1.5, y: 1)
+        }
+    }
+
+    private func permissionRow(icon: String, title: String, detail: String, granted: Bool, onAllow: @escaping () -> Void) -> some View {
+        HStack(spacing: 13) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(p.iconTileBg)
+                    .frame(width: 36, height: 36)
+                Image(systemName: icon)
+                    .font(.system(size: 14.5, weight: .medium))
+                    .foregroundStyle(p.iconTileFg)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(p.textPrimary)
+                Text(detail)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(p.textSecondary)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 8)
+            if granted {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 18))
+                    .foregroundStyle(Color.green)
+            } else {
+                Button(action: onAllow) {
+                    Text("Allow")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(p.secondaryFg)
+                        .frame(width: 56, height: 27)
+                        .background(
+                            Capsule()
+                                .fill(p.secondaryBg)
+                                .overlay(Capsule().strokeBorder(p.border, lineWidth: 0.6))
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .fill(p.surface)
+                .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(p.border, lineWidth: 0.8))
+        )
+        .shadow(color: p.cardShadow, radius: 2, y: 1)
+    }
+
+    private func tipRow(icon: String, headline: String, detail: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(p.iconTileFg)
+                .frame(width: 32, height: 32)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(p.iconTileBg))
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text(headline)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(p.textPrimary)
+                Text(detail)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(p.textSecondary)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(p.surface)
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(p.border, lineWidth: 0.8))
+        )
+        .shadow(color: p.cardShadow, radius: 1.5, y: 1)
+    }
+
+    private func footerNav(
+        backStep: Int?,
+        backDisabled: Bool = false,
+        primaryTitle: String,
+        primaryHighlighted: Bool,
+        primaryDisabled: Bool,
+        primaryAction: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 10) {
+            if let backStep {
+                Button { go(to: backStep) } label: {
+                    Text("Back")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(p.secondaryFg)
+                        .frame(width: 82, height: 40)
+                        .background(
+                            Capsule()
+                                .fill(p.secondaryBg)
+                                .overlay(Capsule().strokeBorder(p.border, lineWidth: 0.7))
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(backDisabled)
+                .opacity(backDisabled ? 0.55 : 1.0)
+            }
+
+            Button(action: primaryAction) {
+                Text(primaryTitle)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(primaryHighlighted ? p.primaryFg : p.primaryMutedFg)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 40)
+                    .background(Capsule().fill(primaryHighlighted ? p.primaryBg : p.primaryMutedBg))
+            }
+            .buttonStyle(.plain)
+            .disabled(primaryDisabled)
+            .opacity(primaryDisabled ? 0.65 : 1.0)
+        }
+    }
+}
