@@ -1,8 +1,7 @@
 <div align="center">
-  <h1>
-    <img src="docs/icon.png" width="54" height="54" alt="Mindsurf icon" align="absmiddle" />&nbsp;
-    Mindsurf
-  </h1>
+  <img src="docs/icon.png" width="108" height="108" alt="Mindsurf icon" />
+
+  <h1>Mindsurf</h1>
 
   <p>
     <img src="https://img.shields.io/badge/release-v0.1.5--40-2563eb?style=flat-square" alt="Release v0.1.5-40" />
@@ -17,11 +16,11 @@
     On-device speech recognition, pre-click control verification, numbered overlays, and an optional local VLM router —<br />
     with seamless escalation to Claude, OpenAI, Gemini, OpenRouter, or your ChatGPT plan when tasks get complex.
   </p>
-</div>
 
-<p align="center">
-  <img src="docs/controls.png" alt="Mindsurf command bar and Live indicator" width="720" />
-</p>
+  <br />
+
+  <img src="docs/settings.png" alt="Mindsurf native macOS interface" width="420" />
+</div>
 
 ---
 
