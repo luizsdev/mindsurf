@@ -40,7 +40,7 @@ Speech recognition is no longer the bottleneck (`Parakeet v2` warms at **37–39
 **Memory guide:**
 - **8–16 GB Macs:** Skip the local VLM and run **cloud-first** — cloud performance with `Haiku 5.5`, `Gemini`, `GPT-6 Luna`, or your `ChatGPT` plan (via Codex) is genuinely great, and Mindsurf's zero-LLM local shortcuts still feel instant.
 - **24 GB Macs (tested sweet spot):** Keep **`Qwen3-VL-4B` (~3.3 GB)** resident comfortably alongside Chrome and your editor for sub-150 ms routing and fast local vision, escalating only hard tasks to the cloud.
-- **36–128 GB Macs:** Room for larger local MoE models (e.g. `Qwen3-30B-A3B`) to push local accuracy even closer to cloud frontier models.
+- **36–128 GB Macs (Billionaire?!) :** Room for larger local MoE models (e.g. `Qwen3-30B-A3B`) to push local accuracy even closer to cloud frontier models.
 
 > Cloud models remain first-class in Mindsurf. The local router only handles confident, low-risk commands — negations, risky actions, and complex multi-step work always escalate cleanly to your chosen cloud model.
 
