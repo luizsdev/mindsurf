@@ -19,7 +19,7 @@ struct OpenRouterModelPicker: View {
             HStack {
                 Text("Model").fontWeight(.medium)
                 Text(selection)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .help(selection)
@@ -40,24 +40,24 @@ struct OpenRouterModelPicker: View {
 
             if failed {
                 Text("Couldn’t refresh OpenRouter models. Your selection is saved.")
-                    .font(.caption)
+                    .font(MindsurfPanel.note)
                     .foregroundStyle(.orange)
             } else if !loading && !models.contains(where: { $0.id == selection }) {
                 Text("This model is no longer listed. Choose another model.")
-                    .font(.caption)
+                    .font(MindsurfPanel.note)
                     .foregroundStyle(.orange)
             }
 
             if !models.isEmpty {
                 TextField("Search by name or model ID", text: $query)
-                    .textFieldStyle(.roundedBorder)
+                    .mindsurfField()
                     .focused($searching)
                     .onSubmit {
                         if let model = results.first { select(model) }
                     }
 
                 if results.isEmpty {
-                    Text("No matching models").font(.callout).foregroundStyle(.secondary)
+                    Text("No matching models").font(.callout).foregroundStyle(MindsurfTheme.textSecondary)
                 } else {
                     ScrollViewReader { proxy in
                         ScrollView {
@@ -79,8 +79,8 @@ struct OpenRouterModelPicker: View {
                     }
                 }
                 Text("\(models.count) models with image input and tool calling")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
             }
         }
         .task(id: refreshID) {
@@ -106,18 +106,18 @@ struct OpenRouterModelPicker: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(model.name).font(.system(size: 12, weight: .medium))
-                    Text(model.id).font(.caption).foregroundStyle(.secondary)
+                    Text(model.id).font(MindsurfPanel.note).foregroundStyle(MindsurfTheme.textSecondary)
                 }
                 .lineLimit(1)
                 .truncationMode(.middle)
                 Spacer(minLength: 4)
                 if selected {
-                    Image(systemName: "checkmark").foregroundStyle(.tint)
+                    Image(systemName: "checkmark").foregroundStyle(MindsurfTheme.accent)
                 }
             }
             .padding(.horizontal, 9)
             .frame(height: 41)
-            .background(selected ? Color.accentColor.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+            .background(selected ? MindsurfTheme.accent.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

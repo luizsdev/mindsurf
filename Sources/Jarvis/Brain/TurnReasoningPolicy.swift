@@ -99,6 +99,17 @@ public enum TurnReasoningPolicy {
         repliedWithoutTool && turn >= 2 && nudgesSoFar < 1
     }
 
+    /// A provider may finish valid research in prose. A second request for
+    /// exactly the same answer in a tool wrapper wastes time and quota.
+    static func answeredResearch(_ text: String?, command: String, observed: Bool, failed: Bool) -> Bool {
+        guard observed, !failed, JarvisOrchestrator.commandAsksForAnswer(command),
+              let text = text?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty, !JarvisOrchestrator.isTrivialActionAcknowledgement(text) else { return false }
+        let line = text.lowercased().replacingOccurrences(of: "’", with: "'")
+        return !["i'll ", "i will ", "let me ", "i'm going to ", "i need to ", "searching", "checking",
+                 "opening", "i'm looking", "i'm checking", "i'm searching"].contains(where: line.hasPrefix)
+    }
+
     public static let toolCallNudge =
         "Your last reply was plain text with no `execute_batch` call, so nothing ran. Call `execute_batch` now: continue with actions, or set done:true and put the message for the user in `say`."
 

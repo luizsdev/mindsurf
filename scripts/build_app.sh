@@ -42,6 +42,7 @@ if [[ ! -f "${BIN_PATH}" ]]; then
 fi
 
 mkdir -p "${MACOS_DIR}" "${CONTENTS_DIR}/Resources"
+cp "$ROOT_DIR/Resources/dexter_locator.py" "$CONTENTS_DIR/Resources/"
 cp "${BIN_PATH}" "${MACOS_DIR}/${APP_NAME}"
 chmod +x "${MACOS_DIR}/${APP_NAME}"
 

@@ -269,6 +269,7 @@ public enum DiagnosticsReport {
         hasAnthropicKey: Bool,
         hasOpenAIKey: Bool,
         hasOpenRouterKey: Bool,
+        hasGeminiKey: Bool = false,
         hasCustomKey: Bool,
         openRouterModelID: String,
         customBaseURL: String,
@@ -280,6 +281,8 @@ public enum DiagnosticsReport {
             return hasAnthropicKey ? "ready" : "missing key"
         case .openAI:
             return hasOpenAIKey ? "ready" : "missing key"
+        case .gemini:
+            return hasGeminiKey ? "ready" : "missing key"
         case .openRouter:
             if !hasOpenRouterKey { return "missing key" }
             let model = openRouterModelID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -309,6 +312,7 @@ public enum DiagnosticsReport {
             hasAnthropicKey: state.hasAnthropicKey,
             hasOpenAIKey: state.hasOpenAIKey,
             hasOpenRouterKey: state.hasOpenRouterKey,
+            hasGeminiKey: state.hasGeminiKey,
             hasCustomKey: state.hasCustomKey,
             openRouterModelID: state.openRouterModelID,
             customBaseURL: state.customBaseURL,
@@ -337,6 +341,10 @@ public enum DiagnosticsReport {
             ("push to talk", state.pushToTalkTrigger.rawValue),
             ("abort hotkey", state.abortHotkey.rawValue),
             ("command bar hotkey", state.notchBarHotkey.rawValue),
+            ("swooplet", state.swoopletMode.rawValue),
+            ("gemini live", onOff(state.geminiLive)),
+            ("gemini live actions", onOff(state.geminiLiveActs)),
+            ("dock icon", onOff(state.showInDock)),
             ("pill placement", state.statusPillPlacement.rawValue),
             ("privacy shield", onOff(state.enablePrivacyShield)),
             ("confirm risky actions", onOff(state.requireVoiceConfirmation)),
@@ -394,5 +402,71 @@ public enum DiagnosticsReport {
         NSPasteboard.general.clearContents()
         _ = NSPasteboard.general.setString(text, forType: .string)
         return text
+    }
+}
+
+/// Detects the provider for a pasted API key from its documented prefix (OpenSky `app/ai.js`).
+public enum APIKeyAutoDetect {
+    public static func provider(for rawKey: String) -> LLMProviderChoice? {
+        let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return nil }
+        if key.hasPrefix("sk-ant-") { return .anthropic }
+        if key.hasPrefix("sk-or-") { return .openRouter }
+        if key.hasPrefix("AIza") || key.hasPrefix("AQ.") { return .gemini }
+        if key.hasPrefix("sk-proj-") || key.hasPrefix("sk-") { return .openAI }
+        return nil
+    }
+}
+
+/// Checks whether a Mindsurf command bar shortcut collides with common macOS system shortcuts
+/// stored in `com.apple.symbolichotkeys` (OpenSky `app/hotkey.js`).
+public enum SystemHotkeyConflicts {
+    private static let cmdMask = 1_048_576
+    private static let optMask = 524_288
+    private static let ctrlMask = 262_144
+    private static let shiftMask = 131_072
+    private static let relevantMask = cmdMask | optMask | ctrlMask | shiftMask
+
+    private static let knownShortcuts: [(id: String, name: String)] = [
+        ("64", "macOS Spotlight"),
+        ("65", "Finder search"),
+        ("60", "Select previous input source"),
+        ("61", "Select next input source")
+    ]
+
+    public static func warning(for hotkey: NotchBarHotkey) -> String? {
+        guard let entries = UserDefaults(suiteName: "com.apple.symbolichotkeys")?
+            .dictionary(forKey: "AppleSymbolicHotKeys") else {
+            return nil
+        }
+        return warning(for: hotkey, symbolicHotKeys: entries)
+    }
+
+    public static func warning(for hotkey: NotchBarHotkey, symbolicHotKeys: [String: Any]) -> String? {
+        let target = signature(for: hotkey)
+        for shortcut in knownShortcuts {
+            guard let entry = symbolicHotKeys[shortcut.id] as? [String: Any],
+                  (entry["enabled"] as? Bool) == true,
+                  let value = entry["value"] as? [String: Any],
+                  let params = value["parameters"] as? [Any],
+                  params.count >= 3,
+                  let keyCode = (params[1] as? NSNumber)?.intValue,
+                  let flags = (params[2] as? NSNumber)?.intValue else {
+                continue
+            }
+            if keyCode == target.keyCode && (flags & relevantMask) == target.modifiers {
+                return "Conflicts with \(shortcut.name). Change one of them in System Settings → Keyboard Shortcuts."
+            }
+        }
+        return nil
+    }
+
+    private static func signature(for hotkey: NotchBarHotkey) -> (keyCode: Int, modifiers: Int) {
+        switch hotkey {
+        case .optionSpace: return (49, optMask)
+        case .cmdShiftSpace: return (49, cmdMask | shiftMask)
+        case .ctrlSpace: return (49, ctrlMask)
+        case .optionJ: return (38, optMask)
+        }
     }
 }

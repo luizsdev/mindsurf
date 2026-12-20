@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import os
 
-/// OpenAI Responses API client with SSE & persistent WebSocket streaming tool-call execution,
+/// OpenAI Responses API client with SSE streaming tool-call execution,
 /// zero-cost TLS pre-warming, stateless `store: false` requests, `detail: "original"` screenshots
 /// (with automatic `"high"` fallback), optional Fast Mode (`service_tier: "fast"`), prompt caching
 /// (`prompt_cache_key`), model-aware `reasoning.effort`, & telemetry.
@@ -10,17 +10,14 @@ public final class OpenAIClient: JarvisLLMClient, @unchecked Sendable {
     public static let shared = OpenAIClient()
 
     private static let endpointURL = URL(string: "https://api.openai.com/v1/responses")!
-    fileprivate static let webSocketURL = URL(string: "wss://api.openai.com/v1/responses")!
     private static let defaultImageDetail = "original"
 
     private struct ClientConfig: Sendable {
         var useFastMode: Bool = false
-        var useWebSocketMode: Bool = false
     }
 
     private let session: URLSession = LLMNetworking.makeHardenedSession(requestTimeout: 30, resourceTimeout: 60)
     private let configLock = OSAllocatedUnfairLock(initialState: ClientConfig())
-    private let wsSession = OpenAIWebSocketSession()
 
     internal init() {}
 
@@ -30,18 +27,6 @@ public final class OpenAIClient: JarvisLLMClient, @unchecked Sendable {
         set { configLock.withLock { $0.useFastMode = newValue } }
     }
 
-    /// When `true`, streams via a persistent `wss://api.openai.com/v1/responses` session with
-    /// connection-local `previous_response_id` chaining and transparent fallback to REST SSE.
-    public var useWebSocketMode: Bool {
-        get { configLock.withLock { $0.useWebSocketMode } }
-        set {
-            configLock.withLock { $0.useWebSocketMode = newValue }
-            if !newValue {
-                resetWebSocketSession()
-            }
-        }
-    }
-
     /// Pricing multiplier applied when OpenAI Fast Mode (`service_tier: "fast"`) is active.
     public nonisolated static func fastModeMultiplier(enabled: Bool) -> Double {
         enabled ? 2.0 : 1.0
@@ -49,34 +34,6 @@ public final class OpenAIClient: JarvisLLMClient, @unchecked Sendable {
 
     public func prewarmConnection() {
         LLMNetworking.prewarmStream(url: Self.endpointURL)
-    }
-
-    /// Cancels/closes any active Responses API WebSocket and clears `previous_response_id` / `syncedMessageCount`.
-    public func resetWebSocketSession() {
-        wsSession.resetSync()
-        let ws = wsSession
-        Task.detached(priority: .utility) {
-            await ws.clearStateIfStale()
-        }
-    }
-
-    /// Connects (if needed) and sends a `generate: false` `response.create` frame to prime the persistent
-    /// WebSocket session, caching the returned `response.id` for the next turn's `previous_response_id`.
-    public func prewarmWebSocket(apiKey: String, modelID: String, systemPrompt: String) async {
-        guard useWebSocketMode, !apiKey.isEmpty, !modelID.isEmpty else { return }
-        let fastMode = useFastMode
-        let event = buildWebSocketPrewarmEvent(modelID: modelID, systemPrompt: systemPrompt, fastMode: fastMode)
-        guard let data = try? LLMNetworking.serializeRequestBody(event),
-              let json = String(data: data, encoding: .utf8) else {
-            return
-        }
-        await wsSession.prewarm(
-            apiKey: apiKey,
-            modelID: modelID,
-            systemPrompt: systemPrompt,
-            fastMode: fastMode,
-            eventJSON: json
-        )
     }
 
     public func executePlan(_ payload: LLMRequestPayload) async throws -> LLMResponseResult {
@@ -147,8 +104,6 @@ public final class OpenAIClient: JarvisLLMClient, @unchecked Sendable {
         try await executePlanStreaming(payload, onActionReady: onActionReady, onSayDelta: onSayDelta, onIgnoreKnown: { _ in })
     }
 
-    /// The early `ignore` callback fires on the REST SSE transport. WebSocket mode never calls it, so an
-    /// open-mic first turn there keeps holding its actions until the response ends, as before.
     public func executePlanStreaming(
         _ payload: LLMRequestPayload,
         onActionReady: @escaping @Sendable (ActionStep) -> Void,
@@ -163,38 +118,6 @@ public final class OpenAIClient: JarvisLLMClient, @unchecked Sendable {
         let hasImage = payload.messages.contains(where: \.hasImage)
         var currentEffort = payload.reasoningEffort.openAIValue(modelID: payload.modelID, tier: payload.tier)
         var currentDetail = Self.defaultImageDetail
-
-        if useWebSocketMode {
-            do {
-                let parsed = try await wsSession.executeTurn(
-                    payload: payload,
-                    fastMode: fastMode,
-                    effortOverride: currentEffort,
-                    imageDetailOverride: currentDetail,
-                    client: self,
-                    onActionReady: onActionReady,
-                    onSayDelta: onSayDelta
-                )
-                let elapsed = start.duration(to: clock.now)
-                let ms = Int(Double(elapsed.components.seconds) * 1000.0 + Double(elapsed.components.attoseconds) / 1e15)
-                return LLMResponseResult(
-                    plan: parsed.plan,
-                    latencyMs: ms,
-                    modelUsed: payload.modelID,
-                    usage: parsed.usage
-                )
-            } catch is CancellationError {
-                resetWebSocketSession()
-                throw CancellationError()
-            } catch let wsErr as WebSocketFallbackError {
-                if wsErr.alreadyEmittedOutput {
-                    throw wsErr.underlying
-                }
-                // Transparently fall back to REST SSE below.
-            } catch {
-                // Transparently fall back to REST SSE below.
-            }
-        }
 
         var retriedDetail = false
         var retriedEffort = false
@@ -349,106 +272,6 @@ public final class OpenAIClient: JarvisLLMClient, @unchecked Sendable {
             effortOverride: effortOverride,
             imageDetailOverride: imageDetailOverride
         )
-    }
-
-    /// Builds a `response.create` event frame for `wss://api.openai.com/v1/responses`.
-    /// When `previousResponseID` is provided and `payload.messages.count > syncedMessageCount`,
-    /// chains via `previous_response_id` and encodes only the new tail messages; otherwise omits
-    /// `previous_response_id` and sends the full `input`.
-    public func buildWebSocketCreateEvent(
-        _ payload: LLMRequestPayload,
-        previousResponseID: String? = nil,
-        syncedMessageCount: Int = 0,
-        effortOverride: String? = nil,
-        imageDetailOverride: String? = nil
-    ) -> [String: Any] {
-        let canChain = (previousResponseID?.isEmpty == false)
-            && syncedMessageCount >= 0
-            && payload.messages.count > syncedMessageCount
-
-        let messagesToEncode: ArraySlice<ConversationMessage> = canChain
-            ? payload.messages.dropFirst(syncedMessageCount)
-            : payload.messages[...]
-
-        var event = buildRequestBody(
-            messages: messagesToEncode,
-            systemPrompt: payload.systemPrompt,
-            modelID: payload.modelID,
-            tier: payload.tier,
-            reasoningEffort: payload.reasoningEffort,
-            effortOverride: effortOverride,
-            imageDetailOverride: imageDetailOverride
-        )
-        event["type"] = "response.create"
-        if canChain, let prevID = previousResponseID {
-            event["previous_response_id"] = prevID
-        }
-        return event
-    }
-
-    /// Builds a `generate: false` `response.create` warm-up event frame for WebSocket pre-warming.
-    public func buildWebSocketPrewarmEvent(
-        modelID: String,
-        systemPrompt: String
-    ) -> [String: Any] {
-        buildWebSocketPrewarmEvent(modelID: modelID, systemPrompt: systemPrompt, fastMode: useFastMode)
-    }
-
-    private func buildWebSocketPrewarmEvent(
-        modelID: String,
-        systemPrompt: String,
-        fastMode: Bool
-    ) -> [String: Any] {
-        var event: [String: Any] = [
-            "type": "response.create",
-            "generate": false,
-            "model": modelID,
-            "instructions": systemPrompt,
-            "tools": Self.executeBatchTools,
-            "tool_choice": ["type": "function", "name": "execute_batch"],
-            "parallel_tool_calls": false,
-            "store": false,
-            "prompt_cache_key": "jarvis-desktop-v4"
-        ]
-        if fastMode {
-            event["service_tier"] = "fast"
-        }
-        return event
-    }
-
-    fileprivate func serializeWebSocketCreateEvent(
-        _ payload: LLMRequestPayload,
-        previousResponseID: String?,
-        syncedMessageCount: Int,
-        effortOverride: String,
-        imageDetailOverride: String,
-        fastMode: Bool
-    ) throws -> String {
-        let canChain = (previousResponseID?.isEmpty == false)
-            && syncedMessageCount >= 0
-            && payload.messages.count > syncedMessageCount
-        let messagesToEncode: ArraySlice<ConversationMessage> = canChain
-            ? payload.messages.dropFirst(syncedMessageCount)
-            : payload.messages[...]
-        var event = buildRequestBody(
-            messages: messagesToEncode,
-            systemPrompt: payload.systemPrompt,
-            modelID: payload.modelID,
-            tier: payload.tier,
-            reasoningEffort: payload.reasoningEffort,
-            effortOverride: effortOverride,
-            imageDetailOverride: imageDetailOverride,
-            fastModeOverride: fastMode
-        )
-        event["type"] = "response.create"
-        if canChain, let prevID = previousResponseID {
-            event["previous_response_id"] = prevID
-        }
-        let data = try LLMNetworking.serializeRequestBody(event)
-        guard let json = String(data: data, encoding: .utf8) else {
-            throw LLMClientError.invalidResponse("Failed to encode OpenAI WebSocket frame")
-        }
-        return json
     }
 
     private func buildRequestBody<S: Collection>(
@@ -702,7 +525,7 @@ public final class OpenAIClient: JarvisLLMClient, @unchecked Sendable {
     }
 }
 
-/// Shared incremental event accumulator used by both REST SSE and WebSocket Responses API transports.
+/// Shared incremental event accumulator for Responses API streams.
 struct ResponsesStreamAccumulator {
     private var scanner = StreamingActionScanner()
     private var sayScanner = StreamingSayScanner()
@@ -845,377 +668,5 @@ struct ResponsesStreamAccumulator {
             throw LLMClientError.invalidResponse("Empty OpenAI streaming response")
         }
         return (plan, resolvedUsage)
-    }
-}
-
-private struct WebSocketFallbackError: Error {
-    let underlying: Error
-    let alreadyEmittedOutput: Bool
-}
-
-private struct SendableWSTask: @unchecked Sendable {
-    let task: URLSessionWebSocketTask
-}
-
-private final class WebSocketCancellationSlot: @unchecked Sendable {
-    private let lock = NSLock()
-    private var generation: UInt64 = 0
-    private var taskBox: SendableWSTask?
-
-    var currentGeneration: UInt64 {
-        lock.withLock { generation }
-    }
-
-    func attach(_ newTask: SendableWSTask, generation expectedGen: UInt64) -> Bool {
-        lock.withLock {
-            guard generation == expectedGen else { return false }
-            taskBox = newTask
-            return true
-        }
-    }
-
-    func detach(_ target: SendableWSTask) {
-        lock.withLock {
-            if taskBox?.task === target.task {
-                taskBox = nil
-            }
-        }
-    }
-
-    @discardableResult
-    func bumpAndCancel(code: URLSessionWebSocketTask.CloseCode = .normalClosure) -> UInt64 {
-        let (nextGen, oldTask): (UInt64, SendableWSTask?) = lock.withLock {
-            generation &+= 1
-            let old = taskBox
-            taskBox = nil
-            return (generation, old)
-        }
-        oldTask?.task.cancel(with: code, reason: nil)
-        return nextGen
-    }
-
-    func cancel(matchingGeneration expectedGen: UInt64, code: URLSessionWebSocketTask.CloseCode = .goingAway) {
-        let oldTask: SendableWSTask? = lock.withLock {
-            guard generation == expectedGen else { return nil }
-            generation &+= 1
-            let old = taskBox
-            taskBox = nil
-            return old
-        }
-        oldTask?.task.cancel(with: code, reason: nil)
-    }
-}
-
-/// Serialized persistent WebSocket session for `wss://api.openai.com/v1/responses`.
-private actor OpenAIWebSocketSession {
-    private let slot = WebSocketCancellationSlot()
-    private var wsURLSession: URLSession?
-    private var activeTask: URLSessionWebSocketTask?
-    private var activeGeneration: UInt64 = 0
-    private var previousResponseID: String?
-    private var syncedMessageCount: Int = 0
-    private var syncedMessageDigests: [Int] = []
-    private var syncedSystemPrompt: String = ""
-    private var syncedModelID: String = ""
-    private var syncedFastMode: Bool = false
-    private var syncedKeyDigest: Data = Data()
-    private var lastActivityAt: CFAbsoluteTime = 0
-    private var inFlight: Bool = false
-
-    private static let maxIdleReuseSeconds: CFAbsoluteTime = 240.0
-    private static let prewarmFreshSeconds: CFAbsoluteTime = 180.0
-    private static let prewarmTimeoutNanoseconds: UInt64 = 5_000_000_000
-
-    deinit {
-        wsURLSession?.invalidateAndCancel()
-    }
-
-    nonisolated func resetSync() {
-        slot.bumpAndCancel(code: .normalClosure)
-    }
-
-    func clearStateIfStale() {
-        if slot.currentGeneration != activeGeneration {
-            resetActorState(cancelTask: false)
-        }
-    }
-
-    func prewarm(
-        apiKey: String,
-        modelID: String,
-        systemPrompt: String,
-        fastMode: Bool,
-        eventJSON: String
-    ) async {
-        guard !inFlight, !apiKey.isEmpty else { return }
-        let now = CFAbsoluteTimeGetCurrent()
-        let keyDigest = Data(SHA256.hash(data: Data(apiKey.utf8)))
-        if slot.currentGeneration != activeGeneration {
-            resetActorState(cancelTask: false)
-        }
-        if let existing = activeTask,
-           existing.state == .running,
-           previousResponseID != nil,
-           syncedMessageCount == 0,
-           syncedKeyDigest == keyDigest,
-           syncedModelID == modelID,
-           syncedSystemPrompt == systemPrompt,
-           syncedFastMode == fastMode,
-           (now - lastActivityAt) < Self.prewarmFreshSeconds {
-            return
-        }
-
-        inFlight = true
-        defer { inFlight = false }
-
-        do {
-            let (task, gen) = try ensureConnectedTask(apiKey: apiKey, keyDigest: keyDigest, now: now)
-            let cancelSlot = self.slot
-            let timeoutTask = Task.detached(priority: .utility) {
-                try? await Task.sleep(nanoseconds: Self.prewarmTimeoutNanoseconds)
-                guard !Task.isCancelled else { return }
-                cancelSlot.cancel(matchingGeneration: gen, code: .goingAway)
-            }
-            defer { timeoutTask.cancel() }
-
-            var capturedID: String?
-            var completed = false
-
-            try await withTaskCancellationHandler {
-                try await task.send(.string(eventJSON))
-                while !completed {
-                    if Task.isCancelled { throw CancellationError() }
-                    let msg = try await task.receive()
-                    let frameData: Data
-                    switch msg {
-                    case .string(let text):
-                        frameData = Data(text.utf8)
-                    case .data(let data):
-                        frameData = data
-                    @unknown default:
-                        continue
-                    }
-                    guard let obj = try? JSONSerialization.jsonObject(with: frameData) as? [String: Any],
-                          let eventType = obj["type"] as? String else {
-                        continue
-                    }
-                    if let resp = obj["response"] as? [String: Any],
-                       let id = resp["id"] as? String, !id.isEmpty {
-                        capturedID = id
-                    }
-                    switch eventType {
-                    case "response.completed":
-                        completed = true
-                    case "response.failed", "response.incomplete", "error":
-                        throw URLError(.badServerResponse)
-                    default:
-                        break
-                    }
-                }
-            } onCancel: {
-                cancelSlot.cancel(matchingGeneration: gen, code: .goingAway)
-            }
-
-            if completed,
-               cancelSlot.currentGeneration == gen,
-               task.state == .running,
-               let id = capturedID, !id.isEmpty {
-                previousResponseID = id
-                syncedMessageCount = 0
-                syncedMessageDigests = []
-                syncedSystemPrompt = systemPrompt
-                syncedModelID = modelID
-                syncedFastMode = fastMode
-                lastActivityAt = CFAbsoluteTimeGetCurrent()
-            } else {
-                resetActorState(cancelTask: true)
-            }
-        } catch {
-            resetActorState(cancelTask: true)
-        }
-    }
-
-    func executeTurn(
-        payload: LLMRequestPayload,
-        fastMode: Bool,
-        effortOverride: String,
-        imageDetailOverride: String,
-        client: OpenAIClient,
-        onActionReady: @escaping @Sendable (ActionStep) -> Void,
-        onSayDelta: @escaping @Sendable (String) -> Void
-    ) async throws -> (plan: ModelPlanResponse, usage: LLMTokenUsage?) {
-        // Never interleave concurrent turns on a single WebSocket; let callers fall back to REST SSE.
-        guard !inFlight else {
-            throw WebSocketFallbackError(underlying: URLError(.resourceUnavailable), alreadyEmittedOutput: false)
-        }
-        inFlight = true
-        defer { inFlight = false }
-
-        let now = CFAbsoluteTimeGetCurrent()
-        let keyDigest = Data(SHA256.hash(data: Data(payload.apiKey.utf8)))
-        let digests = payload.messages.map(OpenAIClient.messageDigest)
-
-        let task: URLSessionWebSocketTask
-        let gen: UInt64
-        do {
-            (task, gen) = try ensureConnectedTask(apiKey: payload.apiKey, keyDigest: keyDigest, now: now)
-        } catch {
-            resetActorState(cancelTask: true)
-            throw WebSocketFallbackError(underlying: error, alreadyEmittedOutput: false)
-        }
-
-        let canChain: Bool
-        if let prev = previousResponseID,
-           !prev.isEmpty,
-           syncedSystemPrompt == payload.systemPrompt,
-           syncedModelID == payload.modelID,
-           syncedFastMode == fastMode,
-           payload.messages.count > syncedMessageCount,
-           syncedMessageCount == syncedMessageDigests.count,
-           digests.prefix(syncedMessageCount).elementsEqual(syncedMessageDigests) {
-            canChain = true
-        } else {
-            canChain = false
-            previousResponseID = nil
-            syncedMessageCount = 0
-            syncedMessageDigests.removeAll(keepingCapacity: true)
-        }
-
-        let prevIDToSend = canChain ? previousResponseID : nil
-        let syncedCountToSend = canChain ? syncedMessageCount : 0
-        let jsonString: String
-        do {
-            jsonString = try client.serializeWebSocketCreateEvent(
-                payload,
-                previousResponseID: prevIDToSend,
-                syncedMessageCount: syncedCountToSend,
-                effortOverride: effortOverride,
-                imageDetailOverride: imageDetailOverride,
-                fastMode: fastMode
-            )
-        } catch {
-            resetActorState(cancelTask: true)
-            throw WebSocketFallbackError(underlying: error, alreadyEmittedOutput: false)
-        }
-
-        var accumulator = ResponsesStreamAccumulator()
-        let cancelSlot = self.slot
-
-        do {
-            try await withTaskCancellationHandler {
-                try await task.send(.string(jsonString))
-                while !accumulator.isTerminal {
-                    if Task.isCancelled { throw CancellationError() }
-                    let message = try await task.receive()
-                    let frameData: Data
-                    switch message {
-                    case .string(let text):
-                        frameData = Data(text.utf8)
-                    case .data(let data):
-                        frameData = data
-                    @unknown default:
-                        continue
-                    }
-                    try accumulator.handleEvent(
-                        frameData,
-                        modelID: payload.modelID,
-                        secretKey: payload.apiKey,
-                        fastMode: fastMode,
-                        onActionReady: onActionReady,
-                        onSayDelta: onSayDelta
-                    )
-                }
-            } onCancel: {
-                cancelSlot.cancel(matchingGeneration: gen, code: .goingAway)
-            }
-
-            let parsed = try accumulator.finalize(using: client, modelID: payload.modelID, fastMode: fastMode)
-            if cancelSlot.currentGeneration == gen,
-               task.state == .running,
-               let nextID = accumulator.responseID, !nextID.isEmpty {
-                previousResponseID = nextID
-                syncedMessageCount = payload.messages.count
-                syncedMessageDigests = digests
-                syncedSystemPrompt = payload.systemPrompt
-                syncedModelID = payload.modelID
-                syncedFastMode = fastMode
-                lastActivityAt = CFAbsoluteTimeGetCurrent()
-            } else {
-                resetActorState(cancelTask: false)
-            }
-            return parsed
-        } catch {
-            let emitted = accumulator.emittedStreamingOutput
-            resetActorState(cancelTask: true)
-            if Task.isCancelled || error is CancellationError {
-                throw CancellationError()
-            }
-            throw WebSocketFallbackError(underlying: error, alreadyEmittedOutput: emitted)
-        }
-    }
-
-    private func ensureConnectedTask(
-        apiKey: String,
-        keyDigest: Data,
-        now: CFAbsoluteTime
-    ) throws -> (task: URLSessionWebSocketTask, generation: UInt64) {
-        if slot.currentGeneration != activeGeneration {
-            resetActorState(cancelTask: false)
-        }
-        if let existing = activeTask,
-           existing.state == .running,
-           syncedKeyDigest == keyDigest,
-           (now - lastActivityAt) < Self.maxIdleReuseSeconds {
-            return (existing, activeGeneration)
-        }
-
-        resetActorState(cancelTask: true)
-
-        let urlSession: URLSession
-        if let existingSession = wsURLSession {
-            urlSession = existingSession
-        } else {
-            // Hardened ephemeral session (TLS 1.2+, strict no-redirect); 1h resource cap matches OpenAI WS limit.
-            let created = LLMNetworking.makeHardenedSession(requestTimeout: 30, resourceTimeout: 3600)
-            wsURLSession = created
-            urlSession = created
-        }
-
-        var req = URLRequest(url: OpenAIClient.webSocketURL)
-        req.timeoutInterval = 30
-        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-
-        let newTask = urlSession.webSocketTask(with: req)
-        newTask.maximumMessageSize = 16 * 1024 * 1024
-        let gen = slot.currentGeneration
-        guard slot.attach(SendableWSTask(task: newTask), generation: gen) else {
-            newTask.cancel(with: .goingAway, reason: nil)
-            throw CancellationError()
-        }
-        newTask.resume()
-        activeTask = newTask
-        activeGeneration = gen
-        syncedKeyDigest = keyDigest
-        lastActivityAt = now
-        return (newTask, gen)
-    }
-
-    private func resetActorState(cancelTask: Bool) {
-        if cancelTask {
-            slot.bumpAndCancel(code: .normalClosure)
-        } else if let existing = activeTask {
-            slot.detach(SendableWSTask(task: existing))
-            existing.cancel(with: .normalClosure, reason: nil)
-        }
-        activeTask = nil
-        activeGeneration = slot.currentGeneration
-        previousResponseID = nil
-        syncedMessageCount = 0
-        syncedMessageDigests.removeAll(keepingCapacity: true)
-        syncedSystemPrompt = ""
-        syncedModelID = ""
-        syncedFastMode = false
-        syncedKeyDigest = Data()
-        lastActivityAt = 0
     }
 }

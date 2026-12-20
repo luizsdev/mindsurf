@@ -53,37 +53,10 @@ final class AgentCoreScreenshotTests: XCTestCase {
         XCTAssertEqual(ScreenshotPolicy.estimatedImageTokens(width: 0, height: 100), 0)
     }
 
-    func testHighResWidthIsNativeUpToTheLimits() {
-        // A 14-inch MacBook Pro at default scaling: one image pixel per point.
-        XCTAssertEqual(ScreenshotPolicy.highResMaxWidth(displayLogicalSize: CGSize(width: 1512, height: 982)), 1512)
-        // A 2560 x 1440 display lands exactly on the token limit.
-        XCTAssertEqual(ScreenshotPolicy.highResMaxWidth(displayLogicalSize: CGSize(width: 2560, height: 1440)), 2560)
-        // Wider than the long-edge limit: capped at 2,576.
-        let wide = ScreenshotPolicy.highResMaxWidth(displayLogicalSize: CGSize(width: 3440, height: 1440))
-        XCTAssertEqual(wide, 2576)
-        // A 4:3 display hits the token limit before the long-edge limit and is reduced until it fits.
-        let fourThree = CGSize(width: 2732, height: 2048)
-        let w = ScreenshotPolicy.highResMaxWidth(displayLogicalSize: fourThree)
-        let h = Int((Double(w) * 2048.0 / 2732.0).rounded(.down))
-        XCTAssertLessThanOrEqual(w, 2576)
-        XCTAssertLessThanOrEqual(ScreenshotPolicy.estimatedImageTokens(width: w, height: h), ScreenshotPolicy.highResMaxImageTokens)
-        XCTAssertGreaterThan(w, 1800, "it is not reduced further than the limits require")
-    }
-
-    func testHighResTierModels() {
-        for model in ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2", "claude-opus-4-7"] {
-            XCTAssertTrue(ScreenshotPolicy.supportsHighResTier(modelID: model), model)
-        }
-        for model in ["claude-haiku-4-5-20251001", "claude-sonnet-4-6", "gpt-6-luna", "qwen3-vl"] {
-            XCTAssertFalse(ScreenshotPolicy.supportsHighResTier(modelID: model), model)
-        }
-        XCTAssertGreaterThan(ScreenshotPolicy.highResJPEGQuality, ScreenshotPolicy.standardJPEGQuality)
-    }
-
     func testMetricsLineCarriesEverythingNeededToCompareSettings() {
-        let line = ScreenshotPolicy.metricsLine(width: 1512, height: 982, bytes: 412_672, captureMs: 141, encodeMs: 17.6, highRes: true, reused: false)
-        XCTAssertEqual(line, "Screenshot 1512x982 px, capture 141 ms, encode 18 ms, 403 KB, about 1944 image tokens, high-res")
-        let cached = ScreenshotPolicy.metricsLine(width: 1024, height: 665, bytes: 150_000, captureMs: 3, encodeMs: nil, highRes: false, reused: true)
+        let line = ScreenshotPolicy.metricsLine(width: 1512, height: 982, bytes: 412_672, captureMs: 141, encodeMs: 17.6, reused: false)
+        XCTAssertEqual(line, "Screenshot 1512x982 px, capture 141 ms, encode 18 ms, 403 KB, about 1944 image tokens")
+        let cached = ScreenshotPolicy.metricsLine(width: 1024, height: 665, bytes: 150_000, captureMs: 3, encodeMs: nil, reused: true)
         XCTAssertEqual(cached, "Screenshot 1024x665 px, reused, encode cached, 146 KB, about 888 image tokens")
     }
 
@@ -161,12 +134,12 @@ final class AgentCoreScreenshotTests: XCTestCase {
         print("BENCH screenshot preparation (median of 7 runs; local downscale + JPEG encode only)")
         for display in displays {
             let native = try makeScreenLikeImage(width: Int(display.size.width), height: Int(display.size.height))
-            let nativeWidth = ScreenshotPolicy.highResMaxWidth(displayLogicalSize: display.size)
+            let nativeWidth = Int(display.size.width)
             let cases: [(label: String, maxWidth: Int?, quality: CGFloat)] = [
                 ("1024 px q0.65 (routine turns today)", 1024, ScreenshotPolicy.standardJPEGQuality),
                 ("1280 px q0.65 (retries and dense apps today)", 1280, ScreenshotPolicy.standardJPEGQuality),
                 ("native \(nativeWidth) px q0.65", nativeWidth, ScreenshotPolicy.standardJPEGQuality),
-                ("native \(nativeWidth) px q0.80 (high-res setting)", nativeWidth, ScreenshotPolicy.highResJPEGQuality)
+                ("native \(nativeWidth) px q0.80 ", nativeWidth, 0.8)
             ]
             var bytesByCase: [Int] = []
             for testCase in cases {
@@ -191,7 +164,6 @@ final class AgentCoreScreenshotTests: XCTestCase {
                 ))
                 bytesByCase.append(result.bytes)
                 XCTAssertGreaterThan(result.bytes, 1000)
-                XCTAssertLessThanOrEqual(tokens, ScreenshotPolicy.highResMaxImageTokens)
             }
             XCTAssertGreaterThan(bytesByCase[1], bytesByCase[0], "1280 px is a bigger upload than 1024 px")
             XCTAssertGreaterThan(bytesByCase[2], bytesByCase[1], "native is a bigger upload than 1280 px")

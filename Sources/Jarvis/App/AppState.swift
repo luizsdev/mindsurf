@@ -9,6 +9,7 @@ public enum LLMProviderChoice: String, CaseIterable, Identifiable, Codable, Send
     case anthropic = "anthropic"
     case openAI = "openai"
     case openRouter = "openrouter"
+    case gemini = "gemini"
     case codex = "codex"
     case custom = "custom"
 
@@ -20,6 +21,7 @@ public enum LLMProviderChoice: String, CaseIterable, Identifiable, Codable, Send
         case .anthropic: return "Anthropic"
         case .openAI: return "OpenAI"
         case .openRouter: return "OpenRouter"
+        case .gemini: return "Gemini"
         case .codex: return "Codex"
         case .custom: return "Custom"
         }
@@ -329,7 +331,7 @@ public final class PopoverMetricsState: ObservableObject {
 
     private nonisolated static let visibilityLock = OSAllocatedUnfairLock(initialState: false)
     private nonisolated static let popoverFrameLock = OSAllocatedUnfairLock<CGRect?>(initialState: nil)
-    private var visibleRefCount: Int = 0
+    @Published private var visibleRefCount: Int = 0
     private var bufferedHeardPreview: String = ""
 
     /// Callback wired by `JarvisAppDelegate` to dismiss the Settings popover and yield focus back to the user's app.
@@ -708,17 +710,9 @@ public final class AppState: ObservableObject {
     @Published public var hasCompletedOnboarding: Bool {
         didSet { UserDefaults.standard.set(hasCompletedOnboarding, forKey: "jarvis.hasCompletedOnboarding") }
     }
-    /// Opt-in speculative buffered LLM stream overlapped with open-mic triage (default OFF).
-    @Published public var useSpeculativeTriageOverlap: Bool {
-        didSet { UserDefaults.standard.set(useSpeculativeTriageOverlap, forKey: "jarvis.useSpeculativeTriageOverlap") }
-    }
     /// Opt-in OpenAI Responses API Fast Mode (`service_tier: "fast"`, ~2x token cost; default OFF).
     @Published public var useOpenAIFastMode: Bool {
         didSet { UserDefaults.standard.set(useOpenAIFastMode, forKey: "jarvis.useOpenAIFastMode") }
-    }
-    /// Opt-in OpenAI Responses API persistent WebSocket mode with `store: false` (default OFF; auto-falls back to REST).
-    @Published public var useOpenAIWebSocket: Bool {
-        didSet { UserDefaults.standard.set(useOpenAIWebSocket, forKey: "jarvis.useOpenAIWebSocket") }
     }
     /// Opt-in on-device CoreML `wespeaker_v2` speaker verification (macOS 15+, default OFF).
     @Published public var useSpeakerVerification: Bool {
@@ -782,6 +776,25 @@ public final class AppState: ObservableObject {
     @Published public var pauseListeningWhenLocked: Bool {
         didSet { UserDefaults.standard.set(pauseListeningWhenLocked, forKey: "jarvis.pauseListeningWhenLocked") }
     }
+    /// What the local Swooplet model may do before the main model is asked (default OFF, it keeps about 2 GB in memory).
+    @Published public var swoopletMode: SwoopletMode {
+        didSet { UserDefaults.standard.set(swoopletMode.rawValue, forKey: "mindsurf.swoopletMode") }
+    }
+    /// Let Gemini Live hear and answer spoken questions during Live (default OFF, the recording goes to Google).
+    @Published public var geminiLive: Bool {
+        didSet { UserDefaults.standard.set(geminiLive, forKey: "mindsurf.geminiLive") }
+    }
+    /// Let Gemini Live also carry out simple requests (default OFF, control names from the app in front go to Google too).
+    @Published public var geminiLiveScreen = UserDefaults.standard.bool(forKey: "mindsurf.geminiLiveScreen") {
+        didSet { UserDefaults.standard.set(geminiLiveScreen, forKey: "mindsurf.geminiLiveScreen") }
+    }
+    @Published public var geminiLiveActs: Bool {
+        didSet { UserDefaults.standard.set(geminiLiveActs, forKey: "mindsurf.geminiLiveActs") }
+    }
+    /// Also show Mindsurf in the Dock and the app switcher (default OFF, menu bar only).
+    @Published public var showInDock: Bool {
+        didSet { UserDefaults.standard.set(showInDock, forKey: "mindsurf.showInDock") }
+    }
     /// Where the status pill sits along the top of the screen (default center).
     @Published public var statusPillPlacement: StatusPillPlacement {
         didSet { UserDefaults.standard.set(statusPillPlacement.rawValue, forKey: "jarvis.statusPillPlacement") }
@@ -821,6 +834,7 @@ public final class AppState: ObservableObject {
     @Published public var hasAnthropicKey: Bool = false
     @Published public var hasCustomKey: Bool = false
     @Published public var hasOpenRouterKey: Bool = false
+    @Published public var hasGeminiKey: Bool = false
     @Published public var hasJevKey: Bool = false
     @Published public var hasGeminiDecisionKey: Bool = false
     @Published public var hasGroqKey: Bool = false
@@ -863,9 +877,7 @@ public final class AppState: ObservableObject {
         self.useSmartTurn = defaults.object(forKey: "jarvis.useSmartTurn") as? Bool ?? false
         self.hasCompletedOnboarding = defaults.object(forKey: "jarvis.hasCompletedOnboarding") as? Bool ?? false
         self.useDeepEscalation = defaults.object(forKey: "jarvis.useDeepEscalation") as? Bool ?? false
-        self.useSpeculativeTriageOverlap = defaults.object(forKey: "jarvis.useSpeculativeTriageOverlap") as? Bool ?? false
         self.useOpenAIFastMode = defaults.object(forKey: "jarvis.useOpenAIFastMode") as? Bool ?? false
-        self.useOpenAIWebSocket = defaults.object(forKey: "jarvis.useOpenAIWebSocket") as? Bool ?? false
         self.useSpeakerVerification = defaults.object(forKey: "jarvis.useSpeakerVerification") as? Bool ?? false
         self.useSpeechEnhancement = defaults.object(forKey: "jarvis.useSpeechEnhancement") as? Bool ?? false
         self.pushToTalkTrigger = PushToTalkTrigger.savedChoice(defaults.string(forKey: "jarvis.pushToTalkTrigger"))
@@ -883,6 +895,10 @@ public final class AppState: ObservableObject {
         self.preferredInputDeviceUID = defaults.string(forKey: "jarvis.preferredInputDeviceUID") ?? ""
         self.preferBuiltInMicWithBluetooth = defaults.object(forKey: "jarvis.preferBuiltInMicWithBluetooth") as? Bool ?? false
         self.pauseListeningWhenLocked = defaults.object(forKey: "jarvis.pauseListeningWhenLocked") as? Bool ?? true
+        self.swoopletMode = SwoopletMode(rawValue: defaults.string(forKey: "mindsurf.swoopletMode") ?? "") ?? .off
+        self.geminiLive = defaults.bool(forKey: "mindsurf.geminiLive")
+        self.geminiLiveActs = defaults.bool(forKey: "mindsurf.geminiLiveActs")
+        self.showInDock = defaults.bool(forKey: "mindsurf.showInDock")
         self.statusPillPlacement = StatusPillPlacement(rawValue: defaults.string(forKey: "jarvis.statusPillPlacement") ?? "") ?? .topCenter
 
         self.openAIFastModel = "gpt-6-luna"
@@ -1040,6 +1056,7 @@ public final class AppState: ObservableObject {
         hasAnthropicKey = KeychainStore.exists(.anthropic)
         hasCustomKey = KeychainStore.exists(.custom)
         hasOpenRouterKey = KeychainStore.exists(.openRouter)
+        hasGeminiKey = KeychainStore.exists(.gemini)
         hasJevKey = KeychainStore.exists(.jev)
         hasGeminiDecisionKey = KeychainStore.exists(.geminiDecision)
         hasGroqKey = KeychainStore.exists(.groq)

@@ -39,6 +39,23 @@ def summarize(lines):
     return groups
 
 
+def compare(lines):
+    """From end of speech to first action and to done, for each model or local step that finished the request."""
+    groups = defaultdict(lambda: defaultdict(list))
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(row, dict) or row.get("source") != "live" or not row.get("handledBy"):
+            continue
+        name = row["handledBy"] + (f" after {row['passedBy']}" if row.get("passedBy") else "")
+        for key in ("firstActionMs", "doneMs"):
+            if type(row.get(key)) is int:
+                groups[name][key].append(row[key])
+    return groups
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", nargs="?", type=Path,
@@ -64,3 +81,12 @@ if __name__ == "__main__":
             if values := stages.get(name):
                 print(f"{source:8} {name:16} {len(values):6} "
                       f"{percentile(values, .50):7} {percentile(values, .95):7}")
+
+    with path.open(encoding="utf-8") as stream:
+        handlers = compare(stream)
+    if handlers:
+        print("Live requests by who finished them, in ms since speech ended. Compare the same commands only.")
+        for name, stages in sorted(handlers.items()):
+            for key in ("firstActionMs", "doneMs"):
+                if values := stages.get(key):
+                    print(f"{name:42} {key[:-2]:12} {len(values):4} {percentile(values, .50):7} {percentile(values, .95):7}")

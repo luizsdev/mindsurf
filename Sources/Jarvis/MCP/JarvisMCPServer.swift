@@ -737,11 +737,15 @@ public enum JarvisMCPServer {
             if axRes.ok {
                 return textContent(axRes.detail)
             }
-            InputInjector.shared.clickPreservingCursor(at: pt, clickCount: 1, rightButton: false)
+            guard InputInjector.shared.clickPreservingCursor(at: pt, clickCount: 1, rightButton: false) else {
+                return textContent("Blocked stale click. Inspect again.", isError: true)
+            }
             return textContent("Background clicked (\(Int(pt.x)),\(Int(pt.y))) and restored cursor")
         }
 
-        InputInjector.shared.click(at: pt, clickCount: clickCount, rightButton: rightButton)
+        guard InputInjector.shared.click(at: pt, clickCount: clickCount, rightButton: rightButton) else {
+            return textContent("Blocked stale click. Inspect again.", isError: true)
+        }
         return textContent("Clicked (\(Int(pt.x)),\(Int(pt.y)))")
     }
 

@@ -84,6 +84,38 @@ enum CodexPolicy {
         return plan
     }
 
+    /// Each Codex request starts a fresh thread. Re-sending every image of
+    /// earlier tasks adds upload time, and invites clicking stale controls.
+    /// Keep the original history intact for a later visual follow-up.
+    static func requestHistory(_ messages: [ConversationMessage], goal: String,
+                               screenshotLimit: Int) -> [ConversationMessage] {
+        guard messages.count > 1 else { return messages }
+        let low = goal.lowercased()
+        let history = LiveSpeech.intent(low) == .comparison ||
+            ["compare", "difference", "previous", "earlier", "last screen", "before", "changed",
+             "other tab", "second one", "first one", "used to", "ago", "what happened", "again",
+             "go back", "remember", "last time", "screenshot", "history"].contains(where: low.contains)
+        let limit = history ? max(1, min(screenshotLimit, 10)) : 1
+        var outgoing = messages
+        var kept = 0
+        var latest: String?
+        for index in outgoing.indices.reversed() where outgoing[index].hasImage {
+            if kept >= limit {
+                outgoing[index].clearImage()
+                continue
+            }
+            if let encoded = outgoing[index].imageBase64 {
+                if encoded == latest {
+                    outgoing[index].clearImage()
+                    continue
+                }
+                latest = encoded
+            }
+            kept += 1
+        }
+        return outgoing
+    }
+
     static func allowedItem(_ kind: String, tool: String?) -> Bool {
         switch kind {
         case "userMessage", "agentMessage", "reasoning", "plan", "contextCompaction": return true
@@ -95,7 +127,8 @@ enum CodexPolicy {
 
 private final class CodexDeadline: Sendable {
     let cancelled = OSAllocatedUnfairLock(initialState: false)
-    let deadline = ProcessInfo.processInfo.systemUptime + 60
+    let deadline: TimeInterval
+    init(seconds: TimeInterval = 60) { deadline = ProcessInfo.processInfo.systemUptime + seconds }
     func check() throws {
         if cancelled.withLock({ $0 }) { throw CancellationError() }
         if ProcessInfo.processInfo.systemUptime > deadline { throw CodexFailure.timeout }
@@ -109,6 +142,10 @@ private final class CodexTransport {
     private let output = Pipe()
     private var buffer = Data()
     private var sequence = 0
+    // One empty thread per transport. Only the static system prompt and
+    // schema may be prepared. A user turn always consumes its thread.
+    private var prepared: String?
+    private var retiring: String?
     private let directory: URL
     private let cli: URL
 
@@ -228,6 +265,10 @@ private final class CodexTransport {
     private func request(_ method: String, _ params: RPC, _ limit: CodexDeadline) throws -> RPC {
         sequence += 1
         try send(["id": sequence, "method": method, "params": params], limit)
+        return try readReply(limit)
+    }
+
+    private func readReply(_ limit: CodexDeadline) throws -> RPC {
         while true {
             let message = try receive(limit)
             if message["method"] != nil {
@@ -241,7 +282,30 @@ private final class CodexTransport {
         }
     }
 
-    func startThread(instructions: String, limit: CodexDeadline) throws -> String {
+    func prepareThread(_ limit: CodexDeadline) throws {
+        guard prepared == nil else { return }
+        prepared = try startThread(instructions: JarvisPrompts.systemPrompt, limit: limit)
+    }
+
+    func takeThread(instructions: String, limit: CodexDeadline) throws -> String {
+        if let prepared, instructions == JarvisPrompts.systemPrompt {
+            self.prepared = nil
+            return prepared
+        }
+        return try startThread(instructions: instructions, limit: limit)
+    }
+
+    // Run on the same serial queue, after delivery but before the next RPC.
+    // On any protocol/timeout failure the caller discards this transport.
+    func finishCleanup() throws {
+        guard let thread = retiring else { return }
+        let limit = CodexDeadline(seconds: 2)
+        _ = try readReply(limit)
+        _ = try request("thread/unsubscribe", ["threadId": thread], limit)
+        retiring = nil
+    }
+
+    private func startThread(instructions: String, limit: CodexDeadline) throws -> String {
         let tool: RPC = ["name": "execute_batch", "description": "Return exactly one proposed batch to Mindsurf for safety checks and execution.",
                          "inputSchema": JarvisPrompts.executeBatchJSONSchema]
         let params: RPC = ["baseInstructions": instructions, "ephemeral": true, "sandbox": "read-only",
@@ -255,7 +319,7 @@ private final class CodexTransport {
     }
 
     func plan(_ payload: LLMRequestPayload, _ limit: CodexDeadline) throws -> ModelPlanResponse {
-        let thread = try startThread(instructions: payload.systemPrompt, limit: limit)
+        let thread = try takeThread(instructions: payload.systemPrompt, limit: limit)
         var items = [RPC]()
         for message in payload.messages {
             items.append(["type": "text", "text": "\(message.role.rawValue): \(message.text)", "text_elements": []])
@@ -276,14 +340,16 @@ private final class CodexTransport {
                       params["turnId"] as? String == turnID, params["tool"] as? String == "execute_batch",
                       params["namespace"] as? String == nil else { throw CodexFailure.isolation }
                 let result = try CodexPolicy.plan(from: params["arguments"])
-                // Stop at the first complete proposal. No second model round trip
-                // or duplicate execution if the provider retries a tool call.
-                // Interrupt before responding so Codex never begins a follow-up
-                // inference. Cleanup failure must not replay this accepted batch.
+                // Send the interrupt before releasing the validated proposal.
+                // Never answer the dynamic tool call or infer a second turn.
+                // Waiting for teardown acknowledgments must not block the HUD.
+                sequence += 1
                 do {
-                    _ = try request("turn/interrupt", ["threadId": thread, "turnId": turnID], limit)
-                    _ = try request("thread/unsubscribe", ["threadId": thread], limit)
+                    try send(["id": sequence, "method": "turn/interrupt",
+                              "params": ["threadId": thread, "turnId": turnID]], limit)
+                    retiring = thread
                 } catch {
+                    // An accepted proposal is never retried after a broken pipe.
                     if process.isRunning { process.terminate() }
                 }
                 return result
@@ -324,6 +390,10 @@ final class CodexPlanner: JarvisLLMClient, @unchecked Sendable {
                         let result = try body(transport, limit)
                         try limit.check()
                         continuation.resume(returning: result)
+                        // Never resume the continuation twice. No other work
+                        // can touch this transport until both replies drain.
+                        do { try transport.finishCleanup() }
+                        catch { self.transport = nil }
                     } catch {
                         transport = nil
                         continuation.resume(throwing: error)
@@ -333,15 +403,27 @@ final class CodexPlanner: JarvisLLMClient, @unchecked Sendable {
         } onCancel: { limit.cancelled.withLock { $0 = true } }
     }
 
-    func warm() async throws { try await perform { _, _ in () } }
+    func warm(prepareTurn: Bool = false) async throws {
+        try await perform { connection, limit in
+            if prepareTurn { try connection.prepareThread(limit) }
+        }
+    }
 
     func disconnect() { queue.async { [self] in transport = nil } }
 
     func checkThread() async throws {
+        defer { disconnect() }
         try await perform { connection, limit in
-            _ = try connection.startThread(instructions: "Check local setup only.", limit: limit)
+            // Local protocol check only. Do not send turn/start, audio or images.
+            let start = ContinuousClock.now
+            try connection.prepareThread(limit)
+            let ready = ContinuousClock.now
+            let first = try connection.takeThread(instructions: JarvisPrompts.systemPrompt, limit: limit)
+            let taken = ContinuousClock.now
+            let second = try connection.takeThread(instructions: "Check local setup only.", limit: limit)
+            guard first != second else { throw CodexFailure.isolation }
+            print("Codex thread setup \(start.duration(to: ready)), prepared pickup \(ready.duration(to: taken))")
         }
-        disconnect()
     }
 
     func executePlan(_ payload: LLMRequestPayload) async throws -> LLMResponseResult {

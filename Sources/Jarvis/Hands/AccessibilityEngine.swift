@@ -1504,9 +1504,9 @@ public final class AccessibilityEngine: @unchecked Sendable {
 
     // MARK: - C7: Native macOS Menu Bar Walker & Direct Invoker (`ax_menu`)
 
-    private func loadMenuItemsLockedOrFresh(for pid: pid_t) -> [CachedMenuItem] {
+    private func loadMenuItemsLockedOrFresh(for pid: pid_t, fresh: Bool = false) -> [CachedMenuItem] {
         let now = CFAbsoluteTimeGetCurrent()
-        if let cached = lock.withLock({ menuBarCache }),
+        if !fresh, let cached = lock.withLock({ menuBarCache }),
            cached.pid == pid,
            now < cached.expiresAt {
             return cached.items
@@ -1574,6 +1574,24 @@ public final class AccessibilityEngine: @unchecked Sendable {
             menuBarCache = (pid: pid, expiresAt: CFAbsoluteTimeGetCurrent() + 10.0, items: collected)
         }
         return collected
+    }
+
+    /// Require an exact built-in browser menu. Never fuzzy-match a bulk operation.
+    func otherTabsMenu(pid: pid_t) -> String? {
+        let matches = loadMenuItemsLockedOrFresh(for: pid, fresh: true).filter { OtherTabs.exactMenu($0.fullPath) }
+        return matches.count == 1 ? matches[0].fullPath : nil
+    }
+
+    @MainActor func closeOtherTabs(pid: pid_t, window: AXUIElement, title: String, path: String) -> Bool {
+        guard OtherTabs.exactMenu(path),
+              let cached = lock.withLock({ menuBarCache }), cached.pid == pid,
+              let item = cached.items.first(where: { $0.fullPath == path }),
+              stringAttr(item.element, kAXTitleAttribute) == item.title,
+              let current = CloseShortcut.focusedWindow(pid), CFEqual(window, current),
+              stringAttr(current, kAXTitleAttribute) == title,
+              !InputInjector.shared.isSecureInputActive(),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
+        return AXUIElementPerformAction(item.element, kAXPressAction as CFString) == .success
     }
 
     /// Invoke a frontmost app's native macOS menu bar item in ~15 ms via `kAXPressAction` with zero cursor movement.
@@ -1671,6 +1689,69 @@ public final class AccessibilityEngine: @unchecked Sendable {
             return true
         }
         return Self.asAXElement(attrs[2]) != nil
+    }
+
+    /// True when the keyboard is in a search field, where typing and Return look something up and send nothing.
+    /// `anyTextField` also accepts an unlabeled field, for apps whose only such field is their search.
+    public func isSearchFieldFocused(anyTextField: Bool) -> Bool {
+        guard isTrusted(prompt: false), let front = NSWorkspace.shared.frontmostApplication else { return false }
+        let app = AXUIElementCreateApplication(front.processIdentifier)
+        AXUIElementSetMessagingTimeout(app, 0.10)
+        guard let focused = Self.asAXElement(Self.axValue(app, kAXFocusedUIElementAttribute)) else { return false }
+        AXUIElementSetMessagingTimeout(focused, 0.10)
+        return Self.isSearchField(focused, anyTextField: anyTextField)
+    }
+
+    /// What the focused search field holds. Nil when it is not a search field or the app does not say.
+    public func focusedSearchText(anyTextField: Bool) -> String? {
+        guard isTrusted(prompt: false), let front = NSWorkspace.shared.frontmostApplication else { return nil }
+        let app = AXUIElementCreateApplication(front.processIdentifier)
+        AXUIElementSetMessagingTimeout(app, 0.10)
+        guard let focused = Self.asAXElement(Self.axValue(app, kAXFocusedUIElementAttribute)) else { return nil }
+        AXUIElementSetMessagingTimeout(focused, 0.10)
+        guard Self.isSearchField(focused, anyTextField: anyTextField) else { return nil }
+        return Self.axValue(focused, kAXValueAttribute) as? String
+    }
+
+    /// Puts the keyboard in the front window's search field. Reads a limited number of elements, then gives up.
+    public func focusSearchField() -> Bool {
+        guard isTrusted(prompt: false), let front = NSWorkspace.shared.frontmostApplication else { return false }
+        let app = AXUIElementCreateApplication(front.processIdentifier)
+        AXUIElementSetMessagingTimeout(app, 0.10)
+        guard let window = Self.asAXElement(Self.axValue(app, kAXFocusedWindowAttribute)) else { return false }
+        let deadline = CFAbsoluteTimeGetCurrent() + 0.4
+        var queue = [window], next = 0
+        while next < queue.count, next < 1200, CFAbsoluteTimeGetCurrent() < deadline {
+            let element = queue[next]
+            next += 1
+            AXUIElementSetMessagingTimeout(element, 0.05)
+            if Self.isSearchField(element, anyTextField: false) {
+                return AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success
+            }
+            queue += (Self.axValue(element, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+        }
+        return false
+    }
+
+    private static func axValue(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+    }
+
+    private static func isSearchField(_ element: AXUIElement, anyTextField: Bool) -> Bool {
+        let role = axValue(element, kAXRoleAttribute) as? String ?? ""
+        guard ["AXTextField", "AXSearchField", "AXComboBox"].contains(role) else { return false }
+        let labels = [kAXDescriptionAttribute, kAXTitleAttribute, kAXPlaceholderValueAttribute].compactMap { axValue(element, $0) as? String }
+        return namesSearchField(role: role, subrole: axValue(element, kAXSubroleAttribute) as? String ?? "", labels: labels, anyTextField: anyTextField)
+    }
+
+    nonisolated static func namesSearchField(role: String, subrole: String, labels: [String], anyTextField: Bool) -> Bool {
+        if subrole == "AXSecureTextField" { return false }
+        if role == "AXSearchField" || subrole == "AXSearchField" { return true }
+        let text = labels.joined(separator: " ").lowercased()
+        // A browser's address bar often says "address and search bar". It is not the page's search.
+        if text.contains("address") || text.contains("url") { return false }
+        return anyTextField || text.contains("search") || text.contains("buscar") || text.contains("pesquisar")
     }
 
     /// Role and name of the element that holds keyboard focus (for example `TextField "Message"`), so a result
@@ -1798,23 +1879,97 @@ public final class AccessibilityEngine: @unchecked Sendable {
         if let reason = blockedAppReason(for: el, privacyShieldEnabled: privacyShieldEnabled, excludedAppNames: excludedAppNames) {
             return (false, nil, reason)
         }
+        if !backgroundOnly {
+            guard let snap, let proof = clickProof(at: snap.center, expected: el),
+                  Self.cachedCenterStillMatches(snapshotRole: snap.role, snapshotTitle: snap.title,
+                      hitRole: proof.role, hitTitle: proof.title) else {
+                return (false, nil, "Blocked stale AX target. Inspect again.")
+            }
+        }
         let err = AXUIElementPerformAction(el, kAXPressAction as CFString)
         if err == .success {
+            if let toggleState = toggleStateSummary(for: el, role: snap?.role ?? "") {
+                return (true, snap?.center, "AXPress #\(id) (now \(toggleState))")
+            }
             return (true, snap?.center, "AXPress #\(id)")
         }
         let fallback = fallbackClickPoint(for: el, snap: snap)
         if let pt = fallback.point {
             if backgroundOnly {
-                InputInjector.shared.clickPreservingCursor(at: pt)
+                guard InputInjector.shared.checkedClick(at: pt, preserving: true, expected: el) else {
+                    return (false, pt, "Blocked stale click. Inspect again.")
+                }
                 return (true, pt, "Background click-and-restore on AX #\(id)")
             }
-            InputInjector.shared.click(at: pt)
+            guard InputInjector.shared.checkedClick(at: pt, preserving: false, expected: el) else {
+                    return (false, pt, "Blocked stale click. Inspect again.")
+                }
             return (true, pt, "Clicked center of AX #\(id)")
         }
         if let staleReason = fallback.staleReason {
             return (false, nil, staleReason)
         }
         return (false, nil, "AXPress #\(id) failed (\(err.rawValue))")
+    }
+
+    /// Arranges the frontmost window natively via Accessibility (left/right half, maximize, or minimize).
+    public func arrangeFrontWindow(
+        _ tile: LocalRouter.WindowTile,
+        privacyShieldEnabled: Bool = true,
+        excludedAppNames: Set<String> = []
+    ) -> Bool {
+        guard isTrusted(prompt: false),
+              let front = NSWorkspace.shared.frontmostApplication else { return false }
+        let bundleID = front.bundleIdentifier ?? ""
+        let appName = front.localizedName ?? ""
+        guard !PrivacyAppPolicy.isSystemSecurityOrSelf(bundleID: bundleID),
+              !(privacyShieldEnabled && PrivacyAppPolicy.isPrivacyBlocked(
+                appName: appName, bundleID: bundleID, userExcludedApps: excludedAppNames
+              )) else { return false }
+
+        let appEl = AXUIElementCreateApplication(front.processIdentifier)
+        AXUIElementSetMessagingTimeout(appEl, 0.15)
+        var winRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, &winRef) == .success,
+              let windowEl = Self.asAXElement(winRef) else { return false }
+        AXUIElementSetMessagingTimeout(windowEl, 0.15)
+
+        if tile == .minimize {
+            return AXUIElementSetAttributeValue(windowEl, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success
+        }
+
+        let currentFrame = frameAttr(windowEl)
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        guard primaryHeight > 0 else { return false }
+        let screen: NSScreen? = {
+            guard let f = currentFrame, !f.isEmpty else { return NSScreen.main ?? NSScreen.screens.first }
+            let centerAppKit = CGPoint(x: f.midX, y: primaryHeight - f.midY)
+            return NSScreen.screens.first(where: { $0.frame.contains(centerAppKit) }) ?? NSScreen.main ?? NSScreen.screens.first
+        }()
+        guard let visible = screen?.visibleFrame, !visible.isEmpty else { return false }
+        let topY = primaryHeight - visible.maxY
+        let target: CGRect
+        switch tile {
+        case .left:
+            target = CGRect(x: visible.minX, y: topY, width: (visible.width / 2.0).rounded(.down), height: visible.height)
+        case .right:
+            let half = (visible.width / 2.0).rounded(.down)
+            target = CGRect(x: visible.minX + half, y: topY, width: visible.width - half, height: visible.height)
+        case .maximize:
+            target = CGRect(x: visible.minX, y: topY, width: visible.width, height: visible.height)
+        case .minimize:
+            return false
+        }
+        var origin = target.origin
+        var size = target.size
+        var ok = false
+        if let posVal = AXValueCreate(.cgPoint, &origin) {
+            if AXUIElementSetAttributeValue(windowEl, kAXPositionAttribute as CFString, posVal) == .success { ok = true }
+        }
+        if let sizeVal = AXValueCreate(.cgSize, &size) {
+            if AXUIElementSetAttributeValue(windowEl, kAXSizeAttribute as CFString, sizeVal) == .success { ok = true }
+        }
+        return ok
     }
 
     /// Set text value directly on a cached text field (verifying `readBack == value`, or preferring
@@ -1863,9 +2018,13 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 return (false, pt, "Paused: macOS Secure Input active")
             }
             if backgroundOnly {
-                InputInjector.shared.clickPreservingCursor(at: pt)
+                guard InputInjector.shared.checkedClick(at: pt, preserving: true, expected: el) else {
+                    return (false, pt, "Blocked stale click. Inspect again.")
+                }
             } else {
-                InputInjector.shared.click(at: pt)
+                guard InputInjector.shared.checkedClick(at: pt, preserving: false, expected: el) else {
+                    return (false, pt, "Blocked stale click. Inspect again.")
+                }
             }
             // Allow ~50 ms for focus to settle before selecting all so `Cmd+A` hits the newly focused field.
             usleep(50_000)
@@ -2103,6 +2262,20 @@ public final class AccessibilityEngine: @unchecked Sendable {
             return nil
         }
         return raw as? Bool
+    }
+
+    private func toggleStateSummary(for el: AXUIElement, role: String) -> String? {
+        if Self.toggleValueRoles.contains(role),
+           let state = formattedValueAttr(el, role: role) {
+            return state
+        }
+        guard ["AXTab", "AXRadioButton", "AXMenuItem"].contains(role) else { return nil }
+        var val: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(el, kAXSelectedAttribute as CFString, &val) == .success,
+              let selected = Self.extractBool(val) else {
+            return nil
+        }
+        return selected ? "selected" : "unselected"
     }
 
     private func formattedValueAttr(_ el: AXUIElement, role: String) -> String? {
@@ -2420,5 +2593,61 @@ public final class AccessibilityEngine: @unchecked Sendable {
 
         guard let rect = focusedRect, rect.width >= 16, rect.height >= 12 else { return nil }
         return rect
+    }
+}
+
+
+extension AccessibilityEngine {
+    struct ClickProof: @unchecked Sendable {
+        let element: AXUIElement
+        let window: AXUIElement?
+        let pid: pid_t
+        let front: pid_t?
+        let role: String
+        let title: String
+        let frame: CGRect
+
+        func matches(_ other: Self) -> Bool {
+            guard pid == other.pid, front == other.front, role == other.role,
+                  title == other.title, frame == other.frame, CFEqual(element, other.element) else { return false }
+            switch (window, other.window) {
+            case (nil, nil): return true
+            case (let a?, let b?): return CFEqual(a, b)
+            default: return false
+            }
+        }
+    }
+
+    // One batched AX read per hit. Never pierce an overlay when dispatching a physical click.
+    func clickProof(at point: CGPoint, expected: AXUIElement? = nil) -> ClickProof? {
+        guard !InputInjector.shared.isSecureInputActive(), point.x.isFinite, point.y.isFinite else { return nil }
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success,
+              let hit else { return nil }
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(hit, &pid) == .success, pid > 0, pid != getpid() else { return nil }
+        let el = expected ?? hit
+        if !CFEqual(el, hit) {
+            var owner: pid_t = 0
+            var parent: CFTypeRef?
+            guard AXUIElementGetPid(el, &owner) == .success, pid == owner,
+                  ["AXStaticText", "AXImage"].contains(stringAttr(hit, kAXRoleAttribute) ?? ""),
+                  !supportsPressAction(hit),
+                  AXUIElementCopyAttributeValue(hit, kAXParentAttribute as CFString, &parent) == .success,
+                  let parent, CFEqual(parent, el) else { return nil }
+        }
+        AXUIElementSetMessagingTimeout(el, 0.12)
+        let attrs = [kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute,
+                     kAXValueAttribute, kAXPositionAttribute, kAXSizeAttribute, kAXWindowAttribute,
+                     kAXEnabledAttribute, "AXHidden", kAXSubroleAttribute]
+        let v = multiAttrs(el, attrs as CFArray, count: attrs.count)
+        guard let role = v[0] as? String, !role.isEmpty, role != "AXSecureTextField",
+              v[10] as? String != "AXSecureTextField", Self.extractBool(v[8]) != false,
+              Self.extractBool(v[9]) != true,
+              let frame = Self.extractFrame(posRaw: v[5], sizeRaw: v[6]), frame.contains(point) else { return nil }
+        var window: AXUIElement?
+        if let w = v[7], CFGetTypeID(w as CFTypeRef) == AXUIElementGetTypeID() { window = (w as! AXUIElement) }
+        return ClickProof(element: el, window: window, pid: pid, front: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                          role: role, title: Self.firstNonEmptyStrings(v[1], v[2], v[3], v[4]) ?? "", frame: frame)
     }
 }

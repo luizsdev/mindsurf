@@ -416,6 +416,10 @@ struct NotchCommandBarView: View {
         )
     }
 
+    private var blank: Bool {
+        viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if viewModel.notchHeight > 0 {
@@ -428,7 +432,7 @@ struct NotchCommandBarView: View {
                 if viewModel.isSteeringMode {
                     Image(systemName: "arrow.triangle.turn.up.right.diamond.fill")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Color(red: 0.36, green: 0.88, blue: 0.54))
+                        .foregroundStyle(MindsurfTheme.ice)
                         .accessibilityHidden(true)
                 } else {
                     MindsurfCloud(size: 20)
@@ -460,7 +464,7 @@ struct NotchCommandBarView: View {
                           systemImage: state.isLiveMode ? "stop.fill" : "mic.fill")
                         .labelStyle(.titleAndIcon)
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(state.isLiveMode ? Color(red: 0.50, green: 0.92, blue: 0.72) : Color.white)
+                        .foregroundStyle(state.isLiveMode ? MindsurfTheme.ice : Color.white)
                         .padding(.horizontal, 10)
                         .frame(height: 28)
                         .background(Color.white.opacity(0.12), in: Capsule())
@@ -477,17 +481,12 @@ struct NotchCommandBarView: View {
                 } label: {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(.black)
+                        .foregroundStyle(Color.white.opacity(blank ? 0.6 : 1))
                         .frame(width: 28, height: 28)
-                        .background(
-                            viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                ? Color.white.opacity(0.32)
-                                : Color.white,
-                            in: Circle()
-                        )
+                        .background { if blank { Circle().fill(Color.white.opacity(0.14)) } else { Circle().fill(MindsurfTheme.azure) } }
                 }
                 .buttonStyle(.plain)
-                .disabled(viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(blank)
                 .accessibilityLabel("Send command")
             }
             .padding(.horizontal, 16)
@@ -512,7 +511,7 @@ struct NotchCommandBarView: View {
         // Clicks on the bar's own empty area stay with the bar (and focus the field) instead of
         // falling through to the dismiss handler behind it.
         .onTapGesture { isFieldFocused = true }
-        .shadow(color: Color.black.opacity(0.32), radius: 12, y: 5)
+        .shadow(color: Color.black.opacity(0.14), radius: 10, y: 3)
         .padding(.horizontal, NotchBarLayout.sidePadding)
         .padding(.bottom, NotchBarLayout.bottomPadding)
         .background {
@@ -537,7 +536,7 @@ struct NotchCommandBarView: View {
             NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
                 ? nil
                 : (viewModel.isExpanded
-                   ? .spring(response: 0.26, dampingFraction: 0.84)
+                   ? .spring(response: 0.34, dampingFraction: 0.82)
                    : .easeOut(duration: 0.14)),
             value: viewModel.isExpanded
         )

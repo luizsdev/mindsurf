@@ -1,54 +1,134 @@
-# Mindsurf
+<div align="center">
+  <h1>
+    <img src="docs/icon.png" width="54" height="54" alt="Mindsurf icon" align="absmiddle" />&nbsp;
+    Mindsurf
+  </h1>
 
-A native Swift menu-bar assistant for Apple Silicon Macs running macOS 14 or newer. Benson supplies the app, speech pipeline and desktop tools. Mindsurf adds persistent Live listening, shorter pauses for selected commands and Swift adaptations from Freefall.
+  <p>
+    <img src="https://img.shields.io/badge/release-v0.1.5--40-2563eb?style=flat-square" alt="Release v0.1.5-40" />
+    <img src="https://img.shields.io/badge/platform-macOS%2014%2B%20%7C%20Apple%20Silicon-2563eb?style=flat-square" alt="Platform macOS 14+ Apple Silicon" />
+    <img src="https://img.shields.io/badge/Swift-6.2-f05138?style=flat-square" alt="Swift 6.2" />
+    <img src="https://img.shields.io/badge/local%20router-Qwen3--VL%204B-16a34a?style=flat-square" alt="Local Router Qwen3-VL 4B" />
+    <img src="https://img.shields.io/badge/license-MIT-4b5563?style=flat-square" alt="License MIT" />
+  </p>
 
-![Native command bar and Live indicator](docs/controls.png)
+  <h3><strong>Steer your Mac by voice or text, with local speed and safety at every step.</strong></h3>
+  <p>
+    On-device speech recognition, pre-click control verification, numbered overlays, and an optional local VLM router —<br />
+    with seamless escalation to Claude, OpenAI, Gemini, OpenRouter, or your ChatGPT plan when tasks get complex.
+  </p>
+</div>
 
-## Try it
+<p align="center">
+  <img src="docs/controls.png" alt="Mindsurf command bar and Live indicator" width="720" />
+</p>
 
-The mic starts off. Grant microphone and shortcut access in Home. Hold **Right Option** to speak, then release to submit. You can change the shortcut in Home. An existing shortcut choice, including Off, is preserved.
+---
 
-| Control | Effect |
+## Why Unified Memory Changes the Game
+
+One finding stood out while benchmarking Mindsurf on an **Apple M4 Pro (24 GB unified memory)**: **once your Mac has enough RAM to keep a small quantized vision-language model resident alongside your apps, desktop voice control feels completely different.**
+
+Speech recognition is no longer the bottleneck (`Parakeet v2` warms at **37–39 ms**). The real lag in desktop agents is the **2.5–4.0 s cloud round-trip** on every simple command. Pairing Mindsurf's native local fast paths with a lightweight **Qwen3-VL-4B** (`Q4_K_M` + `mmproj-F16`, **~3.34 GB on disk**) running on local Metal `llama-server` cuts everyday routing down to **~107 ms** — and handles simple visual clicks, circles, and lookups locally before ever touching the cloud.
+
+| Path | Measured Latency (M4 Pro, 24 GB) | What It Handles |
+| --- | ---: | --- |
+| **Local deterministic commands** | **~0.4 s** end-to-end | Open/quit apps, tab switching, folders, scrolling, volume, numbered controls |
+| **Local router (`Qwen3-VL-4B`, text)** | **107 ms** p50 (`166 ms` max) | Natural EN/PT commands, self-corrections (*"Open Word, no, Excel"*), window tiling, quick math |
+| **Local vision (`Qwen3-VL-4B` + `mmproj`)** | **1.03 s** first encode / **300 ms** follow-up | Simple visual `click`, `circle`, and on-screen checks (1024 px masked screenshot) |
+| **Cloud models** (`Haiku 5.5`, `Gemini`, `GPT-6 Luna`, `Codex`) | **2.5–4.0 s** first token | Multi-step workflows, browsing/research, dense reading, ambiguous tasks |
+
+**Memory guide:**
+- **8–16 GB Macs:** Skip the local VLM and run **cloud-first** — cloud performance with `Haiku 5.5`, `Gemini`, `GPT-6 Luna`, or your `ChatGPT` plan (via Codex) is genuinely great, and Mindsurf's zero-LLM local shortcuts still feel instant.
+- **24 GB Macs (tested sweet spot):** Keep **`Qwen3-VL-4B` (~3.3 GB)** resident comfortably alongside Chrome and your editor for sub-150 ms routing and fast local vision, escalating only hard tasks to the cloud.
+- **36–128 GB Macs:** Room for larger local MoE models (e.g. `Qwen3-30B-A3B`) to push local accuracy even closer to cloud frontier models.
+
+> Cloud models remain first-class in Mindsurf. The local router only handles confident, low-risk commands — negations, risky actions, and complex multi-step work always escalate cleanly to your chosen cloud model.
+
+---
+
+## Features
+
+- **Native macOS Voice Pipeline:** Bundled **Earlybird** recognizer with optional **Parakeet v2** refinement on-device, smart incomplete-sentence pause protection (*"close all tabs except…"* waits, complete questions commit fast), persistent Live listening, and push-to-talk.
+- **Pre-Click Verification (`clickProof`):** Re-checks the exact Accessibility element, owning window, PID, frontmost app, role, title, and frame right before every click — refusing stale targets and telling the model to re-inspect if something moved.
+- **Numbered Control Overlays:** Say `"show numbers"` / `"mostrar números"` to place up to 48 non-overlapping badges on screen, then `"click 3"` (still verified through `SafetyGate` and `clickProof`).
+- **Pre-Typing Focus Guard & Toggle Feedback:** Blocks typing if Secure Input is active, the frontmost app is protected, or the active window drifted unexpectedly mid-batch. `AXPress` reports updated toggle/tab/menu states.
+- **Zero-LLM Everyday Shortcuts (EN & PT):** Instant local handling for tabs (`tab 1–9`, `first/last tab`), safe folders (`Downloads`, `Desktop`, `Documents`, `Applications`), `address bar`, `find on page`, `bold`/`italic`/`underline`, volume, media, scrolling follow-ups, closing apps, and `"close all tabs except this one"`.
+- **Native Window Arrangement:** `"window left"`, `"window right"`, maximize, and minimize via macOS Accessibility (also triggered naturally via the local router, e.g. *"Coloca essa janela na esquerda"* in **70 ms**).
+- **Persistent Vision OCR & Privacy Shield:** Reuses warm `VNSequenceRequestHandler` lanes (`fast` and `accurate`) to mask secrets, keys, cards, and password fields locally before screenshots leave the Mac.
+- **Conversational Bypass:** Skips screenshot capture and OCR on pure general questions and verbal follow-ups, cutting both latency and image tokens.
+- **Clean, Clutter-Free Settings:** Stripped down to essentials (**Home**, **Model**, **Settings**) plus 4 focused **Advanced** groups, **API key auto-detection** by prefix (`sk-ant-`, `sk-or-`, `AIza`/`AQ.`, `sk-proj-`), and **macOS shortcut conflict detection** (`com.apple.symbolichotkeys`).
+- **Opt-In Gemini Live Visual Updates:** Off by default under **Voice + actions**. Shares only the active focused window (with Privacy Shield enforced), re-verifies window identity after capture, and deduplicates repeated frames.
+
+---
+
+## Controls
+
+| Control | Action |
 | --- | --- |
-| Start Live | Keep listening for commands until you end Live. No name is required. |
-| End Live or click the idle Live indicator | Release the mic. Already dispatched work can continue. |
-| Stop square, Option + Escape or double Escape | Cancel work and close voice input. |
-| “Stop listening” in Live | End voice input and cancel work. |
-| Option + Space | Type a request, steer an active task or toggle Live. |
+| **Right Option** (hold) | Push-to-talk — speak and release to submit |
+| **Start Live** / **End Live** | Persistent hands-free listening without a wake word |
+| **Option + Space** | Open command bar to type, steer an active job, or toggle Live |
+| **Option + Escape** or **Esc × 2** | Emergency stop — cancels active work and clears overlays |
+| **“Stop” / “Stop listening”** | Interrupt work and end voice input |
 
-Try “open Notes”, then “what time is it?” in Live. For browser shortcuts, try “find on this page” in Safari. For a task like summarizing a window, choose Codex, an API provider or a local model.
+[Settings preview](docs/settings.png) · [Controls & icon notes](docs/controls-review.md) · [Design system](docs/design-system.md)
 
-Locking, sleeping or restarting leaves voice input off until the next gesture. Optional Voice ID enrollment records a separate short sample. Media, speaker verification and conversation filters can suppress follow-ups. Use typing when audio is unavailable.
+---
 
-[Settings preview](docs/settings.png) · [Controls and icon](docs/controls-review.md)
+## Supported Providers
 
-## Use your ChatGPT plan
+Choose one provider in **Model** (keys are stored in the macOS Keychain under `app.mindsurf.mac.byok`):
 
-In the menu bar open **Account → Codex → Use ChatGPT plan**. The same option is under **Connect a model** during setup. If you use a custom endpoint, select **Use Cloud** first to show the provider picker. Mindsurf checks the Codex CLI on this Mac. If it asks you to sign in, run `codex login` in Terminal and choose ChatGPT. Codex handles the account credentials. Mindsurf stores a local permission flag.
+- **Anthropic** (`Claude Haiku 5.5` default)
+- **OpenAI** (`GPT-6 Luna` API key)
+- **ChatGPT Plan** (via local `codex` CLI app server)
+- **Gemini** (`Gemini Helium` + optional opt-in **Gemini Live** voice/actions)
+- **OpenRouter** (searchable model picker)
+- **Local Fast Router** (`Qwen3-VL-4B-Instruct` or `Qwen3-4B-Instruct-2507` on bundled Metal `llama-server`)
 
-Choosing Codex uses the CLI's default model and counts against your plan. Requests can send commands, app context and screenshots to OpenAI. Speech recognition is a separate choice under **Voice**. The Codex planner receives one batch proposal per turn through the [Codex app server](https://developers.openai.com/codex/app-server/). Mindsurf checks and executes actions through its native controls. The app does not send partial transcripts for speculative Codex plans or fall back to another provider when sign-in fails. A multi-step task may require several turns.
+To enable the local router, place the GGUF weights in `~/Library/Application Support/Mindsurf/Swooplet/` (`Qwen3-VL-4B-Instruct-Q4_K_M.gguf` + `mmproj-F16.gguf`) and toggle **`Local Fast Router (Qwen3-VL 4B)`** on the **Model** tab.
 
-**Disconnect** disables the provider in Mindsurf and leaves the CLI signed in. The CLI must be in a supported location such as /opt/homebrew/bin, /usr/local/bin or ~/.local/bin. The integration was tested with CLI 0.179.0. If isolation checks fail, update Codex and review your MCP configuration.
+---
 
-## What runs where
+## Build & Install
 
-* The bundled Earlybird recognizer runs locally. The optional Parakeet pack can refine uncertain words. Cloud transcription and optional Gemini voice triage can send audio to their providers.
-* Live uses the native speech loop and Benson's local screen buffer. It keeps context available while you speak. It does not stream the whole desktop and microphone continuously to a remote model. Requests can send text, screenshots and app context to your chosen provider. Review Privacy Shield, excluded apps and model settings before working with sensitive material.
-* Microphone, Accessibility and Screen Recording require your macOS approval. API keys use the app.mindsurf.mac.byok Keychain service. Local files live under ~/Library/Application Support/Mindsurf and ~/Library/Logs/Mindsurf. The activity log can contain command and reply text.
-* Live remains opt-in. A spoken stop can interrupt spoken feedback when echo cancellation is active. Freefall's remote duplex sessions, Python service and cross-platform clients are outside this native implementation.
-
-## Build and verify
-
-Use Swift 6.2 or newer with macOS SDK 26 or newer. SwiftPM fetches FluidAudio at the revision in Package.resolved. No Python service is required. The optional benchmark scripts use Python 3.
+Requires **Apple Silicon**, **macOS 14+**, **Swift 6.2+**, and **macOS SDK 26+**. No Python runtime is required.
 
 ```zsh
+# Run Swift Testing checks
 ./scripts/swiftpm.sh test
-MINDSURF_OUTPUT_DIR="$PWD/build/0.1.5-7" MINDSURF_SIGN_IDENTITY=- ./scripts/build_app.sh
-open build/0.1.5-7/Mindsurf.app
+
+# Build a release app bundle in a fresh directory
+MINDSURF_OUTPUT_DIR="$PWD/build/0.1.5-40" MINDSURF_SIGN_IDENTITY=- MINDSURF_BUILD_NUMBER=40 ./scripts/build_app.sh
+
+# Measure Live endpointing & Parakeet latency
+./scripts/bench_live.sh
+
+# Optional: install to ~/Applications/Mindsurf.app preserving your local signing identity
+./scripts/install_local.sh build/0.1.5-40/Mindsurf.app
 ```
 
-The packaging script prints the exact path and uses a fresh subdirectory for repeated builds so it never overwrites a running copy. Quit the previous copy before opening a different one. The local ad-hoc build is not notarized. Changing copies or signatures can require reauthorizing permissions. Use a consistent signing identity for development if you have one. This fork does not check Benson for updates.
+> Local builds keep your permissions stable when signed with the same certificate. Using full Xcode runs the inherited XCTest suite alongside the Swift Testing checks.
 
-Full Xcode runs the inherited XCTest suite and Mindsurf Swift Testing suite. The standalone Command Line Tools wrapper runs only Swift Testing when XCTest is absent. The wrapper uses SwiftPM's native backend and the installed 26 SDK on this Mac because the CLT 27.3 SDK is missing the SwiftUI State macro plugin. The native backend is deprecated. A future toolchain may require updating the wrapper.
+---
 
-See [performance and testing](docs/performance.md) and [origins](Notices/Origins.txt). Both [Benson](LICENSE) and [Freefall](Notices/Freefall-MIT.txt) are MIT licensed. Their notices are packaged with the other dependency notices. The mint cloud icon is rendered from the same native artwork as the Live control.
+## Privacy & Security
+
+- Microphone, Accessibility, and Screen Recording require explicit macOS approval.
+- The local speech loop never streams continuous desktop video or mic audio to remote models.
+- **Privacy Shield** masks detected secrets locally and skips blocked apps.
+- Every action — local, Gemini Live, or cloud — flows through the same `SafetyGate`, confirmation prompts, and `clickProof` checks.
+
+---
+
+## Credits & License
+
+Mindsurf is **MIT licensed** ([LICENSE](LICENSE)).
+
+Built on and inspired by great open-source work (see [Notices/Origins.txt](Notices/Origins.txt)):
+- [Benson](LICENSE) (MIT) — native app foundation, speech pipeline, and desktop tools
+- [Freefall](Notices/Freefall-MIT.txt) (MIT) — early transcription guard, browser command grammar, and Codex transport
+- [OpenSky](Notices/OpenSky-MIT.txt) (MIT) — targeting verification, speech endpointing, OCR workers, live frames, local commands, conversational bypass, numbered controls, key auto-detection, and hotkey conflict checks
+- [Nosedive](https://github.com/stepupgaming/nosedive) (MIT) — 1-line local action DSL, self-correction rules, fuzzy control matching, and window arrangement concept
+- [FluidAudio](Package.resolved) — on-device ASR & VAD · Optional local weights: `Qwen3-VL-4B-Instruct` & `Qwen3-4B-Instruct-2507` (Apache 2.0)

@@ -251,29 +251,6 @@ final class AgentCoreGroundingTests: XCTestCase {
         XCTAssertEqual(capped.split(separator: "\n").count, 41)
     }
 
-    func testNumberedMarksAreOffUnlessEnabledAndOnlyOnControls() {
-        let desktop = DesktopContextSnapshot(
-            appName: "App",
-            bundleID: "x",
-            pid: 1,
-            windowTitle: "",
-            windowFrame: .zero,
-            screenSize: CGSize(width: 1000, height: 500),
-            elements: [
-                AXNodeSnapshot(id: 1, role: "Button", title: "OK", value: nil, x: 10, y: 10, w: 60, h: 24),
-                AXNodeSnapshot(id: 2, role: "StaticText", title: "Hello", value: nil, x: 10, y: 50, w: 60, h: 20),
-                AXNodeSnapshot(id: 3, role: "Link", title: "More", value: nil, x: 10, y: 90, w: 60, h: 20),
-                AXNodeSnapshot(id: 4, role: "Button", title: "Tiny", value: nil, x: 10, y: 130, w: 2, h: 2)
-            ],
-            secureFieldRects: [],
-            elapsedMs: 1
-        )
-        XCTAssertTrue(JarvisOrchestrator.buildSoMBadges(from: desktop).isEmpty, "Claude models and the default keep clean screenshots")
-        let marks = JarvisOrchestrator.buildSoMBadges(from: desktop, enabled: true)
-        XCTAssertEqual(marks.map(\.id), [1, 3], "the mark number is the element id that click {id} accepts")
-        XCTAssertEqual(marks.first?.logicalRect, CGRect(x: 10, y: 10, width: 60, height: 24))
-    }
-
     func testClickAccuracyIsScoredPerModel() {
         let samples = [
             ClickSample(model: "claude-haiku-5-5", landedOnControl: true, snapped: false, changedNothing: false, failed: false),

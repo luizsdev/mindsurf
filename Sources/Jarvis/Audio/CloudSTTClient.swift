@@ -168,6 +168,14 @@ public final class CloudSTTClient: @unchecked Sendable {
         var parts: [String] = ["Voice command for \(cleanWake.isEmpty ? "Mindsurf" : cleanWake), a macOS assistant."]
         if let app = frontmostApp?.trimmingCharacters(in: .whitespacesAndNewlines), !app.isEmpty {
             parts.append("Active app: \(app).")
+            // Fixed vocabulary only. Never include the contents of a web page or form.
+            switch app.lowercased() {
+            case "google chrome", "safari", "brave browser", "arc", "firefox", "microsoft edge", "dia", "comet", "atlas":
+                parts.append("Personal info, undo that, close that tab, scroll right, bookmarks, settings.")
+            case "app store":
+                parts.append("Categories, productivity, ratings and reviews, scroll sideways.")
+            default: break
+            }
         }
         var seen: Set<String> = []
         var terms: [String] = []
@@ -305,7 +313,8 @@ public final class CloudSTTClient: @unchecked Sendable {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         // Filter classic Whisper silence hallucinations ("Thank you.", "Thanks for watching.", ".")
         let low = trimmed.lowercased().trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces))
-        let hallucinations: Set<String> = ["", "you", "thank you", "thanks for watching", "bye", "mbc"]
+        let hallucinations: Set<String> = ["", "you", "thank you", "thanks for watching", "bye", "mbc",
+                                            "bell rings", "bell ringing", "music playing", "applause", "silence"]
         if hallucinations.contains(low) {
             return .emptySilence(latencyMs: latencyMs)
         }

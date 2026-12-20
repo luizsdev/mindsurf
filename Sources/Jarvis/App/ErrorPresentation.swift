@@ -52,6 +52,7 @@ public enum ErrorPresenter {
         case .anthropic, .auto: return "Anthropic"
         case .openAI: return "OpenAI"
         case .openRouter: return "OpenRouter"
+        case .gemini: return "Gemini"
         case .codex: return "Codex"
         case .custom: return "custom endpoint"
         }
@@ -62,6 +63,7 @@ public enum ErrorPresenter {
         case .anthropic, .auto: return "https://console.anthropic.com/settings/billing"
         case .openAI: return "https://platform.openai.com/settings/organization/billing/overview"
         case .openRouter: return "https://openrouter.ai/credits"
+        case .gemini: return "https://aistudio.google.com/usage"
         case .custom, .codex: return nil
         }
     }
@@ -112,7 +114,7 @@ public enum ErrorPresenter {
                 action: url.map { FriendlyError.ActionTarget.openURL($0) }
             )
         }
-        if status == 401 || low.contains("invalid x-api-key") || low.contains("invalid api key")
+        if status == 401 || (status == 400 && Gemini.isKeyRejection(low)) || low.contains("invalid x-api-key") || low.contains("invalid api key")
             || low.contains("incorrect api key") || low.contains("authentication_error") {
             return FriendlyError(
                 kind: .rejectedKey,
@@ -371,6 +373,7 @@ public enum APIKeyValidator {
         case anthropic
         case openAI
         case openRouter
+        case gemini
         case custom(baseURL: String)
     }
 
@@ -395,6 +398,10 @@ public enum APIKeyValidator {
             request.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
             request.setValue("Mindsurf", forHTTPHeaderField: "X-Title")
             request.setValue("https://mindsurf.invalid", forHTTPHeaderField: "HTTP-Referer")
+        case .gemini:
+            guard let url = CustomOpenAIClient.modelsURL(from: Gemini.baseURL) else { return nil }
+            request = URLRequest(url: url)
+            request.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
         case .custom(let baseURL):
             // Same rule as the chat client: HTTPS anywhere, plain HTTP only to this Mac. A key is
             // never sent in plaintext across a network, not even to check it.
@@ -423,6 +430,8 @@ public enum APIKeyValidator {
         case 200...299:
             return .valid
         case 401:
+            return .rejected
+        case 400 where provider == .gemini && Gemini.isKeyRejection(body):
             return .rejected
         case 402:
             return .noCredits

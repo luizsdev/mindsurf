@@ -699,8 +699,8 @@ struct AlwaysShowTypeBarToggleRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Always show the type bar")
                 Text("Keeps a small \"Type to Mindsurf\" bar at the top of the screen while Mindsurf is idle. Click it or press \(hotkeyName) to type.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

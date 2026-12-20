@@ -170,17 +170,14 @@ final class Tier3ExtrasTests: XCTestCase {
 
     // MARK: - OpenAIClient & AnthropicClient
 
-    func testOpenAIRequestBodyFastModeDetailAndWebSocketPayloads() throws {
+    func testOpenAIRequestBodyFastModeAndDetail() throws {
         let client = OpenAIClient()
         XCTAssertFalse(client.useFastMode)
-        XCTAssertFalse(client.useWebSocketMode)
         XCTAssertEqual(OpenAIClient.fastModeMultiplier(enabled: false), 1.0, accuracy: 1e-9)
         XCTAssertEqual(OpenAIClient.fastModeMultiplier(enabled: true), 2.0, accuracy: 1e-9)
 
         let dummyJPEG = Data([0xFF, 0xD8, 0xFF, 0xD9])
         let msg1 = ConversationMessage(role: .user, text: "Click Export", imageJPEG: dummyJPEG)
-        let msg2 = ConversationMessage(role: .assistant, text: "Ran: click Export")
-        let msg3 = ConversationMessage(role: .user, text: "Now save it")
 
         let payload = LLMRequestPayload(
             systemPrompt: "You are Mindsurf.",
@@ -213,68 +210,7 @@ final class Tier3ExtrasTests: XCTestCase {
         client.useFastMode = true
         let fastBody = client.buildRequestBody(payload)
         XCTAssertEqual(fastBody["service_tier"] as? String, "fast")
-        let prewarmFast = client.buildWebSocketPrewarmEvent(modelID: "gpt-6-luna", systemPrompt: "You are Mindsurf.")
-        XCTAssertEqual(prewarmFast["service_tier"] as? String, "fast")
         client.useFastMode = false
-
-        // WebSocket prewarm event (`generate: false`)
-        let prewarm = client.buildWebSocketPrewarmEvent(modelID: "gpt-6-luna", systemPrompt: "You are Mindsurf.")
-        XCTAssertEqual(prewarm["type"] as? String, "response.create")
-        XCTAssertEqual(prewarm["generate"] as? Bool, false)
-        XCTAssertEqual(prewarm["model"] as? String, "gpt-6-luna")
-        XCTAssertEqual(prewarm["instructions"] as? String, "You are Mindsurf.")
-        XCTAssertEqual(prewarm["store"] as? Bool, false)
-        XCTAssertNotNil(prewarm["tools"])
-        XCTAssertNil(prewarm["service_tier"])
-
-        // WebSocket response.create: full input when no previousResponseID
-        let multiPayload = LLMRequestPayload(
-            systemPrompt: "You are Mindsurf.",
-            messages: [msg1, msg2, msg3],
-            tier: .vision,
-            modelID: "gpt-6-luna",
-            apiKey: "test-key"
-        )
-        let wsFull = client.buildWebSocketCreateEvent(multiPayload)
-        XCTAssertEqual(wsFull["type"] as? String, "response.create")
-        XCTAssertEqual(wsFull["store"] as? Bool, false)
-        XCTAssertNil(wsFull["stream"])
-        XCTAssertNil(wsFull["previous_response_id"])
-        let wsFullInput = try XCTUnwrap(wsFull["input"] as? [[String: Any]])
-        XCTAssertEqual(wsFullInput.count, 3)
-
-        // WebSocket response.create: post-prewarm (syncedMessageCount == 0) keeps previous_response_id + full input
-        let wsPostPrewarm = client.buildWebSocketCreateEvent(
-            payload,
-            previousResponseID: "resp_prewarm_1",
-            syncedMessageCount: 0
-        )
-        XCTAssertEqual(wsPostPrewarm["previous_response_id"] as? String, "resp_prewarm_1")
-        let wsPostPrewarmInput = try XCTUnwrap(wsPostPrewarm["input"] as? [[String: Any]])
-        XCTAssertEqual(wsPostPrewarmInput.count, 1)
-
-        // WebSocket response.create: incremental tail when messages.count > syncedMessageCount
-        let wsDelta = client.buildWebSocketCreateEvent(
-            multiPayload,
-            previousResponseID: "resp_turn_1",
-            syncedMessageCount: 2
-        )
-        XCTAssertEqual(wsDelta["previous_response_id"] as? String, "resp_turn_1")
-        XCTAssertEqual(wsDelta["store"] as? Bool, false)
-        let wsDeltaInput = try XCTUnwrap(wsDelta["input"] as? [[String: Any]])
-        XCTAssertEqual(wsDeltaInput.count, 1)
-        let wsDeltaContent = try XCTUnwrap(wsDeltaInput[0]["content"] as? [[String: Any]])
-        XCTAssertEqual(wsDeltaContent[0]["text"] as? String, "Now save it")
-
-        // WebSocket response.create: resets (omits previous_response_id, sends full input) when count <= syncedMessageCount
-        let wsReset = client.buildWebSocketCreateEvent(
-            multiPayload,
-            previousResponseID: "resp_turn_1",
-            syncedMessageCount: 3
-        )
-        XCTAssertNil(wsReset["previous_response_id"])
-        let wsResetInput = try XCTUnwrap(wsReset["input"] as? [[String: Any]])
-        XCTAssertEqual(wsResetInput.count, 3)
 
         // Anthropic 5-minute message-breakpoint TTL constant
         XCTAssertEqual(AnthropicClient.messageCacheTTLSeconds, 300, accuracy: 1e-9)

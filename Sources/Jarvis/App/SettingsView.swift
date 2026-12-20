@@ -5,14 +5,12 @@ import ServiceManagement
 import Speech
 import SwiftUI
 
-/// Shared by the popover and the setup wizard. The square shell has its
-/// own palette. The primary action always uses dark text over mint.
+/// Type and spacing shared by the popover and its settings rows. Colors are in MindsurfTheme.
 enum MindsurfPanel {
-    static let mint = Color(red: 0.50, green: 0.92, blue: 0.72)
-    static let graphite = Color(red: 0.123, green: 0.123, blue: 0.134)
-    static let ink = Color(red: 0.10, green: 0.077, blue: 0.073)
-    static let rowHeight: CGFloat = 50
-    static let radius: CGFloat = 12
+    static let inset: CGFloat = 14
+    static let labelWidth: CGFloat = 92
+    static let note = Font.system(size: 12)
+    static let body = Font.system(size: 13)
 }
 
 struct PushToTalkKeyMenu: View {
@@ -31,27 +29,19 @@ struct PushToTalkKeyMenu: View {
                     .font(.system(size: 13, weight: .medium))
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
             }
             .padding(.horizontal, 10)
             .frame(height: 29)
-            .background(.primary.opacity(0.075), in: RoundedRectangle(cornerRadius: 7))
-            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(.primary.opacity(0.16), lineWidth: 0.75))
+            .background(GlassFace(radius: 99))
         }
         .menuIndicator(.hidden)
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .fixedSize()
         .accessibilityLabel("Push to talk shortcut")
         .accessibilityValue(trigger.displayName)
         .help("Choose a key to hold while speaking")
-    }
-}
-
-private extension View {
-    func mindsurfPanelSurface() -> some View {
-        let shape = RoundedRectangle(cornerRadius: MindsurfPanel.radius, style: .continuous)
-        return background(Color.primary.opacity(0.045), in: shape)
-            .overlay(shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.8))
     }
 }
 
@@ -124,13 +114,14 @@ public struct SettingsView: View {
     private let onQuit: (() -> Void)?
 
     private enum FocusField: Hashable {
-        case anthropicKey, openAIKey, openRouterKey, customBaseURL, customModelID, customKey, jevKey, geminiDecisionKey, groqKey
+        case anthropicKey, openAIKey, openRouterKey, geminiKey, customBaseURL, customModelID, customKey, jevKey, geminiDecisionKey, groqKey
         case manualCommand, newBlockedApp, cdpPort
     }
 
     @FocusState private var focusedField: FocusField?
     @State private var openAIInput: String = ""
     @State private var openRouterInput = ""
+    @State private var geminiInput = ""
     @State private var anthropicInput: String = ""
     @State private var customKeyInput: String = ""
     @State private var jevKeyInput: String = ""
@@ -142,12 +133,17 @@ public struct SettingsView: View {
     @State private var mcpCopiedNote: Bool = false
     @State private var manualCommand: String = ""
     enum Section: String, CaseIterable {
-        case home = "Home", model = "Account", voice = "Voice", advanced = "More"
+        case home = "Home", model = "Model", settings = "Settings", advanced = "Advanced"
+        /// Advanced opens from the ⋯ menu, so it has no tab of its own.
+        static let tabs: [Section] = [.home, .model, .settings]
+        var tab: Section { self == .advanced ? .settings : self }
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var section: Section = .home
+    @State private var movingForward = true
     @State private var showAdvModel: Bool = false
+    @State private var showExperiments = false
     @State private var showAdvVoice: Bool = false
     @State private var showAdvAutomation: Bool = false
     @State private var showAdvSystem: Bool = false
@@ -169,6 +165,7 @@ public struct SettingsView: View {
     @State private var showPermissions = false
     @State private var showActivity = false
     @State private var permissionRepairNote: String = ""
+    @State private var permissionCheckNote: String = ""
 
     public init(
         appState: AppState = .shared,
@@ -190,13 +187,22 @@ public struct SettingsView: View {
             hasOpenAIKey: appState.hasOpenAIKey,
             hasCustomKey: appState.hasCustomKey,
             hasOpenRouterKey: appState.hasOpenRouterKey,
+            hasGeminiKey: appState.hasGeminiKey,
             customBaseURL: appState.customBaseURL,
             customModelID: appState.customModelID,
             hasAccessibility: true, hasScreenRecording: true
         )
     }
 
+    /// False only in render tests, which must not read devices or credentials.
+    var queriesSystem = true
+
+    @ViewBuilder
     public var body: some View {
+        if queriesSystem { connectedContent } else { settingsContent }
+    }
+
+    private var connectedContent: some View {
         settingsContent
         .frame(width: 444, height: 600)
         .onAppear {
@@ -223,6 +229,7 @@ public struct SettingsView: View {
             cancelPendingKeyVerification()
             openAIInput = ""
             openRouterInput = ""
+            geminiInput = ""
             anthropicInput = ""
             customKeyInput = ""
             jevKeyInput = ""
@@ -251,45 +258,52 @@ public struct SettingsView: View {
     var settingsContent: some View {
         VStack(spacing: 0) {
             headerRow
-                .padding(.horizontal, 21)
-                .padding(.vertical, 17)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 14)
             navigation
                 .padding(.horizontal, 18)
-            ScrollView {
-                pageContent(section)
-                    .padding(18)
-                    .background(Color.clear.contentShape(Rectangle()).onTapGesture { dismissFocus() })
+            // Stacked, so the page that leaves never pushes the one arriving.
+            ZStack {
+                ScrollView {
+                    pageContent(section)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 16)
+                        .background(Color.clear.contentShape(Rectangle()).onTapGesture { dismissFocus() })
+                }
+                .id(section)
+                .transition(MindsurfMotion.page(from: movingForward ? 22 : -22, reduced: reduceMotion))
             }
-            .id(section)
-            .transition(.opacity)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: section)
+        .background(SkyBackdrop())
+        .animation(reduceMotion ? nil : MindsurfMotion.settle, value: section)
     }
 
     private var navigation: some View {
         HStack(spacing: 2) {
-            ForEach(Section.allCases, id: \.self) { page in
-                let selected = page == section
+            ForEach(Section.tabs, id: \.self) { page in
+                let selected = page == section.tab
                 Button {
+                    movingForward = Section.allCases.firstIndex(of: page)! > Section.allCases.firstIndex(of: section)!
                     section = page
                 } label: {
                     Text(page.rawValue)
                         .font(.system(size: 14, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(Color.primary.opacity(selected ? 1 : 0.70))
+                        .foregroundStyle(selected ? Color.primary : MindsurfTheme.textSecondary)
                         .frame(maxWidth: .infinity)
                         .frame(height: 30)
-                        .background(MindsurfPanel.mint.opacity(selected ? (colorScheme == .dark ? 0.25 : 0.45) : 0),
-                                    in: RoundedRectangle(cornerRadius: 13, style: .continuous))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
+        .background {
+            SlidingHighlight(index: Section.tabs.firstIndex(of: section.tab)!, count: Section.tabs.count) {
+                GlassFace(radius: 99)
+            }
+        }
         .padding(3)
-        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.9))
+        .background(MindsurfTheme.well, in: Capsule())
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Settings")
         .onChange(of: section) { _, _ in dismissFocus() }
@@ -300,22 +314,32 @@ public struct SettingsView: View {
             switch page {
             case .home:
                 listeningStatusBanner
-                voiceControls
+                liveControls
                 commandField
-                shortcuts
-                keyboardHints
+                pushToTalkRow
+                if needsPermissions || needsAccount { setupList }
+                suggestions
                 if appState.sessionTurnCount > 0 || !appState.drawings.isEmpty || appState.activeWatcherSummary != nil {
                     sessionBar
                 }
+                keyboardHints
             case .model:
                 apiCard
-            case .voice:
-                voiceAndPrivacyCard
+                if SwoopletEngine.hasLocalFastModel {
+                    LocalFastRouterCard(appState: appState)
+                }
+            case .settings:
+                essentialSettings
             case .advanced:
+                Text("Most people never need these. The defaults are good.")
+                    .font(MindsurfPanel.note).foregroundStyle(MindsurfTheme.textSecondary)
+                    .padding(.leading, 2)
                 advancedDisclosure
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .buttonStyle(MindsurfButton())
+        .toggleStyle(MindsurfSwitch())
     }
 
     private var micStatus: String {
@@ -328,20 +352,24 @@ public struct SettingsView: View {
 
     private var headerRow: some View {
         HStack(spacing: 12) {
-            MindsurfCloud(size: 46)
-            VStack(alignment: .leading, spacing: 2) {
+            if section != .home {
+                MindsurfCloud(size: 32)
+                    .padding(.leading, 2)
+                    .transition(.scale(scale: 0.4).combined(with: .opacity))
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("Mindsurf")
-                    .font(.system(size: 22, weight: .semibold))
-                    .tracking(-0.25)
+                    .font(.system(size: 17, weight: .semibold))
+                    .tracking(-0.2)
                 Text(micStatus)
-                    .font(.system(size: 12))
-                    .foregroundStyle(appState.isLiveMode ? accent : Color.primary.opacity(0.65))
+                    .font(MindsurfPanel.body)
+                    .foregroundStyle(appState.isLiveMode ? accent : MindsurfTheme.textSecondary)
                     .contentTransition(.opacity)
             }
             Spacer()
             if section != .home && appState.isLiveMode {
                 Button("End Live") { WakeAndSTTManager.shared.toggleLiveMode() }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(MindsurfButton())
                     .controlSize(.small)
             }
             Menu {
@@ -350,6 +378,10 @@ public struct SettingsView: View {
                 }
                 Button("New session") { JarvisOrchestrator.shared.clearSession(showConfirmation: true) }
                 if let onRerunSetup { Button("Run setup again", action: onRerunSetup) }
+                Button("Advanced settings") {
+                    movingForward = true
+                    section = .advanced
+                }
                 Divider()
                 Button("Quit Mindsurf") {
                     if let onQuit { onQuit() }
@@ -362,101 +394,94 @@ public struct SettingsView: View {
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 15, weight: .bold))
-                    .frame(width: 34, height: 34)
-                    .background(Color.primary.opacity(0.065), in: Circle())
-                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.15), lineWidth: 0.9))
-                    .contentShape(Circle())
+                    .frame(width: 32, height: 32)
+                    .background(GlassFace(radius: 99))
+                    .contentShape(Rectangle())
             }
             .menuIndicator(.hidden)
-            .menuStyle(.borderlessButton)
+            .menuStyle(.button)
+            .buttonStyle(.plain)
             .fixedSize()
             .accessibilityLabel("Mindsurf menu")
             .help("Command bar, new session, setup and quit")
         }
     }
 
-    private var accent: Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
-            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                ? NSColor(srgbRed: 0.50, green: 0.92, blue: 0.72, alpha: 1)
-                : NSColor(srgbRed: 0.02, green: 0.39, blue: 0.26, alpha: 1)
-        })
-    }
+    private var accent: Color { MindsurfTheme.accent }
 
     private func rowIcon(_ name: String) -> some View {
         Image(systemName: name)
-            .font(.system(size: 18, weight: .medium))
+            .font(.system(size: 16, weight: .medium))
             .frame(width: 22)
             .foregroundStyle(Color.primary.opacity(0.9))
             .accessibilityHidden(true)
     }
 
-    private var voiceControls: some View {
-        VStack(spacing: 7) {
-            liveControls
-                .padding(.horizontal, 13)
-                .mindsurfPanelSurface()
-            HStack(spacing: 13) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Push to talk").font(.system(size: 15, weight: .medium))
-                    if appState.pushToTalkTrigger != .off && !appState.permissions.inputMonitoring {
-                        Button("Allow shortcuts") { MindsurfAccess.request(.shortcuts, for: appState) }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 12))
-                            .foregroundStyle(accent)
-                    } else if appState.pushToTalkMode == .smartDictation && appState.pushToTalkTrigger != .off {
-                        Text("Dictate into the active app").font(.caption).foregroundStyle(.secondary)
-                    }
+    private var pushToTalkRow: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Push to talk").font(.system(size: 14, weight: .medium))
+                if appState.pushToTalkTrigger != .off && !appState.permissions.inputMonitoring {
+                    Button("Allow shortcuts") { MindsurfAccess.request(.shortcuts, for: appState) }
+                        .buttonStyle(.plain)
+                        .font(MindsurfPanel.note)
+                        .foregroundStyle(accent)
+                } else if appState.pushToTalkMode == .smartDictation && appState.pushToTalkTrigger != .off {
+                    Text("Dictate into the active app").font(MindsurfPanel.note).foregroundStyle(MindsurfTheme.textSecondary)
                 }
-                Spacer(minLength: 5)
-                PushToTalkKeyMenu(trigger: $appState.pushToTalkTrigger)
             }
-            .padding(.leading, 15)
-            .padding(.trailing, 8)
-            .frame(minHeight: 45)
-            .mindsurfPanelSurface()
+            Spacer(minLength: 5)
+            PushToTalkKeyMenu(trigger: $appState.pushToTalkTrigger)
         }
+        .padding(.horizontal, 2)
+        .frame(minHeight: 36)
     }
 
+    /// The logo is the voice display: the cloud rises as you speak.
     private var liveControls: some View {
         let live = appState.isLiveMode
         let needsMic = !live && !appState.permissions.microphone
         let needsSpeech = !live && usesAppleSpeech && !appState.permissions.speechRecognition
         let available = live || needsMic || needsSpeech || appState.canStartLive
-        return HStack(spacing: 13) {
-            Image(systemName: live ? "waveform" : "mic")
-                .font(.system(size: 23, weight: .medium))
-                .frame(width: 42, height: 42)
-                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
-                .accessibilityHidden(true)
-            Divider().frame(height: 40)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(live ? "Live is on" : "Live").font(.system(size: 17, weight: .semibold))
-                Text(live ? "End Live to turn the mic off" : "Keep listening until you stop")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Color.primary.opacity(0.74))
-                    .fixedSize(horizontal: false, vertical: true)
+        let hearing = (live && !appState.isOpenMicHeldForMedia) || appState.isHoldingToTalk
+        return VStack(spacing: 0) {
+            // Smaller while setup rows need the room.
+            LiveCloud(active: hearing, size: needsPermissions || needsAccount ? 112 : 148)
+                .padding(.top, 6)
+            MorphText(hearing ? "Listening" : (live ? "Live is paused" : "Ready when you are"))
+                .font(.system(size: 22, weight: .semibold))
+                .tracking(-0.4)
+                .padding(.top, 8)
+            Group {
+                if hearing {
+                    HeardPreview()
+                } else {
+                    Text(live ? "Resumes when the media stops" : "Start Live and talk freely until you end it")
+                        .font(MindsurfPanel.body)
+                        .foregroundStyle(MindsurfTheme.textSecondary)
+                }
             }
-            Spacer(minLength: 5)
+            .padding(.top, 3)
             Button {
                 if needsMic { MindsurfAccess.request(.microphone, for: appState) }
                 else if needsSpeech { MindsurfAccess.request(.speech, for: appState) }
                 else { WakeAndSTTManager.shared.toggleLiveMode() }
             } label: {
-                Text(live ? "End Live" : (needsMic ? "Allow mic" : (needsSpeech ? "Allow speech" : "Start Live")))
-                    .font(.system(size: 13, weight: .semibold))
-                    .padding(.horizontal, 16)
-                    .frame(height: 35)
-                    .foregroundStyle(MindsurfPanel.ink)
-                    .background(MindsurfPanel.mint, in: Capsule())
+                MorphText(live ? "End Live" : (needsMic ? "Allow mic" : (needsSpeech ? "Allow speech" : "Start Live")))
+                    .font(.system(size: 15, weight: .semibold))
+                    .frame(width: 168, height: 42)
+                    .foregroundStyle(live ? Color.primary : Color.white)
+                    .background { if live { GlassFace(radius: 99) } else { AzureFace() } }
                     .contentShape(Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
             .disabled(!available)
             .opacity(available ? 1 : 0.5)
+            .padding(.top, 14)
         }
-        .frame(minHeight: 73)
-        .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: live)
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 8)
+        .animation(reduceMotion ? nil : MindsurfMotion.settle, value: hearing)
     }
 
     private var commandField: some View {
@@ -467,6 +492,16 @@ public struct SettingsView: View {
                 .textFieldStyle(.plain)
                 .focused($focusedField, equals: .manualCommand)
                 .onSubmit(runManual)
+            if blank && focusedField != .manualCommand {
+                Text(RestingTypeBarLayout.keycapHint(forHotkeyName: appState.notchBarHotkey.displayName))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(MindsurfTheme.textSecondary)
+                    .padding(.horizontal, 7)
+                    .frame(height: 22)
+                    .background(MindsurfTheme.well, in: Capsule())
+                    .help("Open the command bar from any app")
+                    .accessibilityLabel("Open the command bar with \(appState.notchBarHotkey.displayName)")
+            }
             if appState.phase == .acting || appState.phase == .thinking {
                 Button("Stop", role: .destructive) { JarvisOrchestrator.shared.emergencyStop() }
                     .controlSize(.small)
@@ -474,22 +509,21 @@ public struct SettingsView: View {
             Button(action: runManual) {
                 Image(systemName: "arrow.right")
                     .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(blank ? Color.primary.opacity(0.66) : MindsurfPanel.ink)
-                    .frame(width: 32, height: 32)
-                    .background(blank ? Color.primary.opacity(0.11) : MindsurfPanel.mint, in: Circle())
-                    .contentShape(Circle())
+                    .foregroundStyle(blank ? Color.primary.opacity(0.6) : .white)
+                    .frame(width: 30, height: 30)
+                    .background { if blank { Circle().fill(MindsurfTheme.well) } else { AzureFace() } }
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
             .disabled(blank)
+            .animation(reduceMotion ? nil : MindsurfMotion.soft, value: blank)
             .accessibilityLabel("Send command")
             .help("Send command with Return")
         }
         .padding(.leading, 16)
-        .padding(.trailing, 10)
-        .frame(height: 48)
-        .background(Color.primary.opacity(0.075), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous)
-            .strokeBorder(focusedField == .manualCommand ? accent : Color.primary.opacity(0.25), lineWidth: 1))
+        .padding(.trailing, 8)
+        .frame(height: 46)
+        .background(GlassFace(radius: 99))
     }
 
     private func dismissFocus() {
@@ -503,14 +537,14 @@ public struct SettingsView: View {
         if let micNote = appState.micFailureNote {
             let micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
             if micStatus == .denied || micStatus == .restricted {
-                noticeBanner(icon: "mic.slash.fill", tint: .orange, text: "Mindsurf can't hear you. \(micNote)", buttonTitle: "Open Settings") {
+                noticeBanner(icon: "mic.slash.fill", tint: MindsurfTheme.warning, text: "Mindsurf can't hear you. \(micNote)", buttonTitle: "Open Settings") {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
                         NSWorkspace.shared.open(url)
                     }
                     refreshPermissions()
                 }
             } else {
-                noticeBanner(icon: "mic.slash.fill", tint: .orange, text: "Mindsurf can't hear you. \(micNote)", buttonTitle: "Retry") {
+                noticeBanner(icon: "mic.slash.fill", tint: MindsurfTheme.warning, text: "Mindsurf can't hear you. \(micNote)", buttonTitle: "Retry") {
                     WakeAndSTTManager.shared.retryMicrophone()
                 }
             }
@@ -546,7 +580,7 @@ public struct SettingsView: View {
                 .foregroundStyle(tint)
                 .accessibilityHidden(true)
             Text(text)
-                .font(.caption)
+                .font(MindsurfPanel.note)
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
@@ -557,11 +591,7 @@ public struct SettingsView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.primary.opacity(0.08), lineWidth: 0.75)
-        )
+        .mindsurfCard()
     }
 
     /// After an update, macOS can keep showing Mindsurf as allowed while the permission no longer
@@ -578,19 +608,19 @@ public struct SettingsView: View {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(MindsurfTheme.warning)
                         .accessibilityHidden(true)
                     Text("\(stale.map(\.title).joined(separator: " and ")) needs to be granted again")
-                        .font(.subheadline.weight(.semibold))
+                        .font(MindsurfPanel.body.weight(.semibold))
                 }
                 Text(PermissionRepair.explanation)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 ForEach(stale, id: \.rawValue) { kind in
                     HStack(spacing: 6) {
                         Text(kind.title)
-                            .font(.caption.weight(.medium))
+                            .font(MindsurfPanel.note.weight(.medium))
                         Spacer()
                         Button("Reset Mindsurf's Entry") {
                             repairPermission(kind)
@@ -607,17 +637,17 @@ public struct SettingsView: View {
                 }
                 if !permissionRepairNote.isEmpty {
                     Text(permissionRepairNote)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(MindsurfPanel.note)
+                        .foregroundStyle(MindsurfTheme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(11)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.orange.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(MindsurfTheme.warning.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(Color.orange.opacity(0.25), lineWidth: 0.75)
+                    .stroke(MindsurfTheme.warning.opacity(0.25), lineWidth: 0.75)
             )
         }
     }
@@ -659,68 +689,113 @@ public struct SettingsView: View {
         }
     }
 
-    private var shortcuts: some View {
-        VStack(spacing: 0) {
-            shortcutRow("Permissions", icon: "gearshape", expanded: showPermissions) {
-                if needsPermissions {
-                    Text("Review").font(.system(size: 12, weight: .medium)).foregroundStyle(accent)
-                } else {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(Color.green)
-                        .accessibilityLabel("All permissions granted")
+    /// Only unfinished steps appear here. Permissions stay reachable under Advanced.
+    private var setupList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                sectionTitle("Finish setup")
+                Spacer()
+                Text("\((needsPermissions ? 1 : 0) + (needsAccount ? 1 : 0)) left")
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
+            }
+            .padding(.bottom, 4)
+            if needsPermissions {
+                setupRow("Permissions", detail: "Let Mindsurf hear, see and click", icon: "lock.shield",
+                         action: showPermissions ? "Hide" : "Review") {
+                    showPermissions.toggle()
+                    if showPermissions { refreshPermissions() }
                 }
-            } action: {
-                showPermissions.toggle()
-                if showPermissions { refreshPermissions() }
-            }
-            if showPermissions {
-                permissionsList
-                stalePermissionCard
-            }
-            Divider()
-            shortcutRow(accountLabel, icon: "person.crop.circle") {
-                if needsAccount {
-                    Text("Set up").font(.system(size: 12, weight: .medium)).foregroundStyle(accent)
+                if showPermissions {
+                    permissionsList
+                    stalePermissionCard
                 }
-            } action: {
-                dismissFocus()
-                section = .model
             }
-            Divider()
-            shortcutRow("Try an example", icon: "sparkle", expanded: showThingsToTry) {
-                EmptyView()
-            } action: {
-                showThingsToTry.toggle()
+            if needsPermissions && needsAccount { Divider() }
+            if needsAccount {
+                setupRow(appState.providerChoice == .codex ? "Connect ChatGPT" : "Connect a model",
+                         detail: "Needed to answer your requests", icon: "person.crop.circle", action: "Set up") {
+                    dismissFocus()
+                    section = .model
+                }
             }
-            if showThingsToTry { examples }
         }
-        .padding(.horizontal, 14)
-        .mindsurfPanelSurface()
-        .animation(reduceMotion ? nil : .smooth(duration: 0.19), value: showPermissions)
-        .animation(reduceMotion ? nil : .smooth(duration: 0.19), value: showThingsToTry)
+        .padding(.horizontal, 2)
+        .animation(reduceMotion ? nil : MindsurfMotion.settle, value: showPermissions)
     }
 
-    private func shortcutRow<Status: View>(
-        _ title: String, icon: String, expanded: Bool = false,
-        @ViewBuilder status: () -> Status, action: @escaping () -> Void
+    private func setupRow(
+        _ title: String, detail: String, icon: String, action: String, perform: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 16) {
-                rowIcon(icon)
-                Text(title).font(.system(size: 15, weight: .medium))
-                Spacer()
-                status()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .rotationEffect(.degrees(expanded ? 90 : 0))
-                    .accessibilityHidden(true)
+        HStack(spacing: 12) {
+            rowIcon(icon)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 14, weight: .medium))
+                Text(detail).font(MindsurfPanel.note).foregroundStyle(MindsurfTheme.textSecondary)
             }
-            .padding(.horizontal, 6)
-            .frame(minHeight: MindsurfPanel.rowHeight)
-            .contentShape(Rectangle())
+            Spacer(minLength: 8)
+            Button(action: perform) {
+                Text(action)
+                    .font(.system(size: 12, weight: .medium))
+                    .padding(.horizontal, 12)
+                    .frame(height: 28)
+                    .background(GlassFace(radius: 99))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(action) \(title)")
         }
-        .buttonStyle(.plain)
+        .frame(minHeight: 52)
+    }
+
+    /// With setup done the first phrases are shown in place. Until then they stay behind one row.
+    private var suggestions: some View {
+        let ready = !needsPermissions && !needsAccount
+        return VStack(alignment: .leading, spacing: 0) {
+            Button { showThingsToTry.toggle() } label: {
+                HStack {
+                    sectionTitle("Try saying")
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(MindsurfTheme.textSecondary)
+                        .rotationEffect(.degrees(showThingsToTry ? 90 : 0))
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: 28)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(showThingsToTry ? "Hide examples" : "Show all examples")
+            if showThingsToTry {
+                examples.padding(.top, 4)
+            } else if ready {
+                HStack(spacing: 8) {
+                    ForEach(ThingsToTry.examples.prefix(3)) { example in
+                        Button(example.phrase) { useExample(example) }
+                            .buttonStyle(MindsurfButton())
+                            .controlSize(.small)
+                            .accessibilityHint("Places this example in the command field")
+                    }
+                }
+                .padding(.top, 4)
+            }
+        }
+        .padding(.horizontal, 2)
+        .animation(reduceMotion ? nil : MindsurfMotion.settle, value: showThingsToTry)
+    }
+
+    private func useExample(_ example: ThingsToTry.Example) {
+        manualCommand = example.phrase
+        showThingsToTry = false
+        focusedField = .manualCommand
+    }
+
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(MindsurfTheme.textSecondary)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private var permissionsList: some View {
@@ -740,13 +815,13 @@ public struct SettingsView: View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: 13, weight: .medium))
-                Text(detail).font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(detail).font(.system(size: 12)).foregroundStyle(MindsurfTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
             if granted {
                 Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(Color.green)
+                    .foregroundStyle(MindsurfTheme.success)
                     .accessibilityLabel("\(title) allowed")
             } else {
                 Button("Allow") { MindsurfAccess.request(kind, for: appState) }
@@ -757,24 +832,18 @@ public struct SettingsView: View {
     }
 
     private var keyboardHints: some View {
-        HStack(spacing: 10) {
-            Label(appState.notchBarHotkey.displayName, systemImage: "keyboard")
-                .help("Open the command bar")
-                .accessibilityLabel("Open the command bar with \(appState.notchBarHotkey.displayName)")
-            Spacer()
-            Text("Stop · \(appState.abortHotkey.displayName)")
-        }
-        .padding(.horizontal, 5)
-        .font(.system(size: 11.5, weight: .medium))
-        .foregroundStyle(.secondary)
+        Text("Stop anytime · \(appState.abortHotkey.displayName)")
+            .font(MindsurfPanel.note)
+            .foregroundStyle(MindsurfTheme.textSecondary)
+            .frame(maxWidth: .infinity)
     }
 
     private var examples: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack {
                 Text("Choose a phrase to edit it before sending.")
-                    .foregroundStyle(.secondary)
-                    .font(.caption)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
+                    .font(MindsurfPanel.note)
                 Spacer()
                 Button {
                     PopoverMetricsState.shared.onRequestCloseSettingsPopover?()
@@ -787,14 +856,10 @@ public struct SettingsView: View {
                 .help("See Mindsurf in action without sending a request")
             }
             ForEach(ThingsToTry.examples) { example in
-                Button {
-                    manualCommand = example.phrase
-                    showThingsToTry = false
-                    focusedField = .manualCommand
-                } label: {
+                Button { useExample(example) } label: {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(example.phrase).font(.system(size: 13, weight: .medium))
-                        Text(example.note).font(.caption).foregroundStyle(.secondary)
+                        Text(example.note).font(MindsurfPanel.note).foregroundStyle(MindsurfTheme.textSecondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
@@ -803,13 +868,13 @@ public struct SettingsView: View {
                 .accessibilityHint("Places this example in the command field")
             }
             Divider()
-            Text(ThingsToTry.howToStop).font(.caption).fixedSize(horizontal: false, vertical: true)
+            Text(ThingsToTry.howToStop).font(MindsurfPanel.note).fixedSize(horizontal: false, vertical: true)
             Text("Move the mouse while Mindsurf is clicking to take control back.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(MindsurfPanel.note).foregroundStyle(MindsurfTheme.textSecondary)
             Divider()
             Text("Personalize Mindsurf").font(.system(size: 13, weight: .medium))
             Text("Instructions and voice shortcuts are stored in text files on this Mac.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(MindsurfPanel.note).foregroundStyle(MindsurfTheme.textSecondary)
             HStack {
                 Button("Instructions") { JarvisMemoryStore.shared.openInDefaultEditor() }
                 Button("Shortcuts") { JarvisShortcutStore.shared.openInDefaultEditor() }
@@ -834,13 +899,13 @@ public struct SettingsView: View {
             HStack(spacing: 8) {
                 Image(systemName: hasHistory ? "bubble.left.and.bubble.right.fill" : "bubble.left")
                     .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(hasHistory ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(hasHistory ? accent : MindsurfTheme.textSecondary)
 
                 Text(hasHistory
                      ? "Session active · \(turns) \(turns == 1 ? "turn" : "turns")"
                      : "No conversation yet")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(hasHistory ? Color.primary : Color.secondary)
+                    .font(MindsurfPanel.body.weight(.semibold))
+                    .foregroundStyle(hasHistory ? Color.primary : MindsurfTheme.textSecondary)
                     .lineLimit(1)
 
                 Spacer()
@@ -850,9 +915,9 @@ public struct SettingsView: View {
                         appState.clearDrawings()
                     } label: {
                         Label("Clear Drawings", systemImage: "eraser")
-                            .font(.caption.weight(.medium))
+                            .font(MindsurfPanel.note.weight(.medium))
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(MindsurfButton())
                     .controlSize(.small)
                     .help("Clear on-screen drawings")
                 }
@@ -862,9 +927,9 @@ public struct SettingsView: View {
                         JarvisOrchestrator.shared.clearSession(showConfirmation: true)
                     } label: {
                         Label("New Session", systemImage: "arrow.counterclockwise")
-                            .font(.caption.weight(.semibold))
+                            .font(MindsurfPanel.note.weight(.semibold))
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(MindsurfButton())
                     .controlSize(.small)
                     .help("Clear conversation context and start fresh (or say \"new session\")")
                 } else {
@@ -872,9 +937,9 @@ public struct SettingsView: View {
                         JarvisOrchestrator.shared.clearSession(showConfirmation: true)
                     } label: {
                         Label("New Session", systemImage: "arrow.counterclockwise")
-                            .font(.caption.weight(.semibold))
+                            .font(MindsurfPanel.note.weight(.semibold))
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(MindsurfButton())
                     .controlSize(.small)
                     .help("Clear conversation context and start fresh (or say \"new session\")")
                 }
@@ -885,10 +950,10 @@ public struct SettingsView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "eye.circle.fill")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(accent)
                     Text(watcher)
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
+                        .font(MindsurfPanel.note.weight(.medium))
+                        .foregroundStyle(MindsurfTheme.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Spacer(minLength: 4)
@@ -897,7 +962,7 @@ public struct SettingsView: View {
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(MindsurfTheme.textSecondary)
                             .frame(width: 16, height: 16)
                             .background(Color.primary.opacity(0.08), in: Circle())
                     }
@@ -909,11 +974,7 @@ public struct SettingsView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.7)
-        )
+        .mindsurfCard()
     }
 
     // MARK: - API Keys (BYOK)
@@ -926,11 +987,11 @@ public struct SettingsView: View {
 
     private var customEndpointWarning: String? {
         if isGeminiCustomEndpoint {
-            return "Experimental · Uses 0-1000 coordinates automatically on Auto (tuned best for Claude Haiku 5.5)."
+            return "Uses 0-1000 coordinates automatically on Auto (tuned best for Claude Haiku 5.5)."
         }
         let lowModel = appState.customModelID.lowercased()
         if !lowModel.contains("haiku-5-5") && !lowModel.contains("haiku-5.5") {
-            return "Experimental · Tuned for Claude Haiku 5.5 (or use the OpenRouter tab above)."
+            return "Tuned for Claude Haiku 5.5 (or use the OpenRouter tab above)."
         }
         return nil
     }
@@ -946,29 +1007,33 @@ public struct SettingsView: View {
             }
             return "Lowest omits the reasoning setting. Low to High send it; Max sends High."
         }
+        if appState.providerChoice == .gemini {
+            return "On Gemini, Lowest keeps thinking to a minimum (fastest). Max equals High."
+        }
         if appState.providerChoice == .custom {
             return "Lowest omits the reasoning setting. Low to High send it; Max sends High."
         }
         return "On Anthropic, Lowest and Low are the same (both use low). Medium is the first step up."
     }
 
+    @ViewBuilder
     private var apiCard: some View {
-        card("Account") {
+        card("Model") {
             if appState.providerChoice != .custom && appState.providerChoice != .codex {
                 Text("Already use ChatGPT? Choose ChatGPT to connect your plan through Codex. Other providers need an API key.")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                    .font(.system(size: 12)).foregroundStyle(MindsurfTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if appState.providerChoice == .custom {
                 HStack(spacing: 8) {
                     Image(systemName: "server.rack")
-                        .foregroundStyle(.blue)
+                        .foregroundStyle(accent)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Custom / Local (Experimental)")
-                            .font(.subheadline.weight(.medium))
+                        Text("Custom endpoint")
+                            .font(MindsurfPanel.body.weight(.medium))
                         Text(appState.customModelID.isEmpty ? appState.customBaseURL : appState.customModelID)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(MindsurfPanel.note)
+                            .foregroundStyle(MindsurfTheme.textSecondary)
                             .lineLimit(1)
                     }
                     Spacer()
@@ -981,22 +1046,16 @@ public struct SettingsView: View {
                 }
                 if let warning = customEndpointWarning {
                     Text(warning)
-                        .font(.caption2)
-                        .foregroundStyle(.orange)
+                        .font(MindsurfPanel.note)
+                        .foregroundStyle(MindsurfTheme.warning)
                 }
             } else {
-                Picker("Provider", selection: $appState.providerChoice) {
-                    Text("Anthropic").tag(LLMProviderChoice.anthropic)
-                    Text("OpenAI").tag(LLMProviderChoice.openAI)
-                    Text("OpenRouter").tag(LLMProviderChoice.openRouter)
-                    Text("ChatGPT").tag(LLMProviderChoice.codex)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                MindsurfSegments("Provider", selection: $appState.providerChoice, options: [(LLMProviderChoice.anthropic, "Anthropic"), (LLMProviderChoice.openAI, "OpenAI"), (LLMProviderChoice.gemini, "Gemini"), (LLMProviderChoice.openRouter, "OpenRouter"), (LLMProviderChoice.codex, "ChatGPT")])
                 .onChange(of: appState.providerChoice) { _, _ in
                     cancelPendingKeyVerification()
                     keyStatusNote = ""
                     openRouterInput = ""
+                    geminiInput = ""
                     dismissFocus()
                 }
 
@@ -1004,21 +1063,26 @@ public struct SettingsView: View {
                     CodexAccountView(state: appState)
                 } else if appState.providerChoice == .openRouter {
                     openRouterSettings
+                } else if appState.providerChoice == .gemini {
+                    geminiKeyRow
+                    Text("Gemini Helium reads your screen and plans each step. Masked screenshots and your requests go to Google. On Google's free tier they may be used to improve its products.")
+                        .font(MindsurfPanel.note).foregroundStyle(MindsurfTheme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 } else if appState.providerChoice == .openAI {
                     HStack(spacing: 6) {
                         Text("Model")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(MindsurfPanel.note)
+                            .foregroundStyle(MindsurfTheme.textSecondary)
                         Text("GPT-6 Luna")
-                            .font(.caption.weight(.semibold))
+                            .font(MindsurfPanel.note.weight(.semibold))
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
                             .background(Color.primary.opacity(0.07), in: Capsule())
                         Spacer()
                     }
                     Text("For a ChatGPT plan, choose ChatGPT above. OpenAI uses an API key.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(MindsurfPanel.note)
+                        .foregroundStyle(MindsurfTheme.textSecondary)
                     keyRow(
                         label: "OpenAI",
                         placeholder: "sk-...",
@@ -1026,18 +1090,7 @@ public struct SettingsView: View {
                         isSaved: appState.hasOpenAIKey,
                         input: $openAIInput,
                         onSave: {
-                            let savedKey = openAIInput
-                            let status = KeychainStore.saveWithStatus(openAIInput, for: .openAI)
-                            if status == errSecSuccess {
-                                openAIInput = ""
-                                appState.refreshKeychainStatus()
-                                keyStatusNote = "OpenAI key saved."
-                                dismissFocus()
-                                verifySavedKey(savedKey, provider: .openAI)
-                            } else {
-                                cancelPendingKeyVerification()
-                                keyStatusNote = "Could not save key: \(KeychainStore.describeError(status))"
-                            }
+                            saveProviderKey(openAIInput, enteredFor: .openAI) { openAIInput = "" }
                         },
                         onClear: {
                             cancelPendingKeyVerification()
@@ -1050,13 +1103,13 @@ public struct SettingsView: View {
                 } else {
                     HStack(spacing: 6) {
                         Text("Model")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(MindsurfPanel.note)
+                            .foregroundStyle(MindsurfTheme.textSecondary)
                         Text("Claude Haiku 5.5")
-                            .font(.caption.weight(.semibold))
+                            .font(MindsurfPanel.note.weight(.semibold))
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
-                            .background(Color.accentColor.opacity(0.14), in: Capsule())
+                            .background(accent.opacity(0.14), in: Capsule())
                         Spacer()
                     }
                     keyRow(
@@ -1066,18 +1119,7 @@ public struct SettingsView: View {
                         isSaved: appState.hasAnthropicKey,
                         input: $anthropicInput,
                         onSave: {
-                            let savedKey = anthropicInput
-                            let status = KeychainStore.saveWithStatus(anthropicInput, for: .anthropic)
-                            if status == errSecSuccess {
-                                anthropicInput = ""
-                                appState.refreshKeychainStatus()
-                                keyStatusNote = "Anthropic key saved."
-                                dismissFocus()
-                                verifySavedKey(savedKey, provider: .anthropic)
-                            } else {
-                                cancelPendingKeyVerification()
-                                keyStatusNote = "Could not save key: \(KeychainStore.describeError(status))"
-                            }
+                            saveProviderKey(anthropicInput, enteredFor: .anthropic) { anthropicInput = "" }
                         },
                         onClear: {
                             cancelPendingKeyVerification()
@@ -1096,44 +1138,16 @@ public struct SettingsView: View {
                         ProgressView().controlSize(.mini)
                     }
                     Text(keyStatusNote)
-                        .font(.caption)
+                        .font(MindsurfPanel.note)
                         .foregroundStyle(
-                            (keyStatusNote.hasPrefix("Could not save") || keyStatusIsProblem) ? Color.orange : Color.secondary
+                            (keyStatusNote.hasPrefix("Could not save") || keyStatusIsProblem) ? MindsurfTheme.warning : MindsurfTheme.textSecondary
                         )
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
-            Divider()
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Text("Response")
-                        .font(.subheadline)
-                        .frame(width: 84, alignment: .leading)
-                    Picker("Effort", selection: simpleEffortBinding) {
-                        ForEach(SimpleEffortLevel.allCases) { level in
-                            Text(level.displayName).tag(level)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .accessibilityLabel("Effort")
-                }
-                Text(SimpleEffortLevel(effort: appState.reasoningEffort).detail)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .help("How hard the model thinks before acting (also controllable by voice). The exact level is under More.")
         }
-    }
 
-    private var simpleEffortBinding: Binding<SimpleEffortLevel> {
-        Binding(
-            get: { SimpleEffortLevel(effort: appState.reasoningEffort) },
-            set: { appState.reasoningEffort = $0.effort }
-        )
     }
 
     private func cancelPendingKeyVerification() {
@@ -1159,6 +1173,111 @@ public struct SettingsView: View {
         }
     }
 
+    private func saveProviderKey(_ raw: String, enteredFor expected: LLMProviderChoice, clearInput: () -> Void) {
+        let savedKey = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !savedKey.isEmpty else { return }
+        let detected = APIKeyAutoDetect.provider(for: savedKey)
+        let target: LLMProviderChoice = {
+            if let detected, detected != expected { return detected }
+            return expected
+        }()
+        let keychainSlot: KeychainStore.Account
+        let validatorProvider: APIKeyValidator.Provider
+        let label: String
+        switch target {
+        case .anthropic:
+            keychainSlot = .anthropic; validatorProvider = .anthropic; label = "Anthropic"
+        case .openAI:
+            keychainSlot = .openAI; validatorProvider = .openAI; label = "OpenAI"
+        case .gemini:
+            keychainSlot = .gemini; validatorProvider = .gemini; label = "Gemini"
+        case .openRouter:
+            keychainSlot = .openRouter; validatorProvider = .openRouter; label = "OpenRouter"
+        default:
+            return
+        }
+        let status = KeychainStore.saveWithStatus(savedKey, for: keychainSlot)
+        guard status == errSecSuccess else {
+            cancelPendingKeyVerification()
+            keyStatusNote = "Could not save key: \(KeychainStore.describeError(status))"
+            return
+        }
+        clearInput()
+        if target != expected {
+            appState.providerChoice = target
+        }
+        appState.refreshKeychainStatus()
+        if target == .gemini { GeminiLive.shared.end() }
+        dismissFocus()
+        verifySavedKey(savedKey, provider: validatorProvider)
+        if target != expected {
+            keyStatusNote = "Detected \(label) key. Switched provider and checking it…"
+        } else {
+            keyStatusNote = "\(label) key saved. Checking it…"
+        }
+    }
+
+    @ViewBuilder
+    private var geminiKeyRow: some View {
+        keyRow(
+            label: "API key",
+            placeholder: "Google AI Studio key",
+            field: .geminiKey,
+            isSaved: appState.hasGeminiKey,
+            input: $geminiInput,
+            onSave: {
+                saveProviderKey(geminiInput, enteredFor: .gemini) { geminiInput = "" }
+            },
+            onClear: {
+                cancelPendingKeyVerification()
+                let removed = KeychainStore.delete(.gemini)
+                keyStatusNote = removed ? "Gemini key removed." : "Could not remove Gemini key."
+                appState.refreshKeychainStatus()
+                GeminiLive.shared.end()
+                dismissFocus()
+            }
+        )
+        if !appState.hasGeminiKey, let url = URL(string: Gemini.keyPage) {
+            Link("Get a Gemini key", destination: url).font(MindsurfPanel.note)
+        }
+    }
+
+    @ViewBuilder
+    private var geminiLiveCard: some View {
+        card("Gemini Live") {
+            MindsurfSegments("Gemini Live", selection: Binding(
+                get: { appState.geminiLive ? (appState.geminiLiveActs ? 2 : 1) : 0 },
+                set: { choice in
+                    appState.geminiLiveActs = choice == 2
+                    appState.geminiLive = choice != 0
+                }), options: [(0, "Off"), (1, "Voice only"), (2, "Voice + actions")])
+            if appState.geminiLive && appState.geminiLiveActs {
+                Toggle("Share active window with Gemini", isOn: $appState.geminiLiveScreen)
+                if appState.geminiLiveScreen {
+                    Text(appState.enablePrivacyShield
+                         ? "Google can receive screenshots when you ask and after actions. Sensitive content may still be visible."
+                         : "Sharing paused. Turn on Privacy Shield to share window images.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if appState.geminiLive && !appState.hasGeminiKey && appState.providerChoice != .gemini { geminiKeyRow }
+            VStack(alignment: .leading, spacing: 4) {
+                if !appState.geminiLive {
+                    Text("Your selected model handles questions. Gemini Live receives no audio.")
+                } else if appState.geminiLiveActs {
+                    Text("Google receives spoken requests and visible control names. Trying actions here first can slow down harder tasks.")
+                } else {
+                    Text("Recommended for spoken answers. Google receives audio for general questions. Your usual model handles the screen.")
+                }
+                Text("Your speech recognition setting stays the same.")
+                    .foregroundStyle(MindsurfTheme.textSecondary)
+                if appState.geminiLive { GeminiLiveStatus(hasKey: appState.hasGeminiKey) }
+            }
+            .font(MindsurfPanel.note)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     private var openRouterSettings: some View {
         VStack(alignment: .leading, spacing: 9) {
             keyRow(
@@ -1168,19 +1287,7 @@ public struct SettingsView: View {
                 isSaved: appState.hasOpenRouterKey,
                 input: $openRouterInput,
                 onSave: {
-                    let savedKey = openRouterInput.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !savedKey.isEmpty else { return }
-                    let status = KeychainStore.saveWithStatus(savedKey, for: .openRouter)
-                    guard status == errSecSuccess else {
-                        cancelPendingKeyVerification()
-                        keyStatusNote = "Could not save key: \(KeychainStore.describeError(status))"
-                        return
-                    }
-                    openRouterInput = ""
-                    appState.refreshKeychainStatus()
-                    keyStatusNote = "OpenRouter key saved."
-                    dismissFocus()
-                    verifySavedKey(savedKey, provider: .openRouter)
+                    saveProviderKey(openRouterInput, enteredFor: .openRouter) { openRouterInput = "" }
                 },
                 onClear: {
                     cancelPendingKeyVerification()
@@ -1191,7 +1298,7 @@ public struct SettingsView: View {
                 }
             )
             if !appState.hasOpenRouterKey, let url = URL(string: "https://openrouter.ai/settings/keys") {
-                Link("Get an OpenRouter key", destination: url).font(.caption)
+                Link("Get an OpenRouter key", destination: url).font(MindsurfPanel.note)
             }
             Divider()
             OpenRouterModelPicker(selection: $appState.openRouterModelID)
@@ -1209,23 +1316,23 @@ public struct SettingsView: View {
     ) -> some View {
         HStack(spacing: 8) {
             Text(label)
-                .font(.subheadline)
-                .frame(width: 84, alignment: .leading)
+                .font(MindsurfPanel.body)
+                .frame(width: MindsurfPanel.labelWidth, alignment: .leading)
 
             if isSaved && input.wrappedValue.isEmpty {
                 HStack(spacing: 5) {
                     Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+                        .foregroundStyle(MindsurfTheme.success)
                     Text("Saved in Keychain")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .font(MindsurfPanel.body)
+                        .foregroundStyle(MindsurfTheme.textSecondary)
                 }
                 Spacer()
                 Button("Remove", role: .destructive, action: onClear)
                     .controlSize(.small)
             } else {
                 SecureField(placeholder, text: input)
-                    .textFieldStyle(.roundedBorder)
+                    .mindsurfField()
                     .autocorrectionDisabled()
                     .focused($focusedField, equals: field)
                     .onSubmit(onSave)
@@ -1238,88 +1345,92 @@ public struct SettingsView: View {
 
     // MARK: - Listening & Privacy
 
-    private var voiceAndPrivacyCard: some View {
-        card("Voice and privacy") {
+    /// Everything most people need. The rest is under ⋯ → Advanced settings.
+    @ViewBuilder
+    private var essentialSettings: some View {
+        card("Talking") {
             HStack {
-                Text("Push to talk").fontWeight(.medium)
+                Text("Push-to-talk key")
                 Spacer()
                 PushToTalkKeyMenu(trigger: $appState.pushToTalkTrigger)
             }
             if appState.pushToTalkTrigger != .off {
-                Picker("When I hold the key", selection: $appState.pushToTalkMode) {
-                    Text("Give a command").tag(PushToTalkMode.command)
-                    Text("Dictate text").tag(PushToTalkMode.smartDictation)
-                }.pickerStyle(.segmented).labelsHidden()
-                Text(appState.pushToTalkMode == .command
-                     ? "Speak while holding the key. Release it to send one request."
-                     : "Release the key to insert your words in the active text field.")
-                    .font(.caption).foregroundStyle(.secondary)
+                MindsurfSegments("When I hold the key", selection: $appState.pushToTalkMode, options: [(PushToTalkMode.command, "Give a command"), (PushToTalkMode.smartDictation, "Dictate text")])
             }
-            Divider()
             advMicrophoneSection
-                .onAppear { inputDevices = AudioInputDevices.availableInputs() }
+                .onAppear { if queriesSystem { inputDevices = AudioInputDevices.availableInputs() } }
             if appState.isLiveMode || appState.isHoldingToTalk || appState.isSpeakerEnrollingPhrase {
                 PopoverLiveMicRow()
             }
-
-            voicePackSummaryRow
-
-            voiceReplyRows
-
+            if appState.isParakeetDownloading
+                || (!appState.isParakeetInstalled && [.earlybird, .parakeet].contains(appState.sttMode)) {
+                Divider()
+                voicePackSummaryRow
+            }
             Divider()
+            voiceReplyRows
+        }
+
+        card("Safety") {
+        Toggle(isOn: $appState.requireVoiceConfirmation) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Confirm Before Risky Actions")
+                Text("Asks you to click Confirm (or say \"confirm\") before deleting, sending, or running commands. Requests that follow web or message content always ask.")
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
+            }
+        }
 
             Toggle(isOn: $appState.enablePrivacyShield) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Privacy Shield")
-                        .font(.subheadline)
+                        .font(MindsurfPanel.body)
                     let redNote = appState.lastRedactionCount > 0 ? " · Redacted \(appState.lastRedactionCount) item(s) last shot" : ""
                     Text("Hides blocked apps & masks keys, cards & passwords locally\(redNote)")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            if appState.enablePrivacyShield {
-                VStack(alignment: .leading, spacing: 6) {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 5) {
-                            ForEach(appState.excludedAppNamesList(), id: \.self) { app in
-                                HStack(spacing: 3) {
-                                    Text(app)
-                                        .font(.caption2.weight(.medium))
-                                    Button {
-                                        appState.removeExcludedApp(app)
-                                    } label: {
-                                        Image(systemName: "xmark")
-                                            .font(.system(size: 8, weight: .bold))
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel("Stop hiding \(app)")
-                                }
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(Color.primary.opacity(0.07), in: Capsule())
-                            }
-                        }
-                    }
-
-                    HStack(spacing: 6) {
-                        TextField("Hide another app (e.g. Banking, WhatsApp)", text: $newBlockedAppInput)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.caption)
-                            .focused($focusedField, equals: .newBlockedApp)
-                            .onSubmit(addBlockedApp)
-                        Button("Hide", action: addBlockedApp)
-                            .controlSize(.small)
-                            .disabled(newBlockedAppInput.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
+                        .font(MindsurfPanel.note)
+                        .foregroundStyle(MindsurfTheme.textSecondary)
                 }
             }
         }
+
+        card("App") {
+        Toggle(isOn: Binding(
+            get: { launchAtLogin },
+            set: { enabled in
+                do {
+                    if enabled {
+                        try SMAppService.mainApp.register()
+                    } else {
+                        try SMAppService.mainApp.unregister()
+                    }
+                    launchAtLogin = (SMAppService.mainApp.status == .enabled)
+                    launchAtLoginNote = ""
+                } catch {
+                    launchAtLogin = (SMAppService.mainApp.status == .enabled)
+                    launchAtLoginNote = "Requires running Mindsurf.app (approve in System Settings -> Login Items)"
+                }
+            }
+        )) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Launch at Login")
+                Text(launchAtLoginNote.isEmpty ? "Start Mindsurf automatically when you sign in to macOS" : launchAtLoginNote)
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(launchAtLoginNote.isEmpty ? MindsurfTheme.textSecondary : MindsurfTheme.warning)
+            }
+        }
+
+        Toggle(isOn: $appState.showInDock) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Show in Dock")
+                Text("Keeps Mindsurf in the Dock and app switcher too. The menu bar icon stays.")
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
+            }
+        }
+        }
     }
 
-    /// One line on the main view about speech recognition. The engine pickers live under More.
+    /// One line about speech recognition, shown while the voice pack is missing or downloading.
     @ViewBuilder
     private var voicePackSummaryRow: some View {
         let isLocalHybrid = (appState.sttMode == .earlybird || appState.sttMode == .parakeet)
@@ -1333,23 +1444,23 @@ public struct SettingsView: View {
                     ProgressView().controlSize(.mini)
                 }
                 Text(appState.parakeetStatusNote.isEmpty ? "Downloading the voice pack…" : appState.parakeetStatusNote)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
                     .lineLimit(2)
                 Text("Mindsurf already works with the lighter built-in engine and switches over when this finishes.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         } else {
             HStack(spacing: 6) {
                 Image(systemName: (isLocalHybrid && !appState.isParakeetInstalled) ? "sparkles" : "checkmark.circle.fill")
-                    .font(.caption2)
-                    .foregroundStyle((isLocalHybrid && !appState.isParakeetInstalled) ? Color.blue : Color.green)
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle((isLocalHybrid && !appState.isParakeetInstalled) ? accent : MindsurfTheme.success)
                     .accessibilityHidden(true)
                 Text(voicePackSummaryText)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
                 if isLocalHybrid && !appState.isParakeetInstalled {
@@ -1359,17 +1470,11 @@ public struct SettingsView: View {
                     .controlSize(.mini)
                     .help("Download the high-accuracy voice pack (~630 MB, one time)")
                 }
-                Button("Change…") {
-                    section = .advanced
-                    showAdvVoice = true
-                }
-                .controlSize(.mini)
-                .help("Speech engine options are under More → Voice & Audio")
             }
             if !appState.parakeetStatusNote.isEmpty && !appState.isParakeetInstalled {
                 Text(appState.parakeetStatusNote)
-                    .font(.caption2)
-                    .foregroundStyle(.orange)
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.warning)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -1407,15 +1512,9 @@ public struct SettingsView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 Text("Read aloud")
-                    .font(.subheadline)
-                    .frame(width: 84, alignment: .leading)
-                Picker("Voice Reply", selection: $appState.voiceReplyChoice) {
-                    ForEach(selectableVoiceChoices) { choice in
-                        Text(choice.displayName).tag(choice)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                    .font(MindsurfPanel.body)
+                    .frame(width: MindsurfPanel.labelWidth, alignment: .leading)
+                MindsurfSegments("Voice Reply", selection: $appState.voiceReplyChoice, options: selectableVoiceChoices.map { ($0, $0.displayName) })
                 .accessibilityLabel("Voice reply")
                 if appState.voiceReplyChoice != .off {
                     Button {
@@ -1425,7 +1524,7 @@ public struct SettingsView: View {
                         )
                     } label: {
                         Image(systemName: "speaker.wave.2.fill")
-                            .font(.caption)
+                            .font(MindsurfPanel.note)
                     }
                     .controlSize(.small)
                     .help("Preview the \(appState.voiceReplyChoice.displayName) voice")
@@ -1434,13 +1533,13 @@ public struct SettingsView: View {
             }
             if appState.voiceReplyChoice == .system {
                 Text("Uses the macOS system voice. Add an Enhanced or Premium voice in System Settings, Accessibility, Spoken Content for a more natural sound.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else if appState.voiceReplyChoice != .off && DarianTTSPlayer.helperURL(for: appState.voiceReplyChoice) == nil {
                 Text("The \(appState.voiceReplyChoice.displayName) voice is not bundled in this build, so Mindsurf speaks with the macOS system voice.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -1453,8 +1552,8 @@ public struct SettingsView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Text("Voice Engine")
-                    .font(.subheadline)
-                    .frame(width: 84, alignment: .leading)
+                    .font(MindsurfPanel.body)
+                    .frame(width: MindsurfPanel.labelWidth, alignment: .leading)
                 Picker("Voice Engine", selection: $appState.sttMode) {
                     Text(appState.isParakeetInstalled ? "Earlybird + Parakeet ($0)" : "Earlybird (Fast, $0)")
                         .tag(STTProviderMode.earlybird)
@@ -1474,16 +1573,10 @@ public struct SettingsView: View {
                 let parakeetName = appState.parakeetModelChoice.shortName
                 HStack(spacing: 8) {
                     Text("Parakeet")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 84, alignment: .leading)
-                    Picker("Parakeet Model", selection: $appState.parakeetModelChoice) {
-                        ForEach(ParakeetModelChoice.allCases) { choice in
-                            Text(choice.displayName).tag(choice)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+                        .font(MindsurfPanel.note)
+                        .foregroundStyle(MindsurfTheme.textSecondary)
+                        .frame(width: MindsurfPanel.labelWidth, alignment: .leading)
+                    MindsurfSegments("Parakeet Model", selection: $appState.parakeetModelChoice, options: ParakeetModelChoice.allCases.map { ($0, $0.displayName) })
                 }
                 .help("English (v2) is strictly English-only; Multilingual (Ultra) supports 25 languages")
 
@@ -1499,18 +1592,18 @@ public struct SettingsView: View {
                         Text(appState.parakeetStatusNote.isEmpty
                              ? "Installing \(parakeetName) (~630 MB)…"
                              : appState.parakeetStatusNote)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(MindsurfPanel.note)
+                            .foregroundStyle(MindsurfTheme.textSecondary)
                             .lineLimit(2)
                     }
                 } else if appState.isParakeetInstalled {
                     HStack(spacing: 6) {
                         Image(systemName: "checkmark.circle.fill")
-                            .font(.caption2)
-                            .foregroundStyle(.green)
+                            .font(MindsurfPanel.note)
+                            .foregroundStyle(MindsurfTheme.success)
                         Text("\(parakeetName) ready · refines every command on this Mac ($0). Stays loaded for 5 minutes after the session sleeps.")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(MindsurfPanel.note)
+                            .foregroundStyle(MindsurfTheme.textSecondary)
                         Spacer()
                         Button("Remove", role: .destructive) {
                             ParakeetLocalSTT.shared.removeDownloadedModel()
@@ -1520,11 +1613,11 @@ public struct SettingsView: View {
                 } else {
                     HStack(spacing: 6) {
                         Image(systemName: "sparkles")
-                            .font(.caption2)
-                            .foregroundStyle(.blue)
+                            .font(MindsurfPanel.note)
+                            .foregroundStyle(accent)
                         Text("Recommended: add \(parakeetName) (~630 MB, $0) for ~2.5x better accuracy on casual speech")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(MindsurfPanel.note)
+                            .foregroundStyle(MindsurfTheme.textSecondary)
                         Spacer()
                         Button("Download") {
                             ParakeetLocalSTT.shared.downloadModel()
@@ -1533,24 +1626,24 @@ public struct SettingsView: View {
                     }
                     if !appState.parakeetStatusNote.isEmpty {
                         Text(appState.parakeetStatusNote)
-                            .font(.caption2)
-                            .foregroundStyle(.orange)
+                            .font(MindsurfPanel.note)
+                            .foregroundStyle(MindsurfTheme.warning)
                     }
                 }
                 if !appState.isEarlybirdAvailable {
                     Text("Using Apple Speech because Earlybird is unavailable")
-                        .font(.caption2)
-                        .foregroundStyle(.orange)
+                        .font(MindsurfPanel.note)
+                        .foregroundStyle(MindsurfTheme.warning)
                 }
             } else if appState.sttMode == .openAI {
                 if !appState.hasOpenAIKey {
                     Text("Add an OpenAI API key above (reuses the same key for gpt-4o-mini-transcribe).")
-                        .font(.caption2)
-                        .foregroundStyle(.orange)
+                        .font(MindsurfPanel.note)
+                        .foregroundStyle(MindsurfTheme.warning)
                 } else {
                     Text("Uses gpt-4o-mini-transcribe (~$0.003/min). Only short command clips are sent.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(MindsurfPanel.note)
+                        .foregroundStyle(MindsurfTheme.textSecondary)
                 }
             } else if appState.sttMode == .groq {
                 keyRow(
@@ -1579,17 +1672,17 @@ public struct SettingsView: View {
                 )
                 if !groqStatusNote.isEmpty {
                     Text(groqStatusNote)
-                        .font(.caption2)
-                        .foregroundStyle(.orange)
+                        .font(MindsurfPanel.note)
+                        .foregroundStyle(MindsurfTheme.warning)
                 } else {
                     Text("Uses Groq whisper-large-v3-turbo (~150-300 ms, ~$0.04/hr). Only short command clips are sent.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(MindsurfPanel.note)
+                        .foregroundStyle(MindsurfTheme.textSecondary)
                 }
             } else {
                 Text("Uses built-in on-device Apple Speech Recognition (requires Speech permission).")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
             }
         }
     }
@@ -1599,44 +1692,254 @@ public struct SettingsView: View {
     // MARK: - Collapsible Advanced
 
     private var advancedDisclosure: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 8) {
-                advGroupCard("Model & Speed", isExpanded: $showAdvModel) {
-                    advModelGroup
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(spacing: 0) {
+                advGroup("Permissions", detail: needsPermissions ? "Some access is missing" : "All access granted",
+                         icon: "lock.shield", isExpanded: $showPermissions) {
+                    permissionsList
+                    stalePermissionCard
+                    HStack(spacing: 8) {
+                        Button("Check permissions") {
+                            refreshPermissions()
+                            permissionCheckNote = needsPermissions
+                                ? "Some permissions are still missing."
+                                : "All permissions granted."
+                        }
+                        .controlSize(.small)
+                        if !permissionCheckNote.isEmpty {
+                            Text(permissionCheckNote)
+                                .font(MindsurfPanel.note)
+                                .foregroundStyle(needsPermissions ? MindsurfTheme.warning : MindsurfTheme.success)
+                        }
+                    }
                 }
-                advGroupCard("Voice & Audio", isExpanded: $showAdvVoice) {
-                    advVoiceGroup
-                }
-                advGroupCard("Automation & Privacy", isExpanded: $showAdvAutomation) {
-                    advAutomationGroup
-                }
-                advGroupCard("System & Data", isExpanded: $showAdvSystem) {
-                    advSystemGroup
-                }
+                Divider()
+                advGroup("Voice & Live", detail: "Gemini Live, speech engine, chimes",
+                         icon: "waveform", isExpanded: $showAdvVoice) { advCleanVoiceGroup }
+                Divider()
+                advGroup("Privacy & Window", detail: "Hidden apps, shortcuts, status pill",
+                         icon: "cursorarrow.click", isExpanded: $showAdvAutomation) { advCleanPrivacyWindowGroup }
+                Divider()
+                advGroup("Diagnostics & Data", detail: "Report, memory, shortcuts, log",
+                         icon: "macwindow", isExpanded: $showAdvSystem) { advCleanDiagnosticsGroup }
+            }
+            .mindsurfCard()
 
-                Divider().padding(.vertical, 5)
+            VStack(alignment: .leading, spacing: 4) {
                 PopoverMemorySubtitleView(isSessionAwake: appState.isLiveMode)
                 if hasMonthlyUsageStats {
                     Text("Estimated cost · \(appState.monthlyUsageStats.formattedCost) in 30 days · \(appState.usageStats.formattedCost) this session")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(MindsurfPanel.note)
+                        .foregroundStyle(MindsurfTheme.textSecondary)
                         .help("\(appState.monthlyUsageStats.cacheHitPercent)% of input tokens came from cache")
                 }
-                DisclosureGroup("Activity", isExpanded: $showActivity) {
-                    activity
-                }.padding(.vertical, 8)
             }
-            .padding(.top, 2)
-            .font(.subheadline)
+            .padding(.horizontal, 2)
         }
+        .animation(reduceMotion ? nil : MindsurfMotion.settle, value: [
+            showPermissions, showAdvVoice, showAdvAutomation, showAdvSystem
+        ])
+    }
+
+    @ViewBuilder
+    private var advCleanVoiceGroup: some View {
+        geminiLiveCard
+        Divider()
+        Toggle(isOn: $appState.useLocalAddresseeFilter) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Ignore side conversations")
+                Text("Filter out words addressed to someone else before sending a request.")
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        Toggle(isOn: $appState.requireWakeWordDuringMedia) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Pause Live during media")
+                Text("Ignore speech from the speakers while media plays. Push to talk still works.")
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        Toggle("Subtle Sound Chimes", isOn: $appState.enableChimes)
+        Divider()
+        advVoiceEngineSection
+    }
+
+    @ViewBuilder
+    private var advCleanPrivacyWindowGroup: some View {
+        if appState.enablePrivacyShield {
+            VStack(alignment: .leading, spacing: 6) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        ForEach(appState.excludedAppNamesList(), id: \.self) { app in
+                            HStack(spacing: 3) {
+                                Text(app)
+                                    .font(MindsurfPanel.note.weight(.medium))
+                                Button {
+                                    appState.removeExcludedApp(app)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 8, weight: .bold))
+                                        .foregroundStyle(MindsurfTheme.textSecondary)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Stop hiding \(app)")
+                            }
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color.primary.opacity(0.07), in: Capsule())
+                        }
+                    }
+                }
+                HStack(spacing: 6) {
+                    TextField("Hide another app (e.g. Banking, WhatsApp)", text: $newBlockedAppInput)
+                        .mindsurfField()
+                        .font(MindsurfPanel.note)
+                        .focused($focusedField, equals: .newBlockedApp)
+                        .onSubmit(addBlockedApp)
+                    Button("Hide", action: addBlockedApp)
+                        .controlSize(.small)
+                        .disabled(newBlockedAppInput.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+        }
+        Toggle(isOn: $appState.backgroundModeEnabled) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Background Mode")
+                    .font(MindsurfPanel.body)
+                Text("Prefer background AX/scripts & restore your mouse cursor after clicks")
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
+            }
+        }
+        Toggle(isOn: $appState.stealthOnScreenShare) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Stealth on Screen Share")
+                Text("Hide the status pill and drawings when you share your screen")
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
+            }
+        }
+        Divider()
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text("Command bar")
+                    .frame(width: MindsurfPanel.labelWidth, alignment: .leading)
+                Picker("Command bar shortcut", selection: $appState.notchBarHotkey) {
+                    ForEach(NotchBarHotkey.allCases) { hk in
+                        Text(hk.displayName).tag(hk)
+                    }
+                }
+                .labelsHidden()
+            }
+            if let conflict = SystemHotkeyConflicts.warning(for: appState.notchBarHotkey) {
+                Text(conflict)
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        AlwaysShowTypeBarToggleRow(hotkeyName: appState.notchBarHotkey.displayName)
+        HStack(spacing: 8) {
+            Text("Abort Key")
+                .frame(width: MindsurfPanel.labelWidth, alignment: .leading)
+            Picker("Abort Hotkey", selection: $appState.abortHotkey) {
+                ForEach(AbortHotkey.allCases) { hk in
+                    Text(hk.displayName).tag(hk)
+                }
+            }
+            .labelsHidden()
+        }
+        HStack(spacing: 8) {
+            Text("Status Pill")
+                .frame(width: MindsurfPanel.labelWidth, alignment: .leading)
+            MindsurfSegments("Status Pill Position", selection: $appState.statusPillPlacement, options: StatusPillPlacement.allCases.map { ($0, $0.displayName) })
+                .accessibilityLabel("Status pill position")
+        }
+        .help("You can also drag the pill to the left, center or right of the top edge")
+    }
+
+    @ViewBuilder
+    private var advCleanDiagnosticsGroup: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Diagnostics")
+                    .font(MindsurfPanel.body)
+                Text(appState.lastTurnTimingSummary.isEmpty
+                     ? "Stage timings, model versions, settings and recent log. No keys, and what was said is reduced to word counts."
+                     : "Last command: \(appState.lastTurnTimingSummary)")
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            Button(diagnosticsCopiedNote ? "Copied!" : "Copy Diagnostics") {
+                DiagnosticsReport.copyToClipboard(from: appState)
+                diagnosticsCopiedNote = true
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 1_800_000_000)
+                    diagnosticsCopiedNote = false
+                }
+            }
+            .controlSize(.small)
+            .help("Copies a report you can paste into a GitHub issue")
+        }
+        Divider()
+        HStack {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Personal Memory (memory.md)")
+                    .font(MindsurfPanel.body)
+                Text(memoryClearedNote ? "Memory cleared." : "Say “Remember that…” to save a preference")
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
+            }
+            Spacer()
+            Button("Open") { JarvisMemoryStore.shared.openInDefaultEditor() }
+                .controlSize(.small)
+            Button("Clear", role: .destructive) {
+                JarvisMemoryStore.shared.clear()
+                memoryClearedNote = true
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    memoryClearedNote = false
+                }
+            }
+            .controlSize(.small)
+        }
+        HStack {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Voice Shortcuts (shortcuts.md)")
+                    .font(MindsurfPanel.body)
+                Text(shortcutsClearedNote ? "Shortcuts cleared." : "Say \"when I say <phrase>, <action>\" · 0 I/O when empty")
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
+            }
+            Spacer()
+            Button("Open") { JarvisShortcutStore.shared.openInDefaultEditor() }
+                .controlSize(.small)
+            Button("Clear", role: .destructive) {
+                JarvisShortcutStore.shared.clear()
+                shortcutsClearedNote = true
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    shortcutsClearedNote = false
+                }
+            }
+            .controlSize(.small)
+        }
+        Divider()
+        activity
     }
 
     private var activity: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Browser: \(SystemToolsEngine.defaultBrowserName()) · Msgs: \(appState.sessionTurnCount)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
                 Spacer()
                 if hasMonthlyUsageStats {
                     Button("Reset 30d") { appState.resetMonthlyUsage() }
@@ -1661,7 +1964,7 @@ public struct SettingsView: View {
             if !appState.recentLog.isEmpty {
                 Text(appState.recentLog.suffix(8).joined(separator: "\n"))
                     .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(8)
                     .background(Color.black.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
@@ -1670,27 +1973,42 @@ public struct SettingsView: View {
         .padding(.top, 8)
     }
 
-    private func advGroupCard<Content: View>(
-        _ title: String,
+    private func advGroup<Content: View>(
+        _ title: String, detail: String, icon: String,
         isExpanded: Binding<Bool>,
-        @ViewBuilder content: @escaping () -> Content
+        @ViewBuilder content: () -> Content
     ) -> some View {
-        DisclosureGroup(title, isExpanded: isExpanded) {
-            VStack(alignment: .leading, spacing: 10) {
-                if isExpanded.wrappedValue { content() }
+        let open = isExpanded.wrappedValue
+        return VStack(alignment: .leading, spacing: 0) {
+            Button { isExpanded.wrappedValue.toggle() } label: {
+                HStack(spacing: 12) {
+                    rowIcon(icon)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title).font(.system(size: 14, weight: .medium))
+                        Text(detail).font(MindsurfPanel.note).foregroundStyle(MindsurfTheme.textSecondary)
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(MindsurfTheme.textSecondary)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: 54)
+                .contentShape(Rectangle())
             }
-            .padding(.top, 8)
-            .font(.subheadline)
+            .buttonStyle(.plain)
+            .accessibilityValue(open ? "Expanded" : "Collapsed")
+            if open {
+                VStack(alignment: .leading, spacing: 12) { content() }
+                    .font(MindsurfPanel.body)
+                    .padding(.bottom, MindsurfPanel.inset)
+                    .transition(MindsurfMotion.unfold(reduced: reduceMotion))
+            }
         }
-        .font(.subheadline.weight(.medium))
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .clipped()
+        .padding(.horizontal, MindsurfPanel.inset)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.primary.opacity(0.06), lineWidth: 0.75)
-        )
     }
 
     @ViewBuilder
@@ -1698,19 +2016,13 @@ public struct SettingsView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 Text("Exact Effort")
-                    .frame(width: 84, alignment: .leading)
-                Picker("Exact Effort", selection: $appState.reasoningEffort) {
-                    ForEach(ReasoningEffortLevel.allCases) { level in
-                        Text(level.shortLabel).tag(level)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                    .frame(width: MindsurfPanel.labelWidth, alignment: .leading)
+                MindsurfSegments("Exact Effort", selection: $appState.reasoningEffort, options: ReasoningEffortLevel.allCases.map { ($0, $0.shortLabel) })
                 .accessibilityLabel("Exact effort level")
             }
             Text(effortNote)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+                .font(MindsurfPanel.note)
+                .foregroundStyle(MindsurfTheme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         Divider()
@@ -1723,8 +2035,8 @@ public struct SettingsView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Auto-Boost Effort When Stuck")
                 Text("Temporarily bumps reasoning to Medium if a step stalls")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
             }
         }
 
@@ -1732,45 +2044,29 @@ public struct SettingsView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Deep Model Escalation")
                 Text("Escalate hard/stuck turns to Sonnet 5.5 / Sol (otherwise stays fast-only).")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
             }
         }
 
-        Toggle(isOn: $appState.useSpeculativeTriageOverlap) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Speculative Open-Mic Overlap")
-                Text("Starts buffered LLM stream alongside open-mic triage (~120-170 ms faster).")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-        }
 
         if appState.providerChoice == .openAI {
             Toggle(isOn: $appState.useOpenAIFastMode) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("OpenAI Fast Mode")
                     Text("Uses service_tier: fast on OpenAI (~2x token cost).")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(MindsurfPanel.note)
+                        .foregroundStyle(MindsurfTheme.textSecondary)
                 }
             }
 
-            Toggle(isOn: $appState.useOpenAIWebSocket) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("OpenAI WebSocket Mode (Beta)")
-                    Text("Persistent connection with store: false (auto-falls back to REST).")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
         }
     }
 
     @ViewBuilder
     private var advCustomEndpointSection: some View {
         // Optional Local / Custom Model Endpoint (Vercel AI Gateway / Ollama / LM Studio / MLX / vLLM / oMLX)
-        Toggle("Use Local / Custom Endpoint (Experimental)", isOn: Binding(
+        Toggle("Use Local / Custom Endpoint", isOn: Binding(
             get: { appState.providerChoice == .custom },
             set: { enabled in
                 cancelPendingKeyVerification()
@@ -1782,8 +2078,8 @@ public struct SettingsView: View {
             VStack(alignment: .leading, spacing: 8) {
                 if let warning = customEndpointWarning {
                     Text(warning)
-                        .font(.caption2)
-                        .foregroundStyle(.orange)
+                        .font(MindsurfPanel.note)
+                        .foregroundStyle(MindsurfTheme.warning)
                 }
                 HStack(spacing: 5) {
                     presetChip("Ollama", url: "http://localhost:11434/v1", model: "qwen3.5:9b")
@@ -1801,7 +2097,7 @@ public struct SettingsView: View {
                             // Named for what it will do: with no server set it looks for Ollama.
                             Text(CustomOpenAIClient.modelDetectionTarget(configuredBaseURL: appState.customBaseURL).isFallback
                                  ? "Detect Ollama" : "Detect Models")
-                                .font(.caption2.weight(.medium))
+                                .font(MindsurfPanel.note.weight(.medium))
                         }
                     }
                     .help("Lists the models served at the Base URL above. With no URL, or the default OpenRouter URL, it looks for Ollama on localhost:11434 instead. Your saved key only goes to the Base URL you set.")
@@ -1831,42 +2127,36 @@ public struct SettingsView: View {
                                     endpointStatusNote = "Selected model: \(model)"
                                 }
                                 .help("Mindsurf sends screenshots, so pick a vision model (for example Qwen-VL, GLM-4V or Pixtral).")
-                                .font(.caption2.weight(.medium))
-                                .buttonStyle(.bordered)
+                                .font(MindsurfPanel.note.weight(.medium))
+                                .buttonStyle(MindsurfButton())
                                 .controlSize(.mini)
                             }
                         }
                     }
                 } else if !endpointStatusNote.isEmpty {
                     Text(endpointStatusNote)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(MindsurfPanel.note)
+                        .foregroundStyle(MindsurfTheme.textSecondary)
                 }
                 HStack(spacing: 8) {
                     Text("Base URL")
-                        .frame(width: 84, alignment: .leading)
+                        .frame(width: MindsurfPanel.labelWidth, alignment: .leading)
                     TextField("http://localhost:11434/v1", text: $appState.customBaseURL)
-                        .textFieldStyle(.roundedBorder)
+                        .mindsurfField()
                         .focused($focusedField, equals: .customBaseURL)
                 }
                 HStack(spacing: 8) {
                     Text("Model ID")
-                        .frame(width: 84, alignment: .leading)
+                        .frame(width: MindsurfPanel.labelWidth, alignment: .leading)
                     TextField("qwen3.5:9b", text: $appState.customModelID)
-                        .textFieldStyle(.roundedBorder)
+                        .mindsurfField()
                         .focused($focusedField, equals: .customModelID)
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
                         Text("Coords")
-                            .frame(width: 84, alignment: .leading)
-                        Picker("Coords", selection: $appState.customCoordinateSpace) {
-                            ForEach(ModelCoordinateSpace.allCases) { space in
-                                Text(space.shortLabel).tag(space)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
+                            .frame(width: MindsurfPanel.labelWidth, alignment: .leading)
+                        MindsurfSegments("Coords", selection: $appState.customCoordinateSpace, options: ModelCoordinateSpace.allCases.map { ($0, $0.shortLabel) })
                     }
                     .help("Click coordinate scale for custom models. Auto picks 0-1000 for Gemini, Qwen3+, Holo, and GUI-Owl; 0-1 for Moondream; exact pixels otherwise.")
                     if appState.customCoordinateSpace == .auto {
@@ -1875,8 +2165,8 @@ public struct SettingsView: View {
                             baseURL: appState.customBaseURL
                         )
                         Text("Auto currently using: \(resolved.shortLabel)")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(MindsurfPanel.note)
+                            .foregroundStyle(MindsurfTheme.textSecondary)
                     }
                 }
                 keyRow(
@@ -1914,8 +2204,8 @@ public struct SettingsView: View {
                 )
                 if appState.hasCustomKey, customEndpointIsLocalHTTP {
                     Text("The saved key is sent to this local server. Remove it if the server does not need one.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(MindsurfPanel.note)
+                        .foregroundStyle(MindsurfTheme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -1926,8 +2216,8 @@ public struct SettingsView: View {
         // Optional Speed & Accuracy Helpers
         VStack(alignment: .leading, spacing: 8) {
             Text("Optional Speed & Accuracy Helpers")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .font(MindsurfPanel.note.weight(.semibold))
+                .foregroundStyle(MindsurfTheme.textSecondary)
 
             VStack(alignment: .leading, spacing: 4) {
                 keyRow(
@@ -1960,8 +2250,8 @@ public struct SettingsView: View {
                     ? "Active · ~140 ms side-talk filter, faster button picking & injection guard" + (appState.geminiDecisionCallsCount > 0 ? " (\(appState.geminiDecisionCallsCount) calls)" : "")
                     : "Optional · filters background chatter, picks buttons faster & checks for prompt injection"
                 Text(geminiNote)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
             }
 
             VStack(alignment: .leading, spacing: 4) {
@@ -1995,8 +2285,8 @@ public struct SettingsView: View {
                     ? "Active · ~90 ms icon finder, side-talk filter & injection guard" + (appState.jevCallsCount > 0 ? " (\(appState.jevCallsCount) calls)" : "")
                     : "Optional · finds unlabeled icons faster, filters side-talk & checks for prompt injection"
                 Text(jevNote)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
             }
         }
     }
@@ -2004,6 +2294,16 @@ public struct SettingsView: View {
     @ViewBuilder
     private var advVoiceGroup: some View {
         advVoiceEngineSection
+
+            Toggle(isOn: $appState.preferBuiltInMicWithBluetooth) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Use Built-in Mic with Bluetooth Headphones")
+                    Text("Keeps AirPods in high-quality playback instead of call mode while Mindsurf listens. Leave off if you use Mindsurf away from the Mac or with the lid closed.")
+                        .font(MindsurfPanel.note)
+                        .foregroundStyle(MindsurfTheme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
 
         Divider()
 
@@ -2013,8 +2313,8 @@ public struct SettingsView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Interrupt spoken replies during Live")
                 Text(bargeInSubtitle)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -2024,8 +2324,8 @@ public struct SettingsView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Ignore side conversations")
                 Text("Filter out words addressed to someone else before sending a request.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -2034,8 +2334,8 @@ public struct SettingsView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Pause Live during media")
                 Text("Ignore speech from the speakers while media plays. Push to talk still works.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -2047,8 +2347,8 @@ public struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Smart Speech Detection (Recommended)")
                     Text(sileroVADSubtitle)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(MindsurfPanel.note)
+                        .foregroundStyle(MindsurfTheme.textSecondary)
                 }
             }
             if appState.useSileroVAD && !appState.isSileroVADInstalled {
@@ -2066,10 +2366,10 @@ public struct SettingsView: View {
         HStack(spacing: 8) {
             Toggle(isOn: $appState.useSmartTurn) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Smart Turn Detection (Beta)")
+                    Text("Smart Turn Detection")
                     Text(smartTurnSubtitle)
-                        .font(.caption2)
-                        .foregroundStyle(appState.smartTurnStatusNote.hasPrefix("Download failed") ? Color.orange : Color.secondary)
+                        .font(MindsurfPanel.note)
+                        .foregroundStyle(appState.smartTurnStatusNote.hasPrefix("Download failed") ? MindsurfTheme.warning : MindsurfTheme.textSecondary)
                 }
             }
             if !appState.isSmartTurnInstalled {
@@ -2095,25 +2395,17 @@ public struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Remember Recent Mac Audio")
                     Text("Optional · private RAM-only buffer (cleared on sleep; only transcribed when asked)")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(MindsurfPanel.note)
+                        .foregroundStyle(MindsurfTheme.textSecondary)
                 }
             }
             if appState.enableSystemAudioEar {
                 HStack(spacing: 8) {
                     Text("Buffer")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(MindsurfPanel.note)
+                        .foregroundStyle(MindsurfTheme.textSecondary)
                         .frame(width: 52, alignment: .leading)
-                    Picker("Buffer Duration", selection: $appState.systemAudioBufferSeconds) {
-                        Text("30s").tag(30)
-                        Text("60s").tag(60)
-                        Text("90s").tag(90)
-                        Text("120s").tag(120)
-                        Text("180s").tag(180)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+                    MindsurfSegments("Buffer Duration", selection: $appState.systemAudioBufferSeconds, options: [(30, "30s"), (60, "60s"), (90, "90s"), (120, "120s"), (180, "180s")])
                 }
             }
         }
@@ -2132,10 +2424,10 @@ public struct SettingsView: View {
 
     @ViewBuilder
     private var advMicrophoneSection: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Text("Microphone")
-                    .frame(width: 84, alignment: .leading)
+                    .frame(width: MindsurfPanel.labelWidth, alignment: .leading)
                 Picker("Microphone", selection: $appState.preferredInputDeviceUID) {
                     Text("System Default").tag("")
                     ForEach(inputDevices) { device in
@@ -2153,33 +2445,62 @@ public struct SettingsView: View {
                     inputDevices = AudioInputDevices.availableInputs()
                 } label: {
                     Image(systemName: "arrow.clockwise")
-                        .font(.caption)
+                        .font(MindsurfPanel.note)
                 }
                 .controlSize(.small)
                 .help("Refresh the list of microphones")
                 .accessibilityLabel("Refresh microphones")
-            }
-            Toggle(isOn: $appState.preferBuiltInMicWithBluetooth) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Use Built-in Mic with Bluetooth Headphones")
-                    Text("Keeps AirPods in high-quality playback instead of call mode while Mindsurf listens. Leave off if you use Mindsurf away from the Mac or with the lid closed.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
             }
         }
     }
 
     @ViewBuilder
     private var advAutomationGroup: some View {
+            if appState.enablePrivacyShield {
+                VStack(alignment: .leading, spacing: 6) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 5) {
+                            ForEach(appState.excludedAppNamesList(), id: \.self) { app in
+                                HStack(spacing: 3) {
+                                    Text(app)
+                                        .font(MindsurfPanel.note.weight(.medium))
+                                    Button {
+                                        appState.removeExcludedApp(app)
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 8, weight: .bold))
+                                            .foregroundStyle(MindsurfTheme.textSecondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Stop hiding \(app)")
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(Color.primary.opacity(0.07), in: Capsule())
+                            }
+                        }
+                    }
+
+                    HStack(spacing: 6) {
+                        TextField("Hide another app (e.g. Banking, WhatsApp)", text: $newBlockedAppInput)
+                            .mindsurfField()
+                            .font(MindsurfPanel.note)
+                            .focused($focusedField, equals: .newBlockedApp)
+                            .onSubmit(addBlockedApp)
+                        Button("Hide", action: addBlockedApp)
+                            .controlSize(.small)
+                            .disabled(newBlockedAppInput.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+            }
+
         Toggle(isOn: $appState.backgroundModeEnabled) {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Background Mode")
-                    .font(.subheadline)
+                    .font(MindsurfPanel.body)
                 Text("Prefer background AX/scripts & restore your mouse cursor after clicks")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
             }
         }
 
@@ -2187,8 +2508,8 @@ public struct SettingsView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Crop Screenshots to Active Window")
                 Text("Faster & ~40% cheaper vision tokens (off = full display context)")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
             }
         }
 
@@ -2202,8 +2523,8 @@ public struct SettingsView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Instant App & Tab Shortcuts")
                 Text("Switches and reuses browser tabs fast")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
             }
         }
 
@@ -2212,25 +2533,16 @@ public struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Background Browser Control (CDP)")
                     Text("Optional · reads pages and opens links through the debug port of Brave, Chrome or Arc. Clicks and typing still use the front window")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(MindsurfPanel.note)
+                        .foregroundStyle(MindsurfTheme.textSecondary)
                 }
             }
             if appState.enableBrowserCDP {
                 TextField("9222", value: $appState.cdpPort, format: .number)
-                    .textFieldStyle(.roundedBorder)
+                    .mindsurfField()
                     .frame(width: 60)
                     .focused($focusedField, equals: .cdpPort)
                     .help("Local debugging port (default 9222)")
-            }
-        }
-
-        Toggle(isOn: $appState.requireVoiceConfirmation) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Confirm Before Risky Actions")
-                Text("Asks you to click Confirm (or say \"confirm\") before deleting, sending, or running commands. Requests that follow web or message content always ask.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
             }
         }
 
@@ -2241,43 +2553,18 @@ public struct SettingsView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Stealth on Screen Share")
                 Text("Hide the status pill and drawings when you share your screen")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
             }
         }
     }
 
     @ViewBuilder
     private var advSystemGroup: some View {
-        Toggle(isOn: Binding(
-            get: { launchAtLogin },
-            set: { enabled in
-                do {
-                    if enabled {
-                        try SMAppService.mainApp.register()
-                    } else {
-                        try SMAppService.mainApp.unregister()
-                    }
-                    launchAtLogin = (SMAppService.mainApp.status == .enabled)
-                    launchAtLoginNote = ""
-                } catch {
-                    launchAtLogin = (SMAppService.mainApp.status == .enabled)
-                    launchAtLoginNote = "Requires running Mindsurf.app (approve in System Settings -> Login Items)"
-                }
-            }
-        )) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Launch at Login")
-                Text(launchAtLoginNote.isEmpty ? "Start Mindsurf automatically when you sign in to macOS" : launchAtLoginNote)
-                    .font(.caption2)
-                    .foregroundStyle(launchAtLoginNote.isEmpty ? Color.secondary : Color.orange)
-            }
-        }
-
         // C17b: Configurable Hotkeys
         HStack(spacing: 8) {
             Text("Command bar")
-                .frame(width: 84, alignment: .leading)
+                .frame(width: MindsurfPanel.labelWidth, alignment: .leading)
             Picker("Command bar shortcut", selection: $appState.notchBarHotkey) {
                 ForEach(NotchBarHotkey.allCases) { hk in
                     Text(hk.displayName).tag(hk)
@@ -2288,7 +2575,7 @@ public struct SettingsView: View {
         AlwaysShowTypeBarToggleRow(hotkeyName: appState.notchBarHotkey.displayName)
         HStack(spacing: 8) {
             Text("Abort Key")
-                .frame(width: 84, alignment: .leading)
+                .frame(width: MindsurfPanel.labelWidth, alignment: .leading)
             Picker("Abort Hotkey", selection: $appState.abortHotkey) {
                 ForEach(AbortHotkey.allCases) { hk in
                     Text(hk.displayName).tag(hk)
@@ -2298,14 +2585,8 @@ public struct SettingsView: View {
         }
         HStack(spacing: 8) {
             Text("Status Pill")
-                .frame(width: 84, alignment: .leading)
-            Picker("Status Pill Position", selection: $appState.statusPillPlacement) {
-                ForEach(StatusPillPlacement.allCases) { placement in
-                    Text(placement.displayName).tag(placement)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+                .frame(width: MindsurfPanel.labelWidth, alignment: .leading)
+            MindsurfSegments("Status Pill Position", selection: $appState.statusPillPlacement, options: StatusPillPlacement.allCases.map { ($0, $0.displayName) })
             .accessibilityLabel("Status pill position")
         }
         .help("You can also drag the pill to the left, center or right of the top edge")
@@ -2315,12 +2596,12 @@ public struct SettingsView: View {
         HStack {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Diagnostics")
-                    .font(.subheadline)
+                    .font(MindsurfPanel.body)
                 Text(appState.lastTurnTimingSummary.isEmpty
                      ? "Stage timings, model versions, settings and recent log. No keys, and what was said is reduced to word counts."
                      : "Last command: \(appState.lastTurnTimingSummary)")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
@@ -2342,10 +2623,10 @@ public struct SettingsView: View {
         HStack {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Personal Memory (memory.md)")
-                    .font(.subheadline)
+                    .font(MindsurfPanel.body)
                 Text(memoryClearedNote ? "Memory cleared." : "Say “Remember that…” to save a preference")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
             }
             Spacer()
             Button("Open") {
@@ -2367,10 +2648,10 @@ public struct SettingsView: View {
         HStack {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Voice Shortcuts (shortcuts.md)")
-                    .font(.subheadline)
+                    .font(MindsurfPanel.body)
                 Text(shortcutsClearedNote ? "Shortcuts cleared." : "Say \"when I say <phrase>, <action>\" · 0 I/O when empty")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
             }
             Spacer()
             Button("Open") {
@@ -2393,10 +2674,10 @@ public struct SettingsView: View {
         HStack {
             VStack(alignment: .leading, spacing: 1) {
                 Text("MCP Server (`Mindsurf --mcp`)")
-                    .font(.subheadline)
+                    .font(MindsurfPanel.body)
                 Text("Drive Mindsurf safely from Claude Code, Cursor, or Codex")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(MindsurfPanel.note)
+                    .foregroundStyle(MindsurfTheme.textSecondary)
             }
             Spacer()
             Button(mcpCopiedNote ? "Copied!" : "Copy Config") {
@@ -2414,14 +2695,13 @@ public struct SettingsView: View {
     // MARK: - Helpers
 
     private func card<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text(title)
-                .font(.headline)
-            content()
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle(title).padding(.leading, 2)
+            VStack(alignment: .leading, spacing: 12) { content() }
+                .padding(MindsurfPanel.inset)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .mindsurfCard()
         }
-        .padding(11)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private var sileroVADSubtitle: String {
@@ -2458,10 +2738,10 @@ public struct SettingsView: View {
         return HStack(spacing: 8) {
             Toggle(isOn: $appState.useSpeakerVerification) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Voice ID (Speaker Verification, Beta)")
+                    Text("Voice ID (Speaker Verification)")
                     Text(speakerVerifierSubtitle)
-                        .font(.caption2)
-                        .foregroundStyle(speakerStatusIsWarning ? Color.orange : Color.secondary)
+                        .font(MindsurfPanel.note)
+                        .foregroundStyle(speakerStatusIsWarning ? MindsurfTheme.warning : MindsurfTheme.textSecondary)
                 }
             }
             .disabled(!speakerSupported)
@@ -2548,10 +2828,10 @@ public struct SettingsView: View {
         return HStack(spacing: 8) {
             Toggle(isOn: $appState.useSpeechEnhancement) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Speaker Echo Cancellation (LocalVQE, Beta)")
+                    Text("Speaker Echo Cancellation (LocalVQE)")
                     Text(speechEnhancerSubtitle)
-                        .font(.caption2)
-                        .foregroundStyle(enhancerStatusIsWarning ? Color.orange : Color.secondary)
+                        .font(MindsurfPanel.note)
+                        .foregroundStyle(enhancerStatusIsWarning ? MindsurfTheme.warning : MindsurfTheme.textSecondary)
                 }
             }
             .disabled(!enhancerSupported)
@@ -2630,9 +2910,8 @@ public struct SettingsView: View {
             endpointStatusNote = ""
             dismissFocus()
         }
-        .font(.caption2.weight(isSelected ? .semibold : .medium))
-        .buttonStyle(.bordered)
-        .tint(isSelected ? Color.accentColor : nil)
+        .font(MindsurfPanel.note.weight(isSelected ? .semibold : .medium))
+        .buttonStyle(MindsurfButton(primary: isSelected))
         .controlSize(.mini)
     }
 
@@ -2747,8 +3026,8 @@ private struct PopoverMemorySubtitleView: View {
 
     var body: some View {
         Text((isSessionAwake ? "Live" : "Live off") + (metrics.memoryMB > 0 ? " · \(metrics.memoryMB) MB RAM" : ""))
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .font(MindsurfPanel.note)
+            .foregroundStyle(MindsurfTheme.textSecondary)
     }
 }
 
@@ -2759,24 +3038,156 @@ private struct PopoverLiveMicRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "mic.fill")
-                .font(.caption)
-                .foregroundStyle(metrics.micLevel > 0.05 ? .green : .secondary)
+                .font(MindsurfPanel.note)
+                .foregroundStyle(metrics.micLevel > 0.05 ? MindsurfTheme.success : MindsurfTheme.textSecondary)
                 .accessibilityHidden(true)
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.primary.opacity(0.08))
                     Capsule()
-                        .fill(Color.green)
+                        .fill(MindsurfTheme.success)
                         .frame(width: max(4, geo.size.width * CGFloat(metrics.micLevel)))
                 }
             }
             .frame(width: 68, height: 6)
 
             Text(metrics.lastHeardPreview.isEmpty ? "Listening for speech…" : "\"\(metrics.lastHeardPreview)\"")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(MindsurfPanel.note)
+                .foregroundStyle(MindsurfTheme.textSecondary)
                 .lineLimit(1)
                 .truncationMode(.head)
+        }
+    }
+}
+
+/// What Mindsurf heard last, isolated so partial transcripts do not redraw the whole panel.
+private struct HeardPreview: View {
+    @ObservedObject private var metrics = PopoverMetricsState.shared
+
+    var body: some View {
+        Text(metrics.lastHeardPreview.isEmpty ? "Say what you need" : metrics.lastHeardPreview)
+            .font(MindsurfPanel.body)
+            .foregroundStyle(MindsurfTheme.textSecondary)
+            .lineLimit(1)
+            .truncationMode(.head)
+    }
+}
+
+/// Isolated so microphone levels do not redraw the whole panel. Stops while the panel is closed.
+private struct LiveCloud: View {
+    @ObservedObject private var metrics = PopoverMetricsState.shared
+    let active: Bool
+    let size: CGFloat
+
+    var body: some View {
+        LivingCloud(size: size, mood: active ? .voice(min(1, CGFloat(metrics.micLevel) * 2)) : .breathing,
+                    paused: !metrics.isVisible)
+    }
+}
+
+private struct SwoopletControls: View {
+    @ObservedObject var appState: AppState
+    @ObservedObject private var engine = SwoopletEngine.shared
+
+    var body: some View {
+        MindsurfSegments("Swooplet", selection: $appState.swoopletMode, options: SwoopletMode.allCases.map { ($0, $0.title) })
+        VStack(alignment: .leading, spacing: 4) {
+            Text(appState.swoopletMode.detail).foregroundStyle(MindsurfTheme.textSecondary)
+            if appState.swoopletMode != .off { statusLine }
+        }
+        .font(MindsurfPanel.note)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private var statusLine: some View {
+        switch engine.status {
+        case .off, .starting: Text("Loading on this Mac…").foregroundStyle(MindsurfTheme.textSecondary)
+        case .ready: Text("Ready. Runs only on this Mac, in English.").foregroundStyle(MindsurfTheme.success)
+        case .missing: Text("Swooplet couldn’t find its model or runtime in Application Support.").foregroundStyle(MindsurfTheme.warning)
+        case .failed:
+            HStack(spacing: 8) {
+                Text("Swooplet stopped. Your main model is handling requests.").foregroundStyle(MindsurfTheme.warning)
+                Button("Restart") { engine.apply(appState.swoopletMode) }.controlSize(.mini)
+            }
+        }
+    }
+}
+
+private struct GeminiLiveStatus: View {
+    let hasKey: Bool
+    @ObservedObject private var live = GeminiLive.shared
+
+    var body: some View {
+        if !hasKey {
+            Text("Needs a Gemini key.").foregroundStyle(MindsurfTheme.warning)
+        } else if let problem = live.problem {
+            Text(problem).foregroundStyle(MindsurfTheme.warning)
+        } else {
+            Text("On. Your voice goes to Google for these requests.").foregroundStyle(MindsurfTheme.success)
+        }
+    }
+}
+
+private struct LocalFastRouterCard: View {
+    @ObservedObject var appState: AppState
+    @ObservedObject private var engine = SwoopletEngine.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Local Fast Router")
+                .font(MindsurfPanel.note.weight(.semibold))
+                .foregroundStyle(MindsurfTheme.textSecondary)
+                .padding(.leading, 2)
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle(isOn: Binding(
+                    get: { appState.swoopletMode != .off },
+                    set: { appState.swoopletMode = $0 ? .free : .off }
+                )) {
+                    let kind = engine.status == .ready ? engine.activeModelKind
+                        : (SwoopletEngine.folder().flatMap(SwoopletEngine.resolvedModel(in:))?.kind ?? .swooplet2B)
+                    Text(kind == .qwenVL4B ? "Local Fast Router (Qwen3-VL 4B)"
+                         : (kind == .qwen4B ? "Local Fast Router (Qwen3 4B)" : "Local Fast Router"))
+                }
+                HStack(spacing: 6) {
+                    statusText
+                        .font(MindsurfPanel.note)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if engine.status == .failed {
+                        Spacer()
+                        Button("Restart") { engine.apply(appState.swoopletMode) }
+                            .controlSize(.mini)
+                    }
+                }
+            }
+            .padding(MindsurfPanel.inset)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .mindsurfCard()
+        }
+    }
+
+    @ViewBuilder
+    private var statusText: some View {
+        if appState.swoopletMode == .off {
+            Text("Off · runs everyday commands locally (~150 ms), cloud handles vision.")
+                .foregroundStyle(MindsurfTheme.textSecondary)
+        } else {
+            switch engine.status {
+            case .starting:
+                Text("Starting local model…")
+                    .foregroundStyle(MindsurfTheme.textSecondary)
+            case .ready:
+                Text("Ready · runs everyday commands locally (~150 ms), cloud handles vision.")
+                    .foregroundStyle(MindsurfTheme.success)
+            case .missing:
+                Text("Local model files not found.")
+                    .foregroundStyle(MindsurfTheme.warning)
+            case .failed:
+                Text("Local model failed to start.")
+                    .foregroundStyle(MindsurfTheme.warning)
+            case .off:
+                Text("Starting local model…")
+                    .foregroundStyle(MindsurfTheme.textSecondary)
+            }
         }
     }
 }

@@ -59,6 +59,7 @@ public enum IgnorePolicy {
 
         let tokens = words(low)
         guard !tokens.isEmpty else { return false }
+        if LiveSpeech.intent(tokens) != .other { return true }
         // Wake word as a form of address: first or last word, optionally after "hey" / "ok" / "okay".
         var names: Set<String> = ["mindsurf", "jarvis"]
         let wake = normalized(wakeWord)

@@ -293,17 +293,7 @@ public enum PrivacyRedactor {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return nil }
 
-        var capturedObservations: [VNRecognizedTextObservation] = []
-        let request = VNRecognizeTextRequest { req, _ in
-            if let observations = req.results as? [VNRecognizedTextObservation] {
-                capturedObservations = observations
-            }
-        }
-        request.recognitionLevel = recognitionLevel
-        request.usesLanguageCorrection = (recognitionLevel == .accurate)
-
-        let handler = VNImageRequestHandler(cgImage: image, options: [:])
-        try handler.perform([request])
+        let capturedObservations = try VisionTextWorker.shared.read(image, level: recognitionLevel)
 
         return searchObservations(
             capturedObservations,
@@ -372,13 +362,23 @@ public enum PrivacyRedactor {
         _ image: CGImage,
         extraBlockedRects: [CGRect] = []
     ) -> (image: CGImage, redactedCount: Int, observations: [VNRecognizedTextObservation]) {
+        mask(image, extraBlockedRects: extraBlockedRects, results: try? VisionTextWorker.shared.read(image))
+    }
+
+    static func imageForLiveSharing(_ image: CGImage) -> CGImage? {
+        guard let lines = try? VisionTextWorker.shared.read(image) else { return nil }
+        let masked = mask(image, extraBlockedRects: [], results: lines)
+        return masked.redactedCount > 0 && masked.image === image ? nil : masked.image
+    }
+
+    private static func mask(_ image: CGImage, extraBlockedRects: [CGRect], results: [VNRecognizedTextObservation]?)
+        -> (image: CGImage, redactedCount: Int, observations: [VNRecognizedTextObservation]) {
         var boxesToMask: [CGRect] = extraBlockedRects
         var observations: [VNRecognizedTextObservation] = []
         let imgW = CGFloat(image.width)
         let imgH = CGFloat(image.height)
 
-        let req = VNRecognizeTextRequest { request, _ in
-            guard let results = request.results as? [VNRecognizedTextObservation] else { return }
+        if let results {
             observations = results
             let padX: CGFloat = 6
             let padY: CGFloat = 4
@@ -457,11 +457,6 @@ public enum PrivacyRedactor {
                 }
             }
         }
-        req.recognitionLevel = .fast
-        req.usesLanguageCorrection = false
-
-        let handler = VNImageRequestHandler(cgImage: image, options: [:])
-        try? handler.perform([req])
 
         guard !boxesToMask.isEmpty else {
             return (image, 0, observations)
@@ -492,5 +487,30 @@ public enum PrivacyRedactor {
             }
         }
         return sum % 10 == 0
+    }
+}
+
+/// Keep Vision's sequence context warm, with separate lanes so accurate
+/// searches cannot stall fast privacy passes. Results belong to one request.
+final class VisionTextWorker: @unchecked Sendable {
+    static let shared = VisionTextWorker()
+    private final class Lane {
+        let lock = NSLock()
+        let handler = VNSequenceRequestHandler()
+    }
+    private let fast = Lane()
+    private let accurate = Lane()
+
+    func read(_ image: CGImage, level: VNRequestTextRecognitionLevel = .fast,
+              roi: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)) throws -> [VNRecognizedTextObservation] {
+        let lane = level == .accurate ? accurate : fast
+        return try lane.lock.withLock {
+            let request = VNRecognizeTextRequest()
+            request.regionOfInterest = roi
+            request.recognitionLevel = level
+            request.usesLanguageCorrection = level == .accurate
+            try lane.handler.perform([request], on: image)
+            return request.results ?? []
+        }
     }
 }

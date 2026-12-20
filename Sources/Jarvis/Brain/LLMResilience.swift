@@ -382,7 +382,7 @@ public enum LLMErrorClassifier {
                     if low.contains("credit balance") || low.contains("spend limit") || low.contains("usage limits") {
                         return .billing
                     }
-                    if (parsed.type ?? "") == "authentication_error" || low.contains("invalid api key") || low.contains("api key not valid") {
+                    if (parsed.type ?? "") == "authentication_error" || low.contains("invalid api key") || Gemini.isKeyRejection(low) {
                         return .invalidKey
                     }
                     return .badRequest

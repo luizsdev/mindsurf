@@ -663,92 +663,17 @@ private struct DarkGlassPillBackdrop: NSViewRepresentable {
     }
 }
 
-struct MindsurfCloud: View {
-    let size: CGFloat
-    var lift: CGFloat = 0
-    var body: some View {
-        ZStack {
-            // The back arc passes behind the left lobe. Its tangent meets the
-            // front ribbon at the turn so neither edge jumps during a voice pulse.
-            Path { p in
-                func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * size, y: y * size) }
-                p.move(to: pt(0.38, 0.21))
-                p.addCurve(to: pt(-0.048, 0.57), control1: pt(0.17, 0.22), control2: pt(-0.048, 0.37))
-                p.addLine(to: pt(0.013, 0.57))
-                p.addCurve(to: pt(0.38, 0.21), control1: pt(0.013, 0.42), control2: pt(0.19, 0.24))
-                p.closeSubpath()
-            }
-            .fill(LinearGradient(colors: [Color(red: 0.06, green: 0.52, blue: 0.37),
-                                          Color(red: 0.14, green: 0.75, blue: 0.55)],
-                                 startPoint: UnitPoint(x: 0, y: 0.27), endPoint: UnitPoint(x: 0, y: 0.55)))
-            .frame(width: size, height: size * 0.84)
-            .offset(x: size * 0.019 * lift, y: -size * 0.027 * lift)
-            Capsule().fill(LinearGradient(colors: [.mint, Color(red: 0.02, green: 0.55, blue: 0.39)], startPoint: .top, endPoint: .bottom))
-                .frame(width: size * 0.91, height: size * 0.39).offset(y: size * 0.11)
-            puff(0.47, -0.25, 0.06 - lift * 0.07)
-            puff(0.62, -0.02, -0.065 - lift * 0.11)
-            puff(0.49, 0.24, 0.04 + lift * 0.035)
-            // One translucent ribbon cut into the lit face of the cloud.
-            // The two curves converge at a point, so the tail has no separate shaft.
-            current
-                .fill(LinearGradient(stops: [
-                    .init(color: Color(red: 0.14, green: 0.75, blue: 0.55), location: 0.18),
-                    .init(color: Color(red: 0.44, green: 1, blue: 0.77).opacity(0.81), location: 0.43),
-                    .init(color: Color(red: 0.76, green: 1, blue: 0.87).opacity(0.96), location: 1)
-                ], startPoint: UnitPoint(x: 0, y: 0.68), endPoint: UnitPoint(x: 0.8, y: 0.29)))
-                .shadow(color: Color(red: 0.01, green: 0.41, blue: 0.24).opacity(0.42),
-                        radius: size * 0.027, y: size * 0.018)
-                .frame(width: size, height: size * 0.84)
-                .offset(x: size * 0.019 * lift, y: -size * 0.027 * lift)
-        }.frame(width: size, height: size * 0.84).accessibilityHidden(true)
-    }
-
-    private var current: Path {
-        Path { path in
-            func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: size*x, y: size*y) }
-            path.move(to: point(0.013, 0.568))
-            path.addCurve(to: point(0.566, 0.443), control1: point(0.013, 0.773), control2: point(0.388, 0.672))
-            path.addQuadCurve(to: point(0.445, 0.404), control: point(0.492, 0.43))
-            path.addQuadCurve(to: point(0.451, 0.38), control: point(0.423, 0.391))
-            path.addQuadCurve(to: point(0.765, 0.262), control: point(0.62, 0.335))
-            path.addQuadCurve(to: point(0.79, 0.28), control: point(0.797, 0.244))
-            path.addQuadCurve(to: point(0.703, 0.576), control: point(0.764, 0.424))
-            path.addQuadCurve(to: point(0.676, 0.575), control: point(0.688, 0.605))
-            path.addLine(to: point(0.632, 0.493))
-            path.addCurve(to: point(-0.048, 0.568), control1: point(0.409, 0.81), control2: point(-0.048, 0.877))
-            path.closeSubpath()
-        }
-    }
-
-    private func puff(_ d: CGFloat, _ x: CGFloat, _ y: CGFloat) -> some View {
-        Circle().fill(RadialGradient(colors: [Color(red: 0.93, green: 1, blue: 0.96),
-            Color(red: 0.53, green: 0.99, blue: 0.76), Color(red: 0.11, green: 0.78, blue: 0.53),
-            Color(red: 0.01, green: 0.50, blue: 0.38)], center: UnitPoint(x: 0.36, y: 0.13),
-            startRadius: 0, endRadius: size * d * 0.92))
-            .frame(width: size * d, height: size * d).offset(x: size * x, y: size * y)
-    }
-}
-
 private struct VoiceCloud: View {
     @ObservedObject private var meter = VoiceMeterState.shared
-    @Environment(\.accessibilityReduceMotion) private var reduced
     let phase: JarvisPhase
     let size: CGFloat
-    @State private var drift = false
     var body: some View {
-        let working = phase == .thinking || phase == .acting
-        let level = reduced ? 0 : (phase == .listening ? min(1, CGFloat(meter.level) * 2) : 0)
-        MindsurfCloud(size: size, lift: working && drift ? 0.82 : level)
-            .rotationEffect(.degrees(working && drift ? -7 : 0))
-            .animation(reduced ? nil : .easeOut(duration: 0.105), value: level)
-            .task(id: working && !reduced) {
-                drift = false
-                guard working && !reduced else { return }
-                while !Task.isCancelled {
-                    withAnimation(.easeInOut(duration: 0.78)) { drift.toggle() }
-                    try? await Task.sleep(for: .milliseconds(800))
-                }
-            }
+        let mood: CloudMotion.Mood = switch phase {
+        case .thinking, .acting: .working
+        case .listening: .voice(min(1, CGFloat(meter.level) * 2))
+        default: .still
+        }
+        LivingCloud(size: size, mood: mood)
     }
 }
 
@@ -920,7 +845,7 @@ struct SkydiveStatusWidgetView: View {
         }
         // This panel stays presented between utterances. Animate only the change
         // of shape, without waiting on a timer or recreating the window.
-        .animation(animate ? .smooth(duration: 0.26) : nil, value: compact || undo)
+        .animation(animate ? MindsurfMotion.settle : nil, value: compact || undo)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .opacity(visibility.isPresented ? 1.0 : 0.0)
         .scaleEffect(visibility.isPresented ? 1.0 : 0.88, anchor: .top)
@@ -929,7 +854,7 @@ struct SkydiveStatusWidgetView: View {
             reduceMotion
                 ? nil
                 : (visibility.isPresented
-                   ? .spring(response: 0.28, dampingFraction: 0.82)
+                   ? .spring(response: 0.40, dampingFraction: 0.80)
                    : .easeOut(duration: 0.16)),
             value: visibility.isPresented
         )
@@ -976,6 +901,7 @@ struct SkydiveStatusWidgetView: View {
         let label = compact ? (appState.isOpenMicHeldForMedia ? "Live · Media" : "Live") : statusTitle
         return HStack(spacing: 7) {
             VoiceCloud(phase: appState.phase, size: compact ? 23 : 34)
+                .environment(\.colorScheme, .dark)
             Rectangle().fill(Color.white.opacity(0.28)).frame(width: 1, height: compact ? 14 : 19)
             HStack(spacing: 8) {
                 if isRecActive {
@@ -984,14 +910,12 @@ struct SkydiveStatusWidgetView: View {
                         .frame(width: 7, height: 7)
                 }
 
-                Text(label)
+                MorphText(label)
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(Color.white)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .fixedSize(horizontal: false, vertical: true)
-                    .contentTransition(.opacity)
-                    .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: label)
             }
             .contentShape(Rectangle())
             .onTapGesture {
@@ -1013,7 +937,7 @@ struct SkydiveStatusWidgetView: View {
 
             if compact {
                 Button { WakeAndSTTManager.shared.toggleLiveMode() } label: {
-                    Image(systemName: "mic.fill").foregroundStyle(Color.mint).frame(width: 19, height: 24)
+                    Image(systemName: "mic.fill").foregroundStyle(MindsurfTheme.ice).frame(width: 19, height: 24)
                 }.buttonStyle(.plain).help("End Live").accessibilityLabel("End Live")
             } else {
             PauseResumeButton(appState: appState)
@@ -1067,11 +991,19 @@ struct SkydiveStatusWidgetView: View {
         .padding(.leading, 11)
         .padding(.trailing, 8)
         .frame(minWidth: compact ? 98 : 156, minHeight: compact ? 34 : 44)
-        .background(Capsule().fill(LinearGradient(colors: [Color(white: 0.16), Color(white: 0.065)],
-                                                  startPoint: .top, endPoint: .bottom)))
-        .overlay(Capsule().strokeBorder(appState.steeringNotedFlash ? Color.mint : Color.white.opacity(0.2), lineWidth: 1))
-        .shadow(color: .black.opacity(0.23), radius: 8, y: 3)
+        .background {
+            if #available(macOS 26.0, *) {
+                MindsurfGlass.darkBackdrop(in: Capsule())
+            } else {
+                Capsule().fill(LinearGradient(colors: [MindsurfTheme.chromeTop, MindsurfTheme.chromeBottom],
+                                              startPoint: .top, endPoint: .bottom))
+            }
+        }
+        .overlay(Capsule().strokeBorder(appState.steeringNotedFlash ? MindsurfTheme.ice : Color.clear, lineWidth: 1))
+        .shadow(color: .black.opacity(0.10), radius: 6, y: 2)
         .frame(maxWidth: appState.pausedByUserTakeover ? 336 : 270)
+        // The whole pill, so its glass grows with the label instead of snapping to it.
+        .animation(reduceMotion ? nil : MindsurfMotion.settle, value: label)
     }
 
     private var guideModePill: some View {
@@ -1122,7 +1054,7 @@ struct SkydiveStatusWidgetView: View {
                 }
             }
         }
-        .shadow(color: Color.black.opacity(0.28), radius: 14, y: 5)
+        .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
     }
 
     private var undoChip: some View {
@@ -1170,7 +1102,7 @@ struct SkydiveStatusWidgetView: View {
                 )
             }
             .clipShape(Capsule())
-            .shadow(color: Color.black.opacity(0.28), radius: 12, y: 4)
+            .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
             .frame(maxWidth: 280)
         }
         .buttonStyle(.plain)
@@ -1221,7 +1153,7 @@ struct SkydiveStatusWidgetView: View {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8)
             )
-            .shadow(color: Color.black.opacity(0.34), radius: 14, y: 6)
+            .shadow(color: Color.black.opacity(0.14), radius: 10, y: 3)
         }
         .buttonStyle(.plain)
         .help("Click to focus background browser tab")
@@ -1259,7 +1191,7 @@ struct SkydiveStatusWidgetView: View {
             confirmCardBackground()
         }
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .shadow(color: Color.black.opacity(0.44), radius: 24, y: 10)
+        .shadow(color: Color.black.opacity(0.16), radius: 14, y: 4)
         // Accessibility: this is the app's safety-critical surface, so it must be visible to
         // VoiceOver (the panel itself is non-activating) and announced when it appears.
         .accessibilityElement(children: .contain)

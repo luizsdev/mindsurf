@@ -188,6 +188,7 @@ public final class SafetyGate {
         "jarvis.enableprivacyshield",
         "jarvis.custom.baseurl",
         "jarvis.enableshell",
+        "jarvis.allowshellcommands",
         "mindsurf/settings.json",
         "mindsurf/memory.md",
         "requirevoiceconfirmation",
@@ -290,8 +291,18 @@ public final class SafetyGate {
         webTainted: Bool = false,
         allowedWebHosts: Set<String> = [],
         privacyShieldEnabled: Bool = true,
+        shellCommandsEnabled: Bool = true,
         outbound: SafetyOutboundContext = SafetyOutboundContext()
     ) -> SafetyRisk? {
+        // Disabled tools must stop before any confirmation UI, including
+        // when the planner streamed a command before it saw the preference.
+        if !shellCommandsEnabled && (action.op == "shell" || action.op == "applescript") {
+            return SafetyRisk(
+                reason: "Terminal & AppleScript Commands are off in Settings.",
+                summary: "Disabled \(action.op)", preview: "", hardBlocked: true
+            )
+        }
+
         let effectiveApp = targetAppName.isEmpty ? frontmostApp : targetAppName
         let effectiveBundle = targetBundleID.isEmpty ? frontmostBundleID : targetBundleID
         let effectiveDisplayApp = effectiveApp.isEmpty ? effectiveBundle : effectiveApp

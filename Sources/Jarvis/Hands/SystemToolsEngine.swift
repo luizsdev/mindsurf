@@ -602,8 +602,17 @@ public actor SystemToolsEngine {
             return ToolExecResult(ok: false, output: "Blocked launching Privacy Shield hidden app: \(trimmed)")
         }
 
-        guard let appURL = Self.resolveTrustedAppURL(named: trimmed) else {
-            return ToolExecResult(ok: false, output: "App not found in Applications: \(trimmed)")
+        let desktop = DesktopLaunch(rawValue: trimmed.capitalized)
+        let bundleName = desktop == nil ? trimmed : DesktopLaunch.claude.rawValue
+        guard let appURL = Self.resolveTrustedAppURL(named: bundleName) else {
+            // Name the candidates here, so the model does not spend a round on each guess.
+            let similar = Self.nameFragments(trimmed).lazy
+                .map { self.installedAppNames(matching: $0, excludedApps: excludedAppNames, privacyOn: privacyShieldEnabled) }
+                .first { !$0.isEmpty } ?? []
+            let advice = similar.isEmpty
+                ? "No installed app has a similar name. Tell the user, or ask for the name."
+                : "Installed apps with a similar name: \(similar.joined(separator: ", ")). Open one only if it is plainly the app they meant. Otherwise ask."
+            return ToolExecResult(ok: false, output: "App not found in Applications: \(trimmed). \(advice) Do not search again.")
         }
 
         let displayName = appURL.deletingPathExtension().lastPathComponent
@@ -613,6 +622,25 @@ public actor SystemToolsEngine {
             return ToolExecResult(ok: false, output: "Blocked launching protected app: \(trimmed)")
         }
 
+        if let desktop {
+            guard bid == DesktopLaunch.bundleID else {
+                return ToolExecResult(ok: false, output: "Couldn’t verify Claude Desktop in Applications.")
+            }
+            if let url = desktop.destination {
+                // Fixed address, no prompt or folder. Pin the recipient, never
+                // rely on the system's default handler for a custom scheme.
+                return await withCheckedContinuation { continuation in
+                    let config = NSWorkspace.OpenConfiguration()
+                    config.activates = true
+                    NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: config) { _, error in
+                        continuation.resume(returning: ToolExecResult(
+                            ok: error == nil,
+                            output: error == nil ? "Opened Claude Code in Claude Desktop" : "Couldn’t open Claude Code in Claude Desktop."
+                        ))
+                    }
+                }
+            }
+        }
         return await Self.launchTrustedApp(at: appURL, displayName: displayName)
     }
 
@@ -630,21 +658,69 @@ public actor SystemToolsEngine {
         }
     }
 
+    nonisolated static func isInstalled(_ app: String) -> Bool { resolveTrustedAppURL(named: app) != nil }
+
     private nonisolated static func resolveTrustedAppURL(named rawName: String) -> URL? {
         let cacheKey = rawName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !cacheKey.isEmpty else { return nil }
         return lookupCache.getAppURL(key: cacheKey) {
-            let fm = FileManager.default
-            let searchRoots: [URL] = [
-                URL(fileURLWithPath: "/Applications", isDirectory: true),
-                URL(fileURLWithPath: "/Applications/Utilities", isDirectory: true),
-                URL(fileURLWithPath: "/System/Applications", isDirectory: true),
-                URL(fileURLWithPath: "/System/Applications/Utilities", isDirectory: true),
-                URL(fileURLWithPath: "/System/Library/CoreServices/Applications", isDirectory: true),
-                fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications", isDirectory: true)
-            ]
-            return resolveAppBundleURL(named: rawName, inRoots: searchRoots)
+            return resolveAppBundleURL(named: rawName, inRoots: applicationRoots)
         }
+    }
+
+    private static let applicationRoots: [URL] = [
+        URL(fileURLWithPath: "/Applications", isDirectory: true),
+        URL(fileURLWithPath: "/Applications/Utilities", isDirectory: true),
+        URL(fileURLWithPath: "/System/Applications", isDirectory: true),
+        URL(fileURLWithPath: "/System/Applications/Utilities", isDirectory: true),
+        URL(fileURLWithPath: "/System/Library/CoreServices/Applications", isDirectory: true),
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications", isDirectory: true)
+    ]
+
+    /// The whole name, then its words from longest to shortest.
+    nonisolated static func nameFragments(_ name: String) -> [String] {
+        let words = name.split(whereSeparator: \.isWhitespace).map(String.init)
+            .filter { $0.count >= 3 && !["app", "the", "desktop"].contains($0.lowercased()) }
+        return [name] + (words.count > 1 || words.first != name ? words.sorted { $0.count > $1.count } : [])
+    }
+
+    /// Read-only app lookup for find_files. No shell, Spotlight or full disk
+    /// crawl. Return only visible names, never paths, metadata or file contents.
+    func installedAppNames(matching query: String, excludedApps: Set<String>, privacyOn: Bool) -> [String] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (2...64).contains(term.count), term.contains(where: { $0.isLetter || $0.isNumber }) else { return [] }
+        let fm = FileManager.default
+        var names = Set<String>()
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey]
+        var visited = Set<String>()
+        func scan(_ root: URL, nested: Bool) {
+            guard visited.insert(root.path).inserted,
+                  let entries = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: Array(keys),
+                                                            options: [.skipsHiddenFiles]) else { return }
+            for entry in entries {
+                let app = entry.pathExtension.lowercased() == "app"
+                let name = entry.deletingPathExtension().lastPathComponent
+                guard app ? name.localizedCaseInsensitiveContains(term) : !nested,
+                      let attrs = try? entry.resourceValues(forKeys: keys),
+                      attrs.isDirectory == true, attrs.isSymbolicLink == false else { continue }
+                if !app {
+                    scan(entry, nested: true)
+                    continue
+                }
+                guard name.count <= 80, !name.hasPrefix("-"), !name.contains(".."),
+                      !name.contains(where: \.isNewline),
+                      name.rangeOfCharacter(from: .controlCharacters) == nil,
+                      let bundle = Bundle(url: entry), let id = bundle.bundleIdentifier,
+                      (bundle.object(forInfoDictionaryKey: "LSBackgroundOnly") as? Bool) != true,
+                      !PrivacyAppPolicy.isSystemSecurityOrSelf(bundleID: id),
+                      !privacyOn || !PrivacyAppPolicy.isPrivacyBlocked(
+                        appName: name, bundleID: id, userExcludedApps: excludedApps
+                      ) else { continue }
+                names.insert(name)
+            }
+        }
+        for root in Self.applicationRoots { scan(root, nested: false) }
+        return Array(names.sorted().prefix(12))
     }
 
     /// Resolves an `.app` bundle across trusted application roots, including depth-2 nested folders
@@ -760,28 +836,13 @@ public actor SystemToolsEngine {
                 }
             }
 
-            // Cold-start Brave/Chrome cleanly BEFORE navigating so macOS `NSWorkspace.open(url)` never races
-            // Chromium's startup `New tab` window (which otherwise spawns 2 windows with YouTube buried behind!).
+            // Tab reuse is optional. On a cold start or without prior consent,
+            // send the URL directly instead of a second launch and 14 polling sleeps.
             if allowTabReuse,
-               activateBrowser,
-               !Self.isBrowserRunning(named: browser),
-               (browser == "Brave Browser" || browser == "Google Chrome") {
-                let launched = await openApp(browser)
-                if launched.ok {
-                    for _ in 0..<14 {
-                        try? await Task.sleep(nanoseconds: 150_000_000)
-                        if let snap = await PrecompiledBrowserAppleScriptRunner.shared.fetchBulkTabSnapshot(browser: browser),
-                           !snap.windows.isEmpty {
-                            break
-                        }
-                    }
-                }
-            }
-
-            // Fast-path 2: AppleScript tab reuse ONLY when AppleScript/Shell is enabled and browser is running
-            if allowTabReuse,
+               let bundleID = Self.browserBundleID(browser),
+               (browser == "Brave Browser" || browser == "Google Chrome" || browser == "Safari" || browser == "Arc"),
                Self.isBrowserRunning(named: browser),
-               (browser == "Brave Browser" || browser == "Google Chrome" || browser == "Safari" || browser == "Arc") {
+               Self.canAutomateSilently(bundleID) {
                 let reuseResult = await focusOrReuseExistingTab(
                     browser: browser,
                     host: cleanHost,
@@ -860,6 +921,42 @@ public actor SystemToolsEngine {
         return ToolExecResult(ok: ok, output: ok ? "Closed \(display)" : "Could not close \(display)")
     }
 
+    /// A running app by its exact name, or by words that fit only one open app ("store" for App Store).
+    nonisolated static func runningApp(_ name: String) -> NSRunningApplication? {
+        let running = NSWorkspace.shared.runningApplications
+        func names(_ app: NSRunningApplication) -> [String] {
+            [app.localizedName, app.bundleURL?.deletingPathExtension().lastPathComponent].compactMap { $0 }
+        }
+        if let exact = running.first(where: { names($0).contains { $0.caseInsensitiveCompare(name) == .orderedSame } }) { return exact }
+        let wanted = Set(name.lowercased().split(separator: " ")).subtracting(["app"])
+        guard name.count >= 4, !wanted.isEmpty else { return nil }
+        let close = running.filter { app in
+            app.activationPolicy == .regular && names(app).contains { wanted.isSubset(of: Set($0.lowercased().split(separator: " "))) }
+        }
+        return close.count == 1 ? close[0] : nil
+    }
+
+    /// Asks an app to quit and checks for a moment that it did. An app with unsaved work stays open and asks.
+    public nonisolated func quitApp(
+        _ appName: String,
+        excludedAppNames: Set<String> = [],
+        privacyShieldEnabled: Bool = true
+    ) async -> ToolExecResult {
+        guard let app = Self.runningApp(appName) else { return ToolExecResult(ok: false, output: "\(appName) is not running") }
+        let name = app.localizedName ?? appName
+        let asked = closeApp(name, excludedAppNames: excludedAppNames, privacyShieldEnabled: privacyShieldEnabled)
+        guard asked.ok else { return asked }
+        for _ in 0..<30 {
+            if Self.hasQuit(app) { return ToolExecResult(ok: true, output: "") }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return ToolExecResult(ok: true, output: "\(name) is still open. It may be asking you to save.")
+    }
+
+    nonisolated static func hasQuit(_ app: NSRunningApplication) -> Bool {
+        app.isTerminated || (kill(app.processIdentifier, 0) == -1 && errno == ESRCH)
+    }
+
     /// Closes an open browser tab matching a website's exact domain (CDP fast-path or timeout-bounded AppleScript).
     public func closeBrowserTab(
         matchingURL raw: String,
@@ -920,19 +1017,30 @@ public actor SystemToolsEngine {
         return ToolExecResult(ok: false, output: "No open \(cleanHost) tab found in \(browser)")
     }
 
-    private nonisolated static func isBrowserRunning(named browser: String) -> Bool {
-        let bid: String?
+    /// Used only for opportunistic reads/reuse. Never request macOS consent
+    /// as a side effect of warming context or simply following a URL.
+    private nonisolated static func canAutomateSilently(_ bundleID: String) -> Bool {
+        let target = NSAppleEventDescriptor(bundleIdentifier: bundleID)
+        return AEDeterminePermissionToAutomateTarget(
+            target.aeDesc, AEEventClass(typeWildCard), AEEventID(typeWildCard), false
+        ) == noErr
+    }
+
+    private nonisolated static func browserBundleID(_ browser: String) -> String? {
         switch browser {
-        case "Brave Browser": bid = "com.brave.Browser"
-        case "Google Chrome": bid = "com.google.Chrome"
-        case "Safari": bid = "com.apple.Safari"
-        case "Arc": bid = "company.thebrowser.Browser"
-        case "Microsoft Edge": bid = "com.microsoft.edgemac"
-        case "Firefox": bid = "org.mozilla.firefox"
-        case "Orion": bid = "com.kagi.kagimacOS"
-        default: bid = nil
+        case "Brave Browser": "com.brave.Browser"
+        case "Google Chrome": "com.google.Chrome"
+        case "Safari": "com.apple.Safari"
+        case "Arc": "company.thebrowser.Browser"
+        case "Microsoft Edge": "com.microsoft.edgemac"
+        case "Firefox": "org.mozilla.firefox"
+        case "Orion": "com.kagi.kagimacOS"
+        default: nil
         }
-        if let bid {
+    }
+
+    private nonisolated static func isBrowserRunning(named browser: String) -> Bool {
+        if let bid = browserBundleID(browser) {
             return !NSRunningApplication.runningApplications(withBundleIdentifier: bid).isEmpty
         }
         return NSWorkspace.shared.runningApplications.contains {
@@ -1188,6 +1296,7 @@ public actor SystemToolsEngine {
 
     /// C6: On-demand Finder selected file/folder paths (only called when Finder is frontmost and user mentions files/selection).
     public func getFinderSelectedPaths() async -> [String] {
+        guard Self.canAutomateSilently("com.apple.finder") else { return [] }
         let script = """
         with timeout of 2 seconds
             tell application "Finder"

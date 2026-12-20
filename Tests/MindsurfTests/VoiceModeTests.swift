@@ -27,38 +27,40 @@ extension MindsurfTests {
 
     @MainActor @Test func renderCloudIcon() throws {
         guard let path = ProcessInfo.processInfo.environment["MINDSURF_RENDER_UI"] else { return }
-        let folder = URL(fileURLWithPath: path).appendingPathComponent("Mindsurf.iconset")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        // Sample a complete rise and return for visual inspection.
-        for i in 0...32 {
-            let t = Double(i) / 32
-            let amplitude = (1 - cos(2 * .pi * t)) / 2
-            let preview = MindsurfCloud(size: 96, lift: 0.82 * amplitude)
-                .rotationEffect(.degrees(-7 * amplitude))
-                .frame(width: 160, height: 120).background(Color(white: 0.105))
-            let renderer = ImageRenderer(content: preview)
-            renderer.scale = 2
-            let bitmap = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
-            let png = try #require(bitmap.representation(using: .png, properties: [:]))
-            try png.write(to: URL(fileURLWithPath: path).appendingPathComponent(String(format: "cloud%02d.png", i)))
-        }
-        for side in [16,32,128,256,512] {
-            for scale in [1,2] {
-                let icon = ZStack {
-                    RoundedRectangle(cornerRadius: 208, style: .continuous)
-                        .fill(LinearGradient(colors: [Color(red: 0.10, green: 0.34, blue: 0.29), Color(red: 0.02, green: 0.08, blue: 0.10)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .overlay(RoundedRectangle(cornerRadius: 208, style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 6))
-                        .frame(width: 836,height: 836)
-                        .shadow(color: .black.opacity(0.28), radius: 16, y: 12)
-                    MindsurfCloud(size: 640).shadow(color: .mint.opacity(0.34), radius: 38, y: 6).offset(y: 20)
-                }.frame(width: 1024, height: 1024)
-                let renderer = ImageRenderer(content: icon)
-                renderer.scale = CGFloat(side * scale) / 1024
-                let bitmap = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
-                let png = try #require(bitmap.representation(using: .png, properties: [:]))
-                let suffix = scale == 1 ? "" : "@2x"
-                try png.write(to: folder.appendingPathComponent("icon_\(side)x\(side)\(suffix).png"))
+        try FileManager.default.createDirectory(at: URL(fileURLWithPath: path), withIntermediateDirectories: true)
+        let renderer = ImageRenderer(content: MindsurfCloud(size: 96).frame(width: 160, height: 120)
+            .background(MindsurfTheme.chromeBottom).environment(\.colorScheme, .dark))
+        renderer.scale = 2
+        let bitmap = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+        let png = try #require(bitmap.representation(using: .png, properties: [:]))
+        try png.write(to: URL(fileURLWithPath: path).appendingPathComponent("cloud.png"))
+    }
+
+    @MainActor @Test func cloudMotionStaysSmoothAndSettles() {
+        let motion = CloudMotion(entrance: true)
+        #expect(motion.pose.orbit == 0)
+        var now = 0.0
+        var previous = motion.step(to: now, mood: .breathing)
+        let moods: [CloudMotion.Mood] = [.breathing, .voice(1), .voice(0), .working, .still]
+        for mood in moods {
+            for _ in 0..<150 {
+                now += 1.0 / 60
+                let pose = motion.step(to: now, mood: mood)
+                for i in 0..<3 {
+                    #expect((-0.5...1.6).contains(pose.lifts[i]))
+                    // A full-height jump in one frame would read as a flicker.
+                    #expect(abs(pose.lifts[i] - previous.lifts[i]) < 0.2)
+                    #expect(pose.pops[i] < 1.25)
+                }
+                previous = pose
             }
         }
+        #expect(previous.orbit == 1)
+        #expect(previous.glint == nil)
+        #expect(motion.isAtRest)
+        #expect(previous.lifts.allSatisfy { abs($0) < 0.01 } && abs(previous.tilt) < 0.1)
+        // A hidden window must not make it leap when it returns.
+        let resumed = motion.step(to: now + 600, mood: .still)
+        #expect(abs(resumed.lifts[1] - previous.lifts[1]) < 0.01)
     }
 }

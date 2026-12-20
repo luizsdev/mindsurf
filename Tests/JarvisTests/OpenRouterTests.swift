@@ -53,7 +53,7 @@ final class OpenRouterTests: XCTestCase {
         XCTAssertFalse(OpenRouterCatalog.usesAnthropicMessagesAPI(modelID: "claude-haiku-5-5"))
     }
 
-    func testAnthropicClientOpenRouterEndpointHeadersAndServerSearchGate() throws {
+    func testAnthropicClientOpenRouterEndpointHeaders() throws {
         XCTAssertEqual(
             AnthropicClient.resolvedEndpointURL(from: nil)?.absoluteString,
             "https://api.anthropic.com/v1/messages"
@@ -72,7 +72,7 @@ final class OpenRouterTests: XCTestCase {
         )
         XCTAssertNil(AnthropicClient.resolvedEndpointURL(from: "http://openrouter.ai/api/v1"))
 
-        var routerPayload = LLMRequestPayload(
+        let routerPayload = LLMRequestPayload(
             systemPrompt: "sys",
             messages: [ConversationMessage(role: .user, text: "open notes")],
             tier: .vision,
@@ -80,9 +80,7 @@ final class OpenRouterTests: XCTestCase {
             apiKey: "or-test-key",
             customBaseURL: OpenRouterCatalog.baseURL
         )
-        routerPayload.serverWebSearch = true
         let routerBody = AnthropicClient.shared.buildRequestBody(routerPayload)
-        // Server-side Anthropic web_search is gated to direct api.anthropic.com only.
         let routerTools = try XCTUnwrap(routerBody["tools"] as? [[String: Any]])
         XCTAssertEqual(routerTools.count, 1)
         XCTAssertEqual(routerTools.first?["name"] as? String, "execute_batch")

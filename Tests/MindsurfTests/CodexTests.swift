@@ -30,6 +30,31 @@ extension MindsurfTests {
         #expect(needsSetup(consent: true, keys: true, screen: false))
     }
 
+    @Test func codexRequestOnlySendsRelevantImages() {
+        let messages = (0..<8).map { n in
+            ConversationMessage(role: .user, text: "Observed \(n)", imageBase64: "image\(n)", imageWidth: 1280, imageHeight: 720)
+        }
+        let normal = CodexPolicy.requestHistory(messages, goal: "Click that icon", screenshotLimit: 3)
+        #expect(normal.compactMap(\.imageBase64) == ["image7"])
+        #expect(normal.map(\.text) == messages.map(\.text))
+        #expect(messages.filter(\.hasImage).count == 8)
+        let follow = CodexPolicy.requestHistory(messages + [messages[7]], goal: "Compare those two instances", screenshotLimit: 3)
+        #expect(follow.compactMap(\.imageBase64) == ["image5","image6","image7"])
+        let same = CodexPolicy.requestHistory(messages + [ConversationMessage(role: .user, text: "[Screen unchanged since previous screenshot]")],
+            goal: "Click that icon", screenshotLimit: 3)
+        #expect(same.compactMap(\.imageBase64) == ["image7"])
+    }
+
+    @Test func acceptUsefulResearchOnce() {
+        let question = "How much does this cost per month?"
+        #expect(TurnReasoningPolicy.answeredResearch("The base price is $12 per month.", command: question, observed: true, failed: false))
+        #expect(!TurnReasoningPolicy.answeredResearch("I'll look that up.", command: question, observed: true, failed: false))
+        #expect(!TurnReasoningPolicy.answeredResearch("Checking now.", command: question, observed: true, failed: false))
+        #expect(!TurnReasoningPolicy.answeredResearch("It's $12.", command: question, observed: false, failed: false))
+        #expect(!TurnReasoningPolicy.answeredResearch("It's $12.", command: question, observed: true, failed: true))
+        #expect(!TurnReasoningPolicy.answeredResearch("It's $12.", command: "Open Chrome", observed: true, failed: false))
+    }
+
     // No inference, microphone, screen capture or action dispatch.
     @Test func testCodexHandshake() async throws {
         guard ProcessInfo.processInfo.environment["MINDSURF_CHECK_CODEX"] == "1" else { return }

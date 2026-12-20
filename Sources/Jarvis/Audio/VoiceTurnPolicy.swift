@@ -150,7 +150,7 @@ public enum VoiceEndpointPolicy {
         public var isPureLiveScroll: Bool
         public var isLiveSession: Bool
 
-        fileprivate var isLiveCommand: Bool {
+        var isLiveCommand: Bool {
             isLiveSession && !isSteering && !isLiveDictating && !isPureLiveScroll
         }
 
@@ -187,6 +187,7 @@ public enum VoiceEndpointPolicy {
         if low.hasSuffix(" please") {
             low = String(low.dropLast(" please".count)).trimmingCharacters(in: edgeTrim)
         }
+        if DesktopLaunch.parse(partial, speech: true) != nil { return true }
         if lexicon.instantCommands.contains(low) { return true }
 
         for prefix in lexicon.lexicon.endpoint.instantNavigationPrefixes where low.hasPrefix(prefix) {
@@ -254,6 +255,16 @@ public enum VoiceEndpointPolicy {
         let targetMs: Int
         let wordCount: Int
         let isTrailing: Bool
+        let timing: LiveSpeech.Timing
+        /// A whole command that runs on this Mac, so there is nothing left to wait for.
+        var isKnownCommand = false
+
+        func adjustedTarget(probability: Float) -> Int {
+            let adjusted = Int(SmartTurnController.adjustedSilenceMs(
+                baseMs: Double(targetMs), probability: probability
+            ).rounded())
+            return timing.adjusted(isTrailing && probability < 0.72 ? max(targetMs, adjusted) : adjusted)
+        }
     }
 
     static func decision(for partial: String, context: Context,
@@ -261,10 +272,17 @@ public enum VoiceEndpointPolicy {
         let endpoint = lexicon.endpoint
         let engine = context.usingEarlybird ? endpoint.earlybird : endpoint.apple
         let wordCount = partial.split(separator: " ").count
+        let request = context.isLiveCommand ? LiveSpeech.request(partial) : ""
         let complete = context.isLiveCommand && completeLiveQuestion(partial)
-        let isTrailing = !complete && WakeAndSTTManager.hasTrailingContinuationWord(partial)
-        func result(_ ms: Int) -> Decision {
-            Decision(targetMs: ms, wordCount: wordCount, isTrailing: isTrailing)
+        let desktop = context.isLiveCommand && (DesktopLaunch.parse(partial, speech: true) != nil ||
+            request == "show my desk top" || request == "show the desk top" || request == "show desk top")
+        let keepTab = request.contains("tabs ") && OtherTabs.requested(request)
+        let isTrailing = !complete && !desktop && !keepTab && WakeAndSTTManager.hasTrailingContinuationWord(partial)
+        func result(_ ms: Int, instant: Bool = false) -> Decision {
+            let timing = context.isLiveCommand
+                ? LiveSpeech.timing(request: request, trailing: isTrailing, instant: instant, question: complete)
+                : LiveSpeech.Timing()
+            return Decision(targetMs: timing.adjusted(ms), wordCount: wordCount, isTrailing: isTrailing, timing: timing, isKnownCommand: instant)
         }
         if context.isPureLiveScroll { return result(endpoint.pureScrollMs) }
         if context.isSteering {
@@ -274,26 +292,36 @@ public enum VoiceEndpointPolicy {
         if context.isLiveDictating { return result(engine.liveDictationMs) }
         if isTrailing { return result(endpoint.trailingContinuationMs) }
         if complete { return result(engine.instantCommandMs) }
+        if desktop { return result(engine.instantCommandMs, instant: true) }
         if context.isLiveCommand, wordCount >= 3, let browser = InstantBrowser.action(for: partial) {
             switch browser {
             case .nextTab, .previousTab, .back:
-                return result(min(engine.instantCommandMs, context.usingEarlybird ? 210 : 250))
+                return result(min(engine.instantCommandMs, context.usingEarlybird ? 210 : 250), instant: true)
             case .find, .newTab:
-                return result(engine.instantCommandMs)
+                return result(engine.instantCommandMs, instant: true)
             case .forward, .reload, .hardReload:
                 break
             }
         }
-        if isCompleteInstantCommand(partial, lexicon: lexicon) {
+        if isCompleteInstantCommand(partial, lexicon: lexicon) || (context.isLiveCommand && LiveSpeech.command(partial) != partial) {
             if context.isLiveSession {
                 switch partial.lowercased().trimmingCharacters(in: edgeTrim) {
                 case "next tab", "previous tab", "zoom in", "zoom out", "reset zoom",
                      "volume up", "volume down", "brightness up", "brightness down":
-                    return result(min(engine.instantCommandMs, context.usingEarlybird ? 210 : 250))
+                    return result(min(engine.instantCommandMs, context.usingEarlybird ? 210 : 250), instant: true)
                 default: break
                 }
             }
-            return result(engine.instantCommandMs)
+            return result(engine.instantCommandMs, instant: true)
+        }
+        if context.isLiveCommand, EasyRequest.isWhole(partial) { return result(engine.instantCommandMs, instant: true) }
+        if context.isLiveCommand && wordCount >= 4 {
+            // Bounded, read-only requests. Leave ambiguous references and
+            // requests that can send, edit or delete on the longer path.
+            let readOnly = ["search ", "find ", "look up ", "summarize ", "explain ", "describe "]
+            if readOnly.contains(where: request.hasPrefix) {
+                return result(min(engine.fourPlusWordsMs, engine.instantCommandMs + 60))
+            }
         }
         if wordCount <= 2 { return result(engine.shortMs) }
         if wordCount == 3 { return result(engine.threeWordsMs) }
@@ -317,11 +345,13 @@ public enum VoiceEndpointPolicy {
     ) -> Int {
         let endpoint = lexicon.endpoint
         if WakeAndSTTManager.hasTrailingContinuationWord(partial),
-           !(context?.isLiveCommand == true && completeLiveQuestion(partial)) {
+           !(context?.isLiveCommand == true && (completeLiveQuestion(partial) || OtherTabs.requested(partial))) {
             return endpoint.fallbackTrailingMs
         }
         let wordCount = partial.split(separator: " ").count
-        return wordCount <= 3 ? endpoint.fallbackShortMs : endpoint.fallbackCompleteMs
+        let base = wordCount <= 3 ? endpoint.fallbackShortMs : endpoint.fallbackCompleteMs
+        guard let context, context.isLiveCommand else { return base }
+        return max(base, decision(for: partial, context: context, lexicon: lexicon).timing.minimum)
     }
 }
 
@@ -515,6 +545,7 @@ public enum OpenMicAddressee {
 
         if requestLeads.contains(where: { rest.hasPrefix($0 + " ") }) { return .addressed }
         if commandVerbs.contains(first) { return .addressed }
+        if LiveSpeech.intent(tokens) != .other { return .addressed }
         // Correction lead-ins right before a command ("actually no, click on that video", "wait open that").
         let correctionLeadIns: Set<String> = ["actually", "no", "nope", "nah", "wait", "sorry", "instead"]
         var corrIdx = idx

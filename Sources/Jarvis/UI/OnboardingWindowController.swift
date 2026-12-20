@@ -122,53 +122,44 @@ public final class OnboardingWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-// MARK: - Neutral Apple/OpenAI Palette
+// MARK: - Setup palette, mapped to MindsurfTheme
 
 private struct OnboardingPalette {
-    let isDark: Bool
+    var surface: Color { MindsurfTheme.card }
+    var fieldBg: Color { MindsurfTheme.well }
 
-    var bg: Color { isDark ? Color(white: 0.055) : Color(white: 0.985) }
-    var surface: Color { isDark ? Color(white: 0.095) : Color.white }
-    var surfaceSelected: Color { isDark ? Color(white: 0.125) : Color.white }
-    var fieldBg: Color { isDark ? Color(white: 0.09) : Color.white }
+    var border: Color { Color.clear }
+    var borderStrong: Color { Color.primary.opacity(0.28) }
 
-    var border: Color { isDark ? Color.white.opacity(0.085) : Color.black.opacity(0.085) }
-    var borderStrong: Color { isDark ? Color.white.opacity(0.26) : Color.black.opacity(0.32) }
+    var textPrimary: Color { Color.primary }
+    var textSecondary: Color { MindsurfTheme.textSecondary }
+    var textTertiary: Color { MindsurfTheme.textSecondary }
 
-    var textPrimary: Color { isDark ? Color.white.opacity(0.95) : Color.black.opacity(0.90) }
-    var textSecondary: Color { isDark ? Color.white.opacity(0.55) : Color.black.opacity(0.54) }
-    var textTertiary: Color { isDark ? Color.white.opacity(0.36) : Color.black.opacity(0.38) }
+    var primaryFg: Color { Color.white }
+    var primaryMutedFg: Color { Color.primary.opacity(0.85) }
 
-    var primaryBg: Color { isDark ? Color.white : Color(white: 0.08) }
-    var primaryFg: Color { isDark ? Color.black : Color.white }
-    var primaryMutedBg: Color { isDark ? Color.white.opacity(0.13) : Color.black.opacity(0.075) }
-    var primaryMutedFg: Color { isDark ? Color.white.opacity(0.84) : Color.black.opacity(0.80) }
+    var secondaryFg: Color { Color.primary.opacity(0.85) }
 
-    var secondaryBg: Color { isDark ? Color.white.opacity(0.075) : Color.black.opacity(0.05) }
-    var secondaryFg: Color { isDark ? Color.white.opacity(0.78) : Color.black.opacity(0.74) }
+    var segmentTrack: Color { Color.primary.opacity(0.06) }
+    var segmentSelectedFg: Color { Color.white }
 
-    var segmentTrack: Color { isDark ? Color.white.opacity(0.07) : Color.black.opacity(0.055) }
-    var segmentSelectedBg: Color { isDark ? Color(white: 0.19) : Color.white }
-    var segmentSelectedBorder: Color { isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.06) }
-    var segmentSelectedFg: Color { isDark ? Color.white : Color.black.opacity(0.90) }
+    var dotActive: Color { MindsurfTheme.accent }
+    var dotInactive: Color { Color.primary.opacity(0.18) }
 
-    var dotActive: Color { isDark ? Color.white.opacity(0.90) : Color.black.opacity(0.84) }
-    var dotInactive: Color { isDark ? Color.white.opacity(0.18) : Color.black.opacity(0.15) }
+    var badgeBg: Color { Color.primary.opacity(0.07) }
+    var badgeFg: Color { MindsurfTheme.textSecondary }
 
-    var badgeBg: Color { isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.055) }
-    var badgeFg: Color { isDark ? Color.white.opacity(0.56) : Color.black.opacity(0.52) }
+    var iconTileBg: Color { MindsurfTheme.accent.opacity(0.12) }
+    var iconTileFg: Color { MindsurfTheme.accent }
 
-    var iconTileBg: Color { isDark ? Color.white.opacity(0.065) : Color.black.opacity(0.045) }
-    var iconTileFg: Color { isDark ? Color.white.opacity(0.82) : Color.black.opacity(0.76) }
-
-    var cardShadow: Color { isDark ? Color.clear : Color.black.opacity(0.035) }
-    var replyCardBg: Color { isDark ? Color(white: 0.105) : Color.white }
-    var replyCardShadow: Color { isDark ? Color.black.opacity(0.45) : Color.black.opacity(0.09) }
+    var replyCardBg: Color { MindsurfTheme.card }
+    var replyCardShadow: Color { Color.clear }
 }
 
 private enum OnboardingProvider: String, CaseIterable, Identifiable {
     case anthropic = "Anthropic"
     case openAI = "OpenAI"
+    case gemini = "Gemini"
     case openRouter = "OpenRouter"
     case codex = "Codex"
     case local = "Local"
@@ -233,6 +224,7 @@ struct OnboardingRootView: View {
             switch appState.providerChoice {
             case .openAI: return .openAI
             case .openRouter: return .openRouter
+            case .gemini: return .gemini
             case .codex: return .codex
             case .custom: return .local
             case .anthropic, .auto: return .anthropic
@@ -250,13 +242,14 @@ struct OnboardingRootView: View {
     }
 
     private var isDark: Bool { colorScheme == .dark }
-    private var p: OnboardingPalette { OnboardingPalette(isDark: isDark) }
+    private var p: OnboardingPalette { OnboardingPalette() }
 
     private var selectedKeySaved: Bool {
         switch provider {
         case .anthropic: return appState.hasAnthropicKey
         case .openAI: return appState.hasOpenAIKey
         case .openRouter: return appState.hasOpenRouterKey
+        case .gemini: return appState.hasGeminiKey
         case .codex: return appState.codexEnabled
         case .local:
             let modelOK = !localModelInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -311,21 +304,19 @@ struct OnboardingRootView: View {
             // Reduce Motion: swap steps without the sliding spring (HIG "Motion").
             step = next
         } else {
-            withAnimation(.smooth(duration: 0.26)) {
+            withAnimation(MindsurfMotion.settle) {
                 step = next
             }
         }
     }
 
     private func stepTransition() -> AnyTransition {
-        let insertion = AnyTransition.offset(x: goingForward ? 18 : -18).combined(with: .opacity)
-        let removal = AnyTransition.offset(x: goingForward ? -12 : 12).combined(with: .opacity)
-        return .asymmetric(insertion: insertion, removal: removal)
+        MindsurfMotion.page(from: goingForward ? 26 : -26, reduced: reduceMotion)
     }
 
     var setupContent: some View {
         ZStack {
-            p.bg.ignoresSafeArea()
+            SkyBackdrop(ownGlass: true)
 
             VStack(spacing: 0) {
                 topBar
@@ -345,7 +336,10 @@ struct OnboardingRootView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Clip at the window's edge, so a sliding page is not cut at the margin.
+                .padding(.horizontal, 28)
                 .clipped()
+                .padding(.horizontal, -28)
             }
             .padding(.horizontal, 28)
             .padding(.top, 10)
@@ -355,7 +349,15 @@ struct OnboardingRootView: View {
         .ignoresSafeArea()
     }
 
+    /// False only in render tests, which must not read devices or credentials.
+    var queriesSystem = true
+
+    @ViewBuilder
     var body: some View {
+        if queriesSystem { connectedContent } else { setupContent }
+    }
+
+    private var connectedContent: some View {
         setupContent
         .onAppear {
             appState.refreshKeychainStatus()
@@ -399,13 +401,14 @@ struct OnboardingRootView: View {
         VStack(spacing: 0) {
             Spacer()
 
-            MindsurfCloud(size: 96)
+            LivingCloud(size: 140, mood: .breathing, entrance: true)
                 .padding(.bottom, 24)
 
             Text("Meet Mindsurf")
                 .font(.system(size: 27, weight: .semibold))
                 .tracking(-0.5)
                 .foregroundStyle(p.textPrimary)
+                .arrives(6)
 
             Text("Hold your shortcut to speak once.\nStart Live for hands-free conversation.")
                 .font(.system(size: 14))
@@ -414,19 +417,20 @@ struct OnboardingRootView: View {
                 .lineSpacing(3)
                 .padding(.top, 9)
                 .padding(.horizontal, 12)
+                .arrives(8)
 
             ZStack {
                 if previewStage == .idle {
                     HStack(spacing: 7) {
                         Image(systemName: "waveform")
-                            .foregroundStyle(Color.mint)
+                            .foregroundStyle(MindsurfTheme.accent)
                         Text("“Open Notes”")
                             .font(.system(size: 13, weight: .medium))
                     }
                     .foregroundStyle(p.textPrimary)
                     .padding(.horizontal, 15)
                     .padding(.vertical, 9)
-                    .background(p.segmentTrack, in: Capsule())
+                    .background(GlassFace(radius: 99))
                 } else {
                     miniPreviewCard
                         .transition(.scale(scale: 0.96).combined(with: .opacity))
@@ -434,7 +438,8 @@ struct OnboardingRootView: View {
             }
             .frame(height: 88)
             .padding(.top, 18)
-            .animation(reduceMotion ? nil : .smooth(duration: 0.23), value: previewStage)
+            .animation(reduceMotion ? nil : MindsurfMotion.settle, value: previewStage)
+            .arrives(10)
 
             Spacer()
 
@@ -445,9 +450,9 @@ struct OnboardingRootView: View {
                         .foregroundStyle(p.primaryFg)
                         .frame(maxWidth: .infinity)
                         .frame(height: 41)
-                        .background(Capsule().fill(p.primaryBg))
+                        .background(AzureFace())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressStyle())
 
                 Button { runMiniPreview() } label: {
                     HStack(spacing: 5) {
@@ -462,6 +467,7 @@ struct OnboardingRootView: View {
                 }
                 .buttonStyle(.plain)
             }
+            .arrives(12)
         }
     }
 
@@ -474,7 +480,7 @@ struct OnboardingRootView: View {
             let label = previewStage == .listening ? "Listening" : (previewStage == .thinking ? "Thinking" : "Opening")
             VStack(spacing: 8) {
                 HStack(spacing: 8) {
-                    Text(label)
+                    MorphText(label)
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(Color.white)
                     ZStack {
@@ -548,7 +554,7 @@ struct OnboardingRootView: View {
                 ForEach(OnboardingProvider.allCases) { item in
                     let selected = provider == item
                     Button {
-                        withAnimation(reduceMotion ? nil : .smooth(duration: 0.20)) {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86)) {
                             keyValidationGeneration &+= 1
                             isCheckingKey = false
                             provider = item
@@ -565,19 +571,17 @@ struct OnboardingRootView: View {
                             .foregroundStyle(selected ? p.segmentSelectedFg : p.textSecondary)
                             .frame(maxWidth: .infinity)
                             .frame(height: 30)
-                            .background(
-                                Capsule()
-                                    .fill(selected ? p.segmentSelectedBg : Color.clear)
-                                    .overlay(Capsule().strokeBorder(selected ? p.segmentSelectedBorder : Color.clear, lineWidth: 0.6))
-                                    .shadow(color: selected && !isDark ? Color.black.opacity(0.07) : Color.clear, radius: 2, y: 1)
-                            )
                     }
                     .buttonStyle(.plain)
                     .disabled(isCheckingKey)
                 }
             }
+            .background {
+                SlidingHighlight(index: OnboardingProvider.allCases.firstIndex(of: provider)!, count: OnboardingProvider.allCases.count,
+                                 spacing: 3) { AzureFace() }
+            }
             .padding(3)
-            .background(Capsule().fill(p.segmentTrack))
+            .background(MindsurfTheme.well, in: Capsule())
             .opacity(isCheckingKey ? 0.65 : 1.0)
             .padding(.top, 24)
 
@@ -613,7 +617,7 @@ struct OnboardingRootView: View {
                         HStack(spacing: 8) {
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.system(size: 15))
-                                .foregroundStyle(Color.green)
+                                .foregroundStyle(MindsurfTheme.success)
                             Text("Saved in macOS Keychain")
                                 .font(.system(size: 13, weight: .medium))
                                 .foregroundStyle(p.textPrimary)
@@ -621,11 +625,7 @@ struct OnboardingRootView: View {
                         }
                         .padding(.horizontal, 12)
                         .frame(height: 40)
-                        .background(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(p.fieldBg)
-                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(p.border, lineWidth: 0.85))
-                        )
+                        .background(MindsurfTheme.well, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     } else {
                         HStack(spacing: 8) {
                             SecureField(placeholder, text: $apiKeyInput)
@@ -647,12 +647,7 @@ struct OnboardingRootView: View {
                         }
                         .padding(.horizontal, 12)
                         .frame(height: 40)
-                        .background(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(p.fieldBg)
-                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(p.border, lineWidth: 0.85))
-                        )
-                        .shadow(color: p.cardShadow, radius: 1.5, y: 1)
+                        .background(MindsurfTheme.well, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
 
                     Text(modelHint)
@@ -666,7 +661,7 @@ struct OnboardingRootView: View {
             if let err = keyError {
                 Text(err)
                     .font(.system(size: 12))
-                    .foregroundStyle(Color.orange)
+                    .foregroundStyle(MindsurfTheme.warning)
                     .padding(.top, 10)
             }
 
@@ -700,6 +695,7 @@ struct OnboardingRootView: View {
         case .anthropic: return ("sk-ant-api03-...", "Recommended. Mindsurf is tuned for Claude Haiku 5.5.")
         case .openAI: return ("sk-proj-...", "Uses GPT-6 Luna. Mindsurf is tuned best for Claude Haiku 5.5.")
         case .openRouter: return ("sk-or-v1-...", "Uses \(appState.openRouterModelID). Change models from the Mindsurf menu.")
+        case .gemini: return ("Google AI Studio key", "Uses Gemini Helium. On Google's free tier, requests may be used to improve its products.")
         case .codex, .local: return ("", "")
         }
     }
@@ -710,7 +706,7 @@ struct OnboardingRootView: View {
         case .codex:
             if appState.codexEnabled { appState.providerChoice = .codex }
             go(to: 2)
-        case .anthropic, .openAI, .openRouter:
+        case .anthropic, .openAI, .openRouter, .gemini:
             let account: KeychainStore.Account
             let choice: LLMProviderChoice
             let validatorProvider: APIKeyValidator.Provider
@@ -727,6 +723,10 @@ struct OnboardingRootView: View {
                 account = .openRouter
                 choice = .openRouter
                 validatorProvider = .openRouter
+            case .gemini:
+                account = .gemini
+                choice = .gemini
+                validatorProvider = .gemini
             case .codex, .local:
                 return
             }
@@ -814,6 +814,7 @@ struct OnboardingRootView: View {
                     granted: appState.permissions.microphone,
                     onAllow: { requestMicPermission() }
                 )
+                .arrives(1)
                 permissionRow(
                     icon: "hand.point.up.left.fill",
                     title: "Accessibility",
@@ -821,6 +822,7 @@ struct OnboardingRootView: View {
                     granted: appState.permissions.accessibility,
                     onAllow: { requestAccessibilityPermission() }
                 )
+                .arrives(2)
                 permissionRow(
                     icon: "macwindow",
                     title: "Screen Recording",
@@ -828,6 +830,7 @@ struct OnboardingRootView: View {
                     granted: appState.permissions.screenRecording,
                     onAllow: { requestScreenPermission() }
                 )
+                .arrives(3)
             }
             .padding(.top, 24)
 
@@ -964,7 +967,7 @@ struct OnboardingRootView: View {
                     if let err = downloadError {
                         Text(err)
                             .font(.system(size: 11.5))
-                            .foregroundStyle(Color.orange)
+                            .foregroundStyle(MindsurfTheme.warning)
                             .lineLimit(3)
                     }
                 }
@@ -1013,7 +1016,7 @@ struct OnboardingRootView: View {
                 if areRequiredVoiceModelsReady {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 18))
-                        .foregroundStyle(Color.green)
+                        .foregroundStyle(MindsurfTheme.success)
                         .accessibilityLabel("Installed")
                 } else {
                     Text(isVoicePackBusy ? "Downloading…" : "Required")
@@ -1042,7 +1045,6 @@ struct OnboardingRootView: View {
                 .fill(p.surface)
                 .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(p.border, lineWidth: 0.8))
         )
-        .shadow(color: p.cardShadow, radius: 2, y: 1)
     }
 
     private var appleSpeechRow: some View {
@@ -1063,7 +1065,7 @@ struct OnboardingRootView: View {
             if areRequiredVoiceModelsReady {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 18))
-                    .foregroundStyle(Color.green)
+                    .foregroundStyle(MindsurfTheme.success)
                     .accessibilityLabel("Ready")
             } else {
                 Text(isVoicePackBusy ? "Downloading…" : "Required")
@@ -1081,7 +1083,6 @@ struct OnboardingRootView: View {
                 .fill(p.surface)
                 .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(p.border, lineWidth: 0.8))
         )
-        .shadow(color: p.cardShadow, radius: 2, y: 1)
     }
 
     private var cloudSTTSection: some View {
@@ -1099,20 +1100,23 @@ struct OnboardingRootView: View {
                             .foregroundStyle(selected ? p.segmentSelectedFg : p.textSecondary)
                             .frame(maxWidth: .infinity)
                             .frame(height: 28)
-                            .background(Capsule().fill(selected ? p.segmentSelectedBg : Color.clear))
                     }
                     .buttonStyle(.plain)
                 }
             }
+            .background {
+                SlidingHighlight(index: OnboardingCloudSTT.allCases.firstIndex(of: cloudSTT)!, count: OnboardingCloudSTT.allCases.count,
+                                 spacing: 3) { AzureFace() }
+            }
             .padding(3)
-            .background(Capsule().fill(p.segmentTrack))
+            .background(MindsurfTheme.well, in: Capsule())
 
             if cloudSTT == .groq && !appState.hasGroqKey {
                 inputField(label: "Groq API key", placeholder: "gsk_...", text: $groqKeyInput, isSecure: true)
             } else if cloudSTT == .openAI && !appState.hasOpenAIKey {
                 Text("Add an OpenAI API key in step 1 (or in Settings) to use OpenAI cloud voice.")
                     .font(.system(size: 11.5))
-                    .foregroundStyle(Color.orange)
+                    .foregroundStyle(MindsurfTheme.warning)
             } else {
                 Text("Only short command clips are sent for transcription.")
                     .font(.system(size: 11.5))
@@ -1189,7 +1193,7 @@ struct OnboardingRootView: View {
             }
             Spacer(minLength: 8)
             Toggle(title, isOn: isOn)
-                .toggleStyle(.switch)
+                .toggleStyle(MindsurfSwitch(showsLabel: false))
                 .labelsHidden()
                 .controlSize(.small)
                 .disabled(!enabled)
@@ -1205,7 +1209,7 @@ struct OnboardingRootView: View {
                     .foregroundStyle(p.textPrimary)
                 Text(launchAtLoginNote ?? "Keep Mindsurf ready in your menu bar")
                     .font(.system(size: 11.5))
-                    .foregroundStyle(launchAtLoginNote == nil ? p.textSecondary : Color.orange)
+                    .foregroundStyle(launchAtLoginNote == nil ? p.textSecondary : MindsurfTheme.warning)
                     .lineLimit(2)
             }
             Spacer()
@@ -1213,7 +1217,7 @@ struct OnboardingRootView: View {
                 get: { launchAtLogin },
                 set: { enabled in toggleLaunchAtLogin(enabled) }
             ))
-            .toggleStyle(.switch)
+            .toggleStyle(MindsurfSwitch(showsLabel: false))
             .labelsHidden()
             .controlSize(.small)
             .accessibilityLabel("Launch at login")
@@ -1302,7 +1306,7 @@ struct OnboardingRootView: View {
 
     private var doneStep: some View {
         VStack(spacing: 0) {
-            MindsurfCloud(size: 62)
+            LivingCloud(size: 62, mood: .breathing, entrance: true)
                 .padding(.top, 10)
                 .padding(.bottom, 12)
 
@@ -1323,26 +1327,31 @@ struct OnboardingRootView: View {
                     headline: "\"Open YouTube\"",
                     detail: "Hold your talk shortcut or start Live"
                 )
+                .arrives(4)
                 tipRow(
                     icon: "cursorarrow.rays",
                     headline: "\"What is this?\"",
                     detail: "Explains what is under your cursor"
                 )
+                .arrives(5)
                 tipRow(
                     icon: "doc.text.magnifyingglass",
                     headline: "\"Summarize this page\"",
                     detail: "Reads the screen and answers in a card"
                 )
+                .arrives(6)
                 tipRow(
                     icon: "waveform.circle",
                     headline: appState.notchBarHotkey.displayName + "  ·  Live",
                     detail: "Choose Live for hands-free follow-ups or type a request"
                 )
+                .arrives(7)
                 tipRow(
                     icon: "stop.circle",
                     headline: "To stop Mindsurf",
                     detail: "Press Esc twice, say \"stop\", or click the square on the pill"
                 )
+                .arrives(8)
             }
             .padding(.top, 14)
 
@@ -1354,9 +1363,9 @@ struct OnboardingRootView: View {
                     .foregroundStyle(p.primaryFg)
                     .frame(maxWidth: .infinity)
                     .frame(height: 41)
-                    .background(Capsule().fill(p.primaryBg))
+                    .background(AzureFace())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
         }
     }
 
@@ -1392,12 +1401,7 @@ struct OnboardingRootView: View {
             .foregroundStyle(p.textPrimary)
             .padding(.horizontal, 12)
             .frame(height: 38)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(p.fieldBg)
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(p.border, lineWidth: 0.85))
-            )
-            .shadow(color: p.cardShadow, radius: 1.5, y: 1)
+            .background(MindsurfTheme.well, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
     }
 
@@ -1424,20 +1428,17 @@ struct OnboardingRootView: View {
             if granted {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 18))
-                    .foregroundStyle(Color.green)
+                    .foregroundStyle(MindsurfTheme.success)
+                    .transition(.scale(scale: 0.3).combined(with: .opacity))
             } else {
                 Button(action: onAllow) {
                     Text("Allow")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(p.secondaryFg)
                         .frame(width: 56, height: 27)
-                        .background(
-                            Capsule()
-                                .fill(p.secondaryBg)
-                                .overlay(Capsule().strokeBorder(p.border, lineWidth: 0.6))
-                        )
+                        .background(GlassFace(radius: 99))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressStyle())
             }
         }
         .padding(.horizontal, 14)
@@ -1447,7 +1448,7 @@ struct OnboardingRootView: View {
                 .fill(p.surface)
                 .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(p.border, lineWidth: 0.8))
         )
-        .shadow(color: p.cardShadow, radius: 2, y: 1)
+        .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.62), value: granted)
     }
 
     private func tipRow(icon: String, headline: String, detail: String) -> some View {
@@ -1474,7 +1475,6 @@ struct OnboardingRootView: View {
                 .fill(p.surface)
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(p.border, lineWidth: 0.8))
         )
-        .shadow(color: p.cardShadow, radius: 1.5, y: 1)
     }
 
     private func footerNav(
@@ -1492,13 +1492,9 @@ struct OnboardingRootView: View {
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(p.secondaryFg)
                         .frame(width: 82, height: 40)
-                        .background(
-                            Capsule()
-                                .fill(p.secondaryBg)
-                                .overlay(Capsule().strokeBorder(p.border, lineWidth: 0.7))
-                        )
+                        .background(GlassFace(radius: 99))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressStyle())
                 .disabled(backDisabled)
                 .opacity(backDisabled ? 0.55 : 1.0)
             }
@@ -1509,9 +1505,9 @@ struct OnboardingRootView: View {
                     .foregroundStyle(primaryHighlighted ? p.primaryFg : p.primaryMutedFg)
                     .frame(maxWidth: .infinity)
                     .frame(height: 40)
-                    .background(Capsule().fill(primaryHighlighted ? p.primaryBg : p.primaryMutedBg))
+                    .background { if primaryHighlighted { AzureFace() } else { GlassFace(radius: 99) } }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
             .disabled(primaryDisabled)
             .opacity(primaryDisabled ? 0.65 : 1.0)
         }

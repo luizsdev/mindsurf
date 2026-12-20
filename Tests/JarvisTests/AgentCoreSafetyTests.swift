@@ -401,9 +401,7 @@ final class AgentCoreProviderAndMCPTests: XCTestCase {
         XCTAssertNil(combined["isError"])
     }
 
-    func testOpenAIVisionModelIsLunaUnlessTerraIsChosen() {
-        XCTAssertEqual(JarvisOrchestrator.openAIVisionModel(useTerra: false), "gpt-6-luna")
-        XCTAssertEqual(JarvisOrchestrator.openAIVisionModel(useTerra: true), "gpt-6.1-terra")
+    func testTerraEffortAndPricing() {
         // Terra takes "none" effort at the lowest setting, like Luna, and is priced as Terra.
         XCTAssertEqual(ReasoningEffortLevel.lowest.openAIValue(modelID: "gpt-6.1-terra", tier: .vision), "none")
         let terra = JarvisPrompts.estimateCostUSD(modelID: "gpt-6.1-terra", uncachedInput: 1_000_000, cachedRead: 0, output: 0)

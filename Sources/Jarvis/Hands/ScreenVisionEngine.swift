@@ -11,19 +11,6 @@ import os
 import VideoToolbox
 import Vision
 
-/// C2: Lightweight Set-of-Mark (SoM) target tag rendered onto screenshots so the model can see exact numbered
-/// AX/DOM controls (`[1]`, `[2]`...) and press them via `ax_press(id)` or exact coords without guessing.
-public struct SoMBadge: Sendable, Equatable {
-    public let id: Int
-    /// Global macOS top-left logical bounding rect of the element.
-    public let logicalRect: CGRect
-
-    public init(id: Int, logicalRect: CGRect) {
-        self.id = id
-        self.logicalRect = logicalRect
-    }
-}
-
 /// C9: Opt-in RAM-only 16 kHz mono Int16 circular buffer for macOS system audio (zero disk writes, purged on sleep/disable).
 private final class SystemAudioCircularBuffer: @unchecked Sendable {
     private let lock = NSLock()
@@ -1502,18 +1489,7 @@ public final class ScreenVisionEngine: @unchecked Sendable {
         guard visionH > 0.005, visionH < 0.25 else { return nil }
         let roi = CGRect(x: 0.0, y: visionMinY, width: 1.0, height: visionH)
 
-        let req = VNRecognizeTextRequest()
-        req.recognitionLevel = .fast
-        req.usesLanguageCorrection = false
-        req.regionOfInterest = roi
-
-        let handler = VNImageRequestHandler(cgImage: rawCG, options: [:])
-        do {
-            try handler.perform([req])
-        } catch {
-            return nil
-        }
-        let fresh = (req.results as? [VNRecognizedTextObservation]) ?? []
+        guard let fresh = try? VisionTextWorker.shared.read(rawCG, roi: roi) else { return nil }
         var merged = previousObservations.filter { !roi.intersects($0.boundingBox) }
         merged.append(contentsOf: fresh)
         let redacted = redactImageUsingObservations(rawCG, observations: merged)
@@ -1533,7 +1509,6 @@ public final class ScreenVisionEngine: @unchecked Sendable {
         retryClickGlobalPoint: CGPoint? = nil,
         retinaCropCenter: CGPoint? = nil,
         retinaCropSize: CGSize? = nil,
-        somBadges: [SoMBadge] = [],
         privacyShieldEnabled: Bool = true,
         excludedAppNames: Set<String> = [],
         secureFieldGlobalRects: [CGRect] = [],
@@ -1711,10 +1686,9 @@ public final class ScreenVisionEngine: @unchecked Sendable {
                                         y: (retryPt.y - exactBounds.origin.y) * (targetEncodedSize.height / exactBounds.height)
                                     )
                                 }
-                                let mappedBadges = Self.mapSoMBadgesToImageTopLeft(somBadges, logicalBounds: exactBounds, encodedSize: targetEncodedSize)
-                                let hasOverlays = !extraBoxes.isEmpty || retryMarkerInImage != nil || !mappedBadges.isEmpty
+                                let hasOverlays = !extraBoxes.isEmpty || retryMarkerInImage != nil
                                 let finalImage = hasOverlays
-                                    ? Self.renderOverlays(on: encodeBaseCG, blockedRects: extraBoxes, retryCrosshairTopLeft: retryMarkerInImage, somBadgesTopLeft: mappedBadges)
+                                    ? Self.renderOverlays(on: encodeBaseCG, blockedRects: extraBoxes, retryCrosshairTopLeft: retryMarkerInImage)
                                     : encodeBaseCG
                                 if let finalJPEG = Self.encodeJPEG(finalImage, quality: jpegQuality) {
                                     let cropDHash = Self.computeDHash(croppedCG)
@@ -1787,12 +1761,7 @@ public final class ScreenVisionEngine: @unchecked Sendable {
                                 retryMarkerInImage = CGPoint(x: rx, y: ry)
                             }
 
-                            let mappedBadges = Self.mapSoMBadgesToImageTopLeft(
-                                somBadges,
-                                logicalBounds: raw.logicalBounds,
-                                encodedSize: targetEncodedSize
-                            )
-                            let hasOverlays = !extraBoxes.isEmpty || retryMarkerInImage != nil || !mappedBadges.isEmpty
+                            let hasOverlays = !extraBoxes.isEmpty || retryMarkerInImage != nil
                             let finalRedacted = baseRedactedCount + extraBoxes.count
                             let finalJPEG: Data?
                             var actualEncodedSize = targetEncodedSize
@@ -1804,8 +1773,7 @@ public final class ScreenVisionEngine: @unchecked Sendable {
                                 let overlaid = Self.renderOverlays(
                                     on: encodeBaseCG,
                                     blockedRects: extraBoxes,
-                                    retryCrosshairTopLeft: retryMarkerInImage,
-                                    somBadgesTopLeft: mappedBadges
+                                    retryCrosshairTopLeft: retryMarkerInImage
                                 )
                                 finalJPEG = Self.encodeJPEG(overlaid, quality: jpegQuality)
                             } else if needsDownscale {
@@ -2084,18 +2052,12 @@ public final class ScreenVisionEngine: @unchecked Sendable {
             retryMarkerInImage = CGPoint(x: rx, y: ry)
         }
 
-        let mappedBadges = Self.mapSoMBadgesToImageTopLeft(
-            somBadges,
-            logicalBounds: logicalBounds,
-            encodedSize: encodedSize
-        )
         let finalImage: CGImage
-        if !extraBoxes.isEmpty || retryMarkerInImage != nil || !mappedBadges.isEmpty {
+        if !extraBoxes.isEmpty || retryMarkerInImage != nil {
             finalImage = Self.renderOverlays(
                 on: baseRedactedImage,
                 blockedRects: extraBoxes,
-                retryCrosshairTopLeft: retryMarkerInImage,
-                somBadgesTopLeft: mappedBadges
+                retryCrosshairTopLeft: retryMarkerInImage
             )
         } else {
             finalImage = baseRedactedImage
@@ -2150,22 +2112,16 @@ public final class ScreenVisionEngine: @unchecked Sendable {
         )
     }
 
-    /// Fast ~5 ms post-capture privacy-mask + Set-of-Mark badges + optional crosshair overlay directly on the cached redacted `CGImage`
-    /// (eliminates ~150 ms double `SCScreenshotManager` capture when parallel AX discovers password/secure fields or SoM targets).
+    /// Fast ~5 ms post-capture privacy-mask + optional crosshair overlay directly on the cached redacted `CGImage`
+    /// (eliminates ~150 ms double `SCScreenshotManager` capture when parallel AX discovers password/secure fields).
     public func applyMasksAndReencode(
         to frame: CapturedFrame,
         secureFieldGlobalRects: [CGRect],
         retryClickGlobalPoint: CGPoint? = nil,
-        somBadges: [SoMBadge] = [],
         jpegQuality: CGFloat = 0.65
     ) -> CapturedFrame? {
         let extraBoxes = Self.mapGlobalRectsToBottomLeftImagePixels(
             secureFieldGlobalRects,
-            logicalBounds: frame.logicalBounds,
-            encodedSize: frame.encodedSize
-        )
-        let mappedBadges = Self.mapSoMBadgesToImageTopLeft(
-            somBadges,
             logicalBounds: frame.logicalBounds,
             encodedSize: frame.encodedSize
         )
@@ -2178,7 +2134,7 @@ public final class ScreenVisionEngine: @unchecked Sendable {
             let ry = (retryPt.y - frame.logicalBounds.origin.y) * (frame.encodedSize.height / frame.logicalBounds.height)
             retryMarker = CGPoint(x: rx, y: ry)
         }
-        guard !extraBoxes.isEmpty || !mappedBadges.isEmpty || (retryClickGlobalPoint != nil && retryMarker != nil) else {
+        guard !extraBoxes.isEmpty || (retryClickGlobalPoint != nil && retryMarker != nil) else {
             return frame
         }
 
@@ -2212,8 +2168,7 @@ public final class ScreenVisionEngine: @unchecked Sendable {
         let overlaid = Self.renderOverlays(
             on: matchedBase,
             blockedRects: extraBoxes,
-            retryCrosshairTopLeft: retryMarker,
-            somBadgesTopLeft: mappedBadges
+            retryCrosshairTopLeft: retryMarker
         )
         guard let jpeg = Self.encodeJPEG(overlaid, quality: jpegQuality) else {
             return nil
@@ -2455,16 +2410,9 @@ public final class ScreenVisionEngine: @unchecked Sendable {
         if let cachedObs = matched.observations {
             observations = cachedObs
         } else {
-            let req = VNRecognizeTextRequest()
-            req.recognitionLevel = .fast
-            req.usesLanguageCorrection = false
-            let handler = VNImageRequestHandler(cgImage: matched.cgImage, options: [:])
-            try? handler.perform([req])
-            let fresh = (req.results as? [VNRecognizedTextObservation]) ?? []
+            guard let fresh = try? VisionTextWorker.shared.read(matched.cgImage) else { return [] }
             observations = fresh
-            if !fresh.isEmpty {
-                updateOCRSnapshotObservations(frameID: frame.id, observations: fresh)
-            }
+            updateOCRSnapshotObservations(frameID: frame.id, observations: fresh)
         }
         guard !observations.isEmpty else { return [] }
 
@@ -2522,14 +2470,9 @@ public final class ScreenVisionEngine: @unchecked Sendable {
             )
             if let rect = acceptIfNear(hit) { return rect }
         } else {
-            let fastReq = VNRecognizeTextRequest()
-            fastReq.recognitionLevel = .fast
-            fastReq.usesLanguageCorrection = false
-            let handler = VNImageRequestHandler(cgImage: matched.cgImage, options: [:])
-            if (try? handler.perform([fastReq])) != nil {
-                let fresh = (fastReq.results as? [VNRecognizedTextObservation]) ?? []
+            if let fresh = try? VisionTextWorker.shared.read(matched.cgImage) {
+                updateOCRSnapshotObservations(frameID: frame.id, observations: fresh)
                 if !fresh.isEmpty {
-                    updateOCRSnapshotObservations(frameID: frame.id, observations: fresh)
                     let hit = PrivacyRedactor.searchObservations(
                         fresh,
                         query: q,
@@ -2668,6 +2611,17 @@ public final class ScreenVisionEngine: @unchecked Sendable {
         return ctx.makeImage() ?? image
     }
 
+    /// Unlike a perceptual hash, this changes for every new composited
+    /// frame, including small changes to tab selection. Idle events do not.
+    func currentVisibleSequence() -> UInt64? {
+        lock.withLock {
+            guard liveStream != nil, !isStreamSuspended,
+                  awaitingPostActionSince == nil, let frame = latestRaw,
+                  frame.capturedAt >= minValidFrameTime else { return nil }
+            return frame.rawFrameSeq
+        }
+    }
+
     public func currentRingHash() -> UInt64 {
         lock.withLock { latestRawHash }
     }
@@ -2738,51 +2692,14 @@ public final class ScreenVisionEngine: @unchecked Sendable {
         }
     }
 
-    private struct MappedSoMBadge {
-        let id: Int
-        let topLeftOrigin: CGPoint
-    }
-
-    private static func mapSoMBadgesToImageTopLeft(
-        _ badges: [SoMBadge],
-        logicalBounds: CGRect,
-        encodedSize: CGSize
-    ) -> [MappedSoMBadge] {
-        guard !badges.isEmpty, logicalBounds.width > 0, logicalBounds.height > 0, encodedSize.width > 0, encodedSize.height > 0 else {
-            return []
-        }
-        let sx = encodedSize.width / logicalBounds.width
-        let sy = encodedSize.height / logicalBounds.height
-        var placed: [CGPoint] = []
-        var result: [MappedSoMBadge] = []
-        result.reserveCapacity(min(30, badges.count))
-
-        for b in badges {
-            guard result.count < 30 else { break }
-            let center = CGPoint(x: b.logicalRect.midX, y: b.logicalRect.midY)
-            guard logicalBounds.contains(center) else { continue }
-            let px = min(max(2, (b.logicalRect.minX - logicalBounds.origin.x) * sx), encodedSize.width - 24)
-            let py = min(max(2, (b.logicalRect.minY - logicalBounds.origin.y) * sy), encodedSize.height - 16)
-            let pt = CGPoint(x: px, y: py)
-            // Keep badges clean and non-overlapping so UI text stays completely readable
-            if placed.contains(where: { abs($0.x - pt.x) < 22 && abs($0.y - pt.y) < 15 }) {
-                continue
-            }
-            placed.append(pt)
-            result.append(MappedSoMBadge(id: b.id, topLeftOrigin: pt))
-        }
-        return result
-    }
-
-    /// Single `CGContext` pass drawing opaque privacy-redaction rectangles (bottom-left pixel coords),
-    /// crisp Set-of-Mark numbered badges `[id]` (top-left pixel coords), and an optional red retry crosshair.
+    /// Single `CGContext` pass drawing opaque privacy-redaction rectangles (bottom-left pixel coords)
+    /// and an optional red retry crosshair.
     private static func renderOverlays(
         on image: CGImage,
         blockedRects: [CGRect],
-        retryCrosshairTopLeft pt: CGPoint?,
-        somBadgesTopLeft badges: [MappedSoMBadge] = []
+        retryCrosshairTopLeft pt: CGPoint?
     ) -> CGImage {
-        guard !blockedRects.isEmpty || pt != nil || !badges.isEmpty else { return image }
+        guard !blockedRects.isEmpty || pt != nil else { return image }
         let w = image.width
         let h = image.height
         let preferredCS = image.colorSpace ?? CGColorSpaceCreateDeviceRGB()
@@ -2810,42 +2727,6 @@ public final class ScreenVisionEngine: @unchecked Sendable {
             ctx.setFillColor(CGColor(red: 0.04, green: 0.04, blue: 0.05, alpha: 1.0))
             for box in blockedRects {
                 ctx.fill(box)
-            }
-        }
-        if !badges.isEmpty {
-            let font = CTFontCreateWithName("Helvetica-Bold" as CFString, 10.0, nil)
-            let whiteColor = CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
-            let pillFill = CGColor(red: 0.06, green: 0.08, blue: 0.14, alpha: 0.84)
-            let pillStroke = CGColor(red: 0.39, green: 0.70, blue: 1.0, alpha: 0.92)
-            let textAttrs: [NSAttributedString.Key: Any] = [
-                NSAttributedString.Key(kCTFontAttributeName as String): font,
-                NSAttributedString.Key(kCTForegroundColorAttributeName as String): whiteColor
-            ]
-            for badge in badges {
-                let text = "\(badge.id)"
-                let attrStr = NSAttributedString(string: text, attributes: textAttrs)
-                let line = CTLineCreateWithAttributedString(attrStr)
-                let textBounds = CTLineGetBoundsWithOptions(line, [])
-                let pillW = max(16.0, ceil(textBounds.width) + 8.0)
-                let pillH: CGFloat = 14.0
-                let blX = min(max(1.0, badge.topLeftOrigin.x), CGFloat(w) - pillW - 1.0)
-                let blY = min(max(1.0, CGFloat(h) - badge.topLeftOrigin.y - pillH), CGFloat(h) - pillH - 1.0)
-                let pillRect = CGRect(x: blX, y: blY, width: pillW, height: pillH)
-                let path = CGPath(roundedRect: pillRect, cornerWidth: 4.0, cornerHeight: 4.0, transform: nil)
-                ctx.saveGState()
-                ctx.addPath(path)
-                ctx.setFillColor(pillFill)
-                ctx.fillPath()
-                ctx.addPath(path)
-                ctx.setStrokeColor(pillStroke)
-                ctx.setLineWidth(1.0)
-                ctx.strokePath()
-                ctx.textMatrix = .identity
-                let tx = pillRect.minX + (pillW - textBounds.width) * 0.5 - textBounds.minX
-                let ty = pillRect.minY + (pillH - textBounds.height) * 0.5 - textBounds.minY + 0.5
-                ctx.textPosition = CGPoint(x: tx, y: ty)
-                CTLineDraw(line, ctx)
-                ctx.restoreGState()
             }
         }
         if let pt {
@@ -3278,6 +3159,27 @@ public final class ScreenVisionEngine: @unchecked Sendable {
                 stitchMs: elapsedMs
             )
         }
+    }
+
+    // Isolate one window. A display crop could reveal an unrelated overlapping app.
+    static func liveWindowJPEG(pid: pid_t, frame: CGRect, title: String) async -> Data? {
+        guard !frame.isEmpty, !Task.isCancelled, CGPreflightScreenCaptureAccess(),
+              let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) else { return nil }
+        let windows = content.windows.filter {
+            $0.owningApplication?.processID == pid && $0.windowLayer == 0 &&
+            $0.frame == frame && ($0.title ?? "") == title
+        }
+        guard windows.count == 1, let window = windows.first, !Task.isCancelled else { return nil }
+        let config = SCStreamConfiguration()
+        let scale = min(1, 1024 / max(frame.width, frame.height))
+        config.width = max(1, Int(frame.width * scale))
+        config.height = max(1, Int(frame.height * scale))
+        config.showsCursor = false
+        config.ignoreShadowsSingleWindow = true
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        guard let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config),
+              !Task.isCancelled, let safe = PrivacyRedactor.imageForLiveSharing(image) else { return nil }
+        return encodeJPEG(safe, quality: 0.65, recordTiming: false)
     }
 
     private static func encodeJPEG(_ image: CGImage, quality: CGFloat, recordTiming: Bool = true) -> Data? {

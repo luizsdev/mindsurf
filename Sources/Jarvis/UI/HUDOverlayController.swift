@@ -1030,6 +1030,9 @@ public struct HUDCanvasView: View {
             // Layer 1.5: C10 Interactive "Guide Me" pulsing step ring + arrow + badge
             HUDGuideStepLayerView(guideController: GuideModeController.shared, cgScreenFrame: cgScreenFrame)
 
+            // Layer 1.6: Numbered control badges ("show numbers" / "click N")
+            HUDControlNumbersLayerView(overlayState: ControlNumberOverlayState.shared, cgScreenFrame: cgScreenFrame)
+
             // Layer 1.75: C11a Visual Pre-Flight amber spotlight bounding box over target awaiting confirmation
             if let pending = appState.pendingConfirmation,
                let targetRect = pending.targetRect,
@@ -1464,12 +1467,15 @@ private struct HUDReplyPanelView: View {
                     guard size.width > 0 && size.height > 0 else { return }
                     onSizeChanged(size)
                 }
-                .transition(.scale(scale: 0.94).combined(with: .opacity))
+                .transition(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .identity : .asymmetric(
+                    insertion: .scale(scale: 0.9, anchor: .top).combined(with: .offset(y: -12)).combined(with: .opacity),
+                    removal: .scale(scale: 0.97, anchor: .top).combined(with: .opacity).animation(.easeOut(duration: 0.16))))
             }
         }
         .frame(maxWidth: maxCardWidth, alignment: .center)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-        .animation(.spring(response: 0.28, dampingFraction: 0.86), value: appState.replyText != nil)
+        .animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : MindsurfMotion.settle,
+                   value: appState.replyText != nil)
     }
 }
 
@@ -1547,9 +1553,9 @@ final class ReplyTextRenderCache {
 }
 
 /// Adaptive Skydive rounded reply card with smooth ~200 chars/sec typewriter reveal:
-/// - Light backgrounds: pure-black card with crisp plain white text
-/// - Dark backgrounds / dark mode apps: crisp inverted white card with plain jet-black text
-private struct TypewriterReplyCardView: View {
+/// - Light backgrounds: azure glass with white text
+/// - Dark backgrounds / dark mode apps: pale glass with near-black text
+struct TypewriterReplyCardView: View {
     private static let maxBodyHeight: CGFloat = 280
 
     let fullText: String
@@ -1568,8 +1574,8 @@ private struct TypewriterReplyCardView: View {
 
     private var accentColor: Color {
         useLightSurface
-            ? Color(red: 0.0, green: 0.42, blue: 0.85)
-            : Color(red: 0.39, green: 0.70, blue: 1.0)
+            ? Color(hex: 0x1A5FB4)
+            : MindsurfTheme.ice
     }
 
     private var bodyColor: Color {
@@ -1580,14 +1586,25 @@ private struct TypewriterReplyCardView: View {
 
     private var cardFill: Color {
         useLightSurface
-            ? Color(red: 0.98, green: 0.98, blue: 0.99)
-            : Color.black
+            ? Color(hex: 0xF6F9FC)
+            : MindsurfTheme.chromeBottom
     }
 
-    private var cardBorderColor: Color {
-        useLightSurface
-            ? Color.black.opacity(0.12)
-            : Color.white.opacity(0.08)
+    /// Glass under a wash strong enough to keep long replies readable over any window.
+    @ViewBuilder
+    private func cardFace(radius: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        if #available(macOS 26.0, *) {
+            if useLightSurface {
+                GlassFace(radius: radius)
+                    .overlay(shape.fill(cardFill.opacity(0.72)))
+                    .environment(\.colorScheme, .light)
+            } else {
+                MindsurfGlass.darkBackdrop(in: shape)
+            }
+        } else {
+            shape.fill(cardFill).shadow(color: .black.opacity(0.16), radius: 12, y: 3)
+        }
     }
 
     private static func prefixAttributed(_ attr: AttributedString, count: Int) -> AttributedString {
@@ -1598,6 +1615,20 @@ private struct TypewriterReplyCardView: View {
         return AttributedString(attr[chars.startIndex..<end])
     }
 
+    /// New characters fade in over this many places behind the typing point.
+    private static let fadeLength = 14
+
+    private func faded(_ text: AttributedString, limit: Int) -> AttributedString {
+        var text = text
+        let count = text.characters.count
+        for place in max(0, limit - Self.fadeLength)..<max(0, limit, count) where place < count {
+            let start = text.index(text.startIndex, offsetByCharacters: place)
+            let end = text.index(start, offsetByCharacters: 1)
+            text[start..<end].foregroundColor = bodyColor.opacity(Double(limit - place) / Double(Self.fadeLength))
+        }
+        return text
+    }
+
     @ViewBuilder
     private func replyTextContent(
         fullAttr: AttributedString,
@@ -1605,14 +1636,15 @@ private struct TypewriterReplyCardView: View {
     ) -> some View {
         if isStreaming {
             let shown = revealLimit.map { String(fullText.prefix($0)) } ?? fullText
-            Text(shown)
+            let solid = revealLimit.map { min(shown.count, max(0, $0 - Self.fadeLength)) } ?? shown.count
+            (Text(shown.prefix(solid)) + Text(faded(AttributedString(String(shown.dropFirst(solid))), limit: (revealLimit ?? 0) - solid)))
                 .font(.system(size: 13.8, weight: .medium))
                 .lineSpacing(2.5)
                 .foregroundStyle(bodyColor)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
         } else {
-            let shown = revealLimit.map { Self.prefixAttributed(fullAttr, count: $0) } ?? fullAttr
+            let shown = revealLimit.map { faded(Self.prefixAttributed(fullAttr, count: $0), limit: $0) } ?? fullAttr
             Text(shown)
                 .font(.system(size: 13.8, weight: .medium))
                 .lineSpacing(2.5)
@@ -1627,7 +1659,7 @@ private struct TypewriterReplyCardView: View {
         fullAttr: AttributedString,
         totalDisplayChars: Int
     ) -> some View {
-        let activeLimit: Int? = (revealedCount < totalDisplayChars) ? max(1, revealedCount) : nil
+        let activeLimit: Int? = (revealedCount < totalDisplayChars + Self.fadeLength) ? max(1, revealedCount) : nil
         // Measure tightly against the full text (hugging short replies snugly instead of stretching to 350pt)
         // while revealing smoothly with zero horizontal jitter or word-wrap jumps.
         replyTextContent(
@@ -1729,14 +1761,7 @@ private struct TypewriterReplyCardView: View {
         }
         .padding(.horizontal, (isCompactSingleLine && !hasAction) ? 14 : 16)
         .padding(.vertical, (isCompactSingleLine && !hasAction) ? 8.5 : 12)
-        .background(
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(cardFill)
-                .overlay(
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .strokeBorder(cardBorderColor, lineWidth: 0.85)
-                )
-        )
+        .background(cardFace(radius: cornerRadius))
         .overlay(alignment: .topTrailing) {
             if isHovered {
                 HStack(spacing: 4) {
@@ -1786,13 +1811,11 @@ private struct TypewriterReplyCardView: View {
                 .background(
                     Capsule()
                         .fill(cardFill.opacity(0.92))
-                        .overlay(Capsule().strokeBorder(cardBorderColor, lineWidth: 0.6))
                 )
                 .padding(6)
                 .transition(.opacity.combined(with: .scale(scale: 0.92)))
             }
         }
-        .shadow(color: Color.black.opacity(useLightSurface ? 0.42 : 0.32), radius: 14, y: 6)
         .animation(.easeInOut(duration: 0.2), value: useLightSurface)
         .frame(maxWidth: 350)
         .onHover { hovering in
@@ -1806,8 +1829,9 @@ private struct TypewriterReplyCardView: View {
             copyResetTask = nil
         }
         .task(id: "\(fullText)\u{0}\(isStreaming ? 1 : 0)") {
-            let total = isStreaming ? fullText.count : HUDOverlayController.plainTextForMeasurement(fullText).count
-            guard total > 0 else {
+            let length = isStreaming ? fullText.count : HUDOverlayController.plainTextForMeasurement(fullText).count
+            let total = length + Self.fadeLength
+            guard length > 0 else {
                 revealedCount = 0
                 lastFullText = ""
                 didCopy = false
@@ -2331,5 +2355,35 @@ private struct HandDrawnArrowShape: Shape {
         p.addLine(to: end)
         p.addLine(to: p2)
         return p
+    }
+}
+
+private struct HUDControlNumbersLayerView: View {
+    @ObservedObject var overlayState: ControlNumberOverlayState
+    let cgScreenFrame: CGRect
+
+    var body: some View {
+        let visible = overlayState.badges.filter { cgScreenFrame.contains($0.badgeCenter) }
+        ZStack(alignment: .topLeading) {
+            ForEach(visible) { badge in
+                Text("\(badge.id)")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white)
+                    .frame(width: ControlNumbers.badgeSize.width, height: ControlNumbers.badgeSize.height)
+                    .background(Color(red: 0x0B / 255.0, green: 0x1B / 255.0, blue: 0x2E / 255.0).opacity(0.92),
+                                in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.35), lineWidth: 1)
+                    )
+                    .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
+                    .position(
+                        x: badge.badgeCenter.x - cgScreenFrame.minX,
+                        y: badge.badgeCenter.y - cgScreenFrame.minY
+                    )
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .allowsHitTesting(false)
     }
 }

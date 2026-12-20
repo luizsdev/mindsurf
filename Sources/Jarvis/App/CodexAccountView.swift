@@ -11,8 +11,8 @@ struct CodexAccountView: View {
             Label("ChatGPT through Codex", systemImage: "person.crop.circle")
                 .font(.headline)
             Text("Use your ChatGPT sign-in without an API key. Codex sends requests, app context and any needed screenshots to OpenAI. Your plan limits and Codex model apply.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(MindsurfPanel.note)
+                .foregroundStyle(MindsurfTheme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button(checking ? "Checking…" : (state.codexEnabled ? "Check sign-in" : "Use ChatGPT plan")) {
@@ -33,18 +33,19 @@ struct CodexAccountView: View {
                         checking = false
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(MindsurfButton(primary: true))
                 .disabled(checking)
                 if state.codexEnabled {
                     Button("Disconnect") {
                         state.codexEnabled = false
                         status = ""
                     }
+                    .buttonStyle(MindsurfButton())
                     .disabled(checking)
                 }
             }
             Text(status.isEmpty ? (state.codexEnabled ? "Enabled on this Mac" : "First time? Sign in to Codex with ChatGPT using “codex login” in Terminal.") : status)
-                .font(.caption).foregroundStyle(.secondary)
+                .font(MindsurfPanel.note).foregroundStyle(MindsurfTheme.textSecondary)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }

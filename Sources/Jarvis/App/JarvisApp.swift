@@ -22,6 +22,31 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
         let state = AppState.shared
 
         setupMenuBarAndPopover()
+        // The bundle starts as a menu-bar app, so this only adds the Dock icon when it is wanted.
+        state.$showInDock
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] shown in self?.applyDockVisibility(shown) }
+            .store(in: &cancellables)
+        state.$swoopletMode
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { SwoopletEngine.shared.apply($0) }
+            .store(in: &cancellables)
+        // Gemini Live is only ever connected while Live and its switch are both on.
+        state.$geminiLive.combineLatest(state.$isLiveMode)
+            .map { $0 && $1 }
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { if !$0 { GeminiLive.shared.end() } }
+            .store(in: &cancellables)
+        // What Gemini may do is fixed when it connects, so a change starts a new connection.
+        state.$geminiLiveActs
+            .dropFirst()
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { _ in GeminiLive.shared.end() }
+            .store(in: &cancellables)
         HUDOverlayController.shared.start(appState: state)
         HUDOverlayController.shared.onReplyHoverChanged = { paused in
             AppState.shared.setReplyHoverPaused(paused)
@@ -108,7 +133,6 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
         SpeechEnhancerController.shared.setEnabled(state.useSpeechEnhancement)
 
         OpenAIClient.shared.useFastMode = state.useOpenAIFastMode
-        OpenAIClient.shared.useWebSocketMode = state.useOpenAIWebSocket
 
         Task {
             // Loading recognition weights does not allocate an input graph or install a tap.
@@ -127,6 +151,7 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
                 hasOpenAIKey: state.hasOpenAIKey,
                 hasCustomKey: state.hasCustomKey,
                 hasOpenRouterKey: state.hasOpenRouterKey,
+                hasGeminiKey: state.hasGeminiKey,
                 customBaseURL: state.customBaseURL,
                 customModelID: state.customModelID,
                 hasAccessibility: state.permissions.accessibility,
@@ -287,19 +312,6 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
             }
             .store(in: &cancellables)
 
-        // Opt-in OpenAI Responses API persistent WebSocket mode (off by default; auto-falls back to REST)
-        state.$useOpenAIWebSocket
-            .dropFirst()
-            .removeDuplicates()
-            .receive(on: RunLoop.main)
-            .sink { enabled in
-                OpenAIClient.shared.useWebSocketMode = enabled
-                if !enabled {
-                    OpenAIClient.shared.resetWebSocketSession()
-                }
-            }
-            .store(in: &cancellables)
-
         // C8 + C17b: Live configurable hotkeys & Push-to-Talk trigger
         state.$notchBarHotkey
             .combineLatest(state.$abortHotkey, state.$pushToTalkTrigger)
@@ -436,6 +448,7 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
         hasOpenAIKey: Bool,
         hasCustomKey: Bool,
         hasOpenRouterKey: Bool = false,
+        hasGeminiKey: Bool = false,
         customBaseURL: String,
         customModelID: String,
         hasAccessibility: Bool,
@@ -450,6 +463,7 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
             return CustomOpenAIClient.isLocalEndpoint(endpoint)
         }()
         if providerChoice == .codex { return !codexEnabled || !hasAccessibility || !hasScreenRecording }
+        if providerChoice == .gemini { return !hasGeminiKey || !hasAccessibility || !hasScreenRecording }
         let hasConfiguredProvider = providerChoice == .openRouter
             ? hasOpenRouterKey
             : hasAnthropicKey || hasOpenAIKey || hasCustomKey || hasLocalCustomEndpoint
@@ -538,6 +552,20 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
         return true
     }
 
+    private func applyDockVisibility(_ shown: Bool) {
+        let policy: NSApplication.ActivationPolicy = shown ? .regular : .accessory
+        guard NSApp.activationPolicy() != policy else { return }
+        let panelWasOpen = popover?.isShown == true
+        NSApp.setActivationPolicy(policy)
+        guard panelWasOpen else { return }
+        // Leaving the Dock deactivates the app, which would close the panel under the user's pointer.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            NSApp.activate(ignoringOtherApps: true)
+            self?.showPopover()
+        }
+    }
+
     // MARK: - Direct Menu-Bar Popover (No Intermediate Gray Menu)
 
     private func setupMenuBarAndPopover() {
@@ -583,34 +611,31 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
         refreshMenuBarAppearance()
     }
 
+    private static let outlinedGlyph = MenuBarGlyph.image(filled: false)
+    private static let filledGlyph = MenuBarGlyph.image(filled: true)
+
     private func refreshMenuBarAppearance() {
         guard let button = statusItem?.button else { return }
         let state = AppState.shared
-        let symbolName: String
-        switch state.phase {
-        case .sleeping:
-            if state.activeWatcherSummary != nil {
-                symbolName = "eye.circle.fill"
-            } else if state.micFailureNote != nil {
-                symbolName = "mic.slash.circle.fill"
-            } else if !state.isLiveMode || state.isListeningPausedForLock {
-                symbolName = "waveform.slash"
-            } else {
-                symbolName = state.isSessionAwake ? "waveform.circle.fill" : "waveform.circle"
-            }
-        case .listening: symbolName = "mic.circle.fill"
-        case .thinking: symbolName = "sparkles"
-        case .acting: symbolName = "cursorarrow.click.2"
-        case .confirming: symbolName = "exclamationmark.triangle.fill"
-        case .error: symbolName = "xmark.circle.fill"
+        // The wave for normal use: outlined while the microphone is off, filled while it is in use.
+        // Anything that needs attention keeps its own symbol.
+        let attention: String? = switch state.phase {
+        case .confirming: "exclamationmark.triangle.fill"
+        case .error: "xmark.circle.fill"
+        case .sleeping where state.activeWatcherSummary != nil: "eye.circle.fill"
+        case .sleeping where state.micFailureNote != nil: "mic.slash.circle.fill"
+        default: nil
         }
-        if let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: "Mindsurf") {
-            img.isTemplate = true
-            button.image = img
-            button.imagePosition = .imageLeading
+        if let attention, let symbol = NSImage(systemSymbolName: attention, accessibilityDescription: "Mindsurf") {
+            symbol.isTemplate = true
+            button.image = symbol
+        } else {
+            let idle = state.phase == .sleeping && (!state.isLiveMode || state.isListeningPausedForLock)
+            button.image = idle ? Self.outlinedGlyph : Self.filledGlyph
         }
         // A small arrow marks an available update without the user having to open Settings.
-        button.title = state.availableUpdateTag == nil ? " Mindsurf" : " Mindsurf ↑"
+        button.title = state.availableUpdateTag == nil ? "" : " ↑"
+        button.imagePosition = state.availableUpdateTag == nil ? .imageOnly : .imageLeading
         button.toolTip = Self.menuBarTooltip(
             watcher: state.activeWatcherSummary,
             micFailure: state.micFailureNote,
@@ -949,7 +974,13 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
     }
 
     private func quitApp() {
+        NSApplication.shared.terminate(nil)
+    }
+
+    /// Runs for every way of quitting: the panel, the menus, Cmd+Q and the Dock.
+    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         CodexPlanner.shared.disconnect()
+        SwoopletEngine.shared.stop()
         memTimer?.cancel()
         memTimer = nil
         parakeetUnloadTask?.cancel()
@@ -962,7 +993,6 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
         SmartTurnController.shared.setEnabled(false)
         SpeakerVerifierController.shared.setEnabled(false)
         SpeechEnhancerController.shared.setEnabled(false)
-        OpenAIClient.shared.resetWebSocketSession()
         EarlybirdLocalSTT.shared.unloadFromMemory()
         ParakeetLocalSTT.shared.unloadFromMemory()
         WakeAndSTTManager.shared.setListeningMeterActive(false)
@@ -976,11 +1006,11 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
         if ScreenRecorderEngine.shared.isRecordingOrCountingDown {
             Task { @MainActor in
                 await ScreenRecorderEngine.shared.stopRecording(silent: true)
-                NSApplication.shared.terminate(nil)
+                sender.reply(toApplicationShouldTerminate: true)
             }
-        } else {
-            NSApplication.shared.terminate(nil)
+            return .terminateLater
         }
+        return .terminateNow
     }
 }
 
@@ -992,6 +1022,13 @@ public struct JarvisApp: App {
     public var body: some Scene {
         Settings {
             SettingsView(appState: AppState.shared)
+        }
+        .commands {
+            // With a Dock icon the app has a visible menu bar. Settings opens the usual panel there.
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { PopoverMetricsState.shared.onRequestOpenSettingsPopover?() }
+                    .keyboardShortcut(",")
+            }
         }
     }
 }

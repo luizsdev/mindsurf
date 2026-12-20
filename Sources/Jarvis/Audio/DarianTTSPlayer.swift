@@ -342,10 +342,7 @@ public final class DarianTTSPlayer {
         scheduleUnmute(expectedGen: expectedGen, delayMs: didPlayAudio ? 360 : 0)
     }
 
-    private func startDarianSentence(_ cleaned: String, binaryURL: URL) {
-        generation += 1
-        let gen = generation
-
+    private func acquirePlayerNode() {
         // Prefer WakeAndSTTManager's shared player node when AUVoiceIO AEC is active so echo cancellation
         // receives the exact far-end signal; otherwise stream through a standalone AVAudioEngine (or AVAudioPlayer fallback).
         if let sharedNode = WakeAndSTTManager.shared.sharedTTSPlayerNode {
@@ -360,6 +357,26 @@ public final class DarianTTSPlayer {
             activePlayerNode = nil
             activePlayerIsShared = false
         }
+    }
+
+    /// Plays speech another service generates (24 kHz mono 16-bit PCM) with the same microphone gating as a
+    /// spoken reply. Any `stop()` ends it; chunks that arrive afterwards are dropped.
+    func beginStream() -> Int {
+        stop(unmuteImmediately: false)
+        beginSpeechSession(allowBargeIn: true)
+        isSentenceActive = true
+        acquirePlayerNode()
+        return generation
+    }
+
+    func feedStream(_ pcm: Data, stream: Int) { handleStreamChunk(pcm, expectedGen: stream) }
+
+    func endStream(_ stream: Int) { handleStreamEOF(succeeded: true, expectedGen: stream) }
+
+    private func startDarianSentence(_ cleaned: String, binaryURL: URL) {
+        generation += 1
+        let gen = generation
+        acquirePlayerNode()
 
         let procBox = ActiveProcessBox()
         activeProcessBox = procBox

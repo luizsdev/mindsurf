@@ -237,7 +237,11 @@ public final class CustomOpenAIClient: JarvisLLMClient, @unchecked Sendable {
         let initialReq = try makeStreamingRequest(for: activeCaps)
         var (status, chunkStream) = try await LLMNetworking.streamData(for: initialReq)
         if (status == 400 || status == 422) && (activeCaps.forceToolChoice || activeCaps.includeReasoningEffort || activeCaps.includeThinkingToggle) {
-            _ = await LLMNetworking.collectErrorBody(from: chunkStream, maxBytes: 4096)
+            let refusal = await LLMNetworking.collectErrorBody(from: chunkStream, maxBytes: 4096)
+            // A wrong Gemini key is also a 400. It says nothing about what the endpoint supports.
+            if payload.customBaseURL == Gemini.baseURL, Gemini.isKeyRejection(String(decoding: refusal, as: UTF8.self)) {
+                throw LLMClientError.httpError(401, "Please pass a valid API key")
+            }
             let relaxed = EndpointCapabilities(
                 forceToolChoice: false,
                 includeReasoningEffort: false,
@@ -409,6 +413,7 @@ public final class CustomOpenAIClient: JarvisLLMClient, @unchecked Sendable {
         )
         if streaming {
             body["stream"] = true
+            if payload.customBaseURL == Gemini.baseURL { body["stream_options"] = ["include_usage": true] }
         }
         var req = URLRequest(url: endpointURL)
         req.httpMethod = "POST"
@@ -516,7 +521,13 @@ public final class CustomOpenAIClient: JarvisLLMClient, @unchecked Sendable {
             ],
             "tool_choice": toolChoice
         ]
-        if includeReasoningEffort, let effort = payload.reasoningEffort.customOpenAIValue(isLocal: isLocal) {
+        if payload.customBaseURL == Gemini.baseURL {
+            // Thinking counts as output here, so the plan needs more room.
+            body["max_tokens"] = 8192
+            if includeReasoningEffort {
+                body["reasoning_effort"] = Gemini.effort(payload.reasoningEffort, modelID: payload.modelID)
+            }
+        } else if includeReasoningEffort, let effort = payload.reasoningEffort.customOpenAIValue(isLocal: isLocal) {
             body["reasoning_effort"] = effort
         }
         if includeThinkingToggle && payload.reasoningEffort == .lowest && ModelCoordinateSpace.supportsThinkingToggle(modelID: payload.modelID) {

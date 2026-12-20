@@ -8,42 +8,32 @@ final class AgentCoreCompletionTests: XCTestCase {
     func testOnlyTasksThatChangedSomethingAreChecked() {
         // Answering a question or reading the screen changes nothing: no check.
         XCTAssertEqual(
-            CompletionCheck.mode(planDone: true, expect: "Sent", taskChangedSomething: false, localEnabled: true, modelEnabled: true),
+            CompletionCheck.mode(planDone: true, expect: "Sent", taskChangedSomething: false, localEnabled: true),
             .none
         )
         // A task that ended without `done` (stalled, step limit) is not "finished".
         XCTAssertEqual(
-            CompletionCheck.mode(planDone: false, expect: "Sent", taskChangedSomething: true, localEnabled: true, modelEnabled: true),
+            CompletionCheck.mode(planDone: false, expect: "Sent", taskChangedSomething: true, localEnabled: true),
             .none
         )
     }
 
-    func testLocalMatchIsPreferredAndTheModelCheckIsOptIn() {
+    func testOnlyALocalMatchIsChecked() {
         XCTAssertEqual(
-            CompletionCheck.mode(planDone: true, expect: " Running late ", taskChangedSomething: true, localEnabled: true, modelEnabled: true),
+            CompletionCheck.mode(planDone: true, expect: " Running late ", taskChangedSomething: true, localEnabled: true),
             .local("Running late")
         )
-        // Nothing to look for and the model check off (the default): no check, no extra cost.
+        // Nothing to look for: no check.
         XCTAssertEqual(
-            CompletionCheck.mode(planDone: true, expect: nil, taskChangedSomething: true, localEnabled: true, modelEnabled: false),
+            CompletionCheck.mode(planDone: true, expect: nil, taskChangedSomething: true, localEnabled: true),
             .none
         )
         XCTAssertEqual(
-            CompletionCheck.mode(planDone: true, expect: "  ", taskChangedSomething: true, localEnabled: true, modelEnabled: false),
+            CompletionCheck.mode(planDone: true, expect: "  ", taskChangedSomething: true, localEnabled: true),
             .none
         )
-        // Model check enabled: used only when there is nothing to match locally.
         XCTAssertEqual(
-            CompletionCheck.mode(planDone: true, expect: nil, taskChangedSomething: true, localEnabled: true, modelEnabled: true),
-            .model
-        )
-        // Local check switched off but the model check on.
-        XCTAssertEqual(
-            CompletionCheck.mode(planDone: true, expect: "Sent", taskChangedSomething: true, localEnabled: false, modelEnabled: true),
-            .model
-        )
-        XCTAssertEqual(
-            CompletionCheck.mode(planDone: true, expect: "Sent", taskChangedSomething: true, localEnabled: false, modelEnabled: false),
+            CompletionCheck.mode(planDone: true, expect: "Sent", taskChangedSomething: true, localEnabled: false),
             .none
         )
     }
@@ -64,19 +54,5 @@ final class AgentCoreCompletionTests: XCTestCase {
         XCTAssertEqual(reply, "I could not confirm that worked: I do not see \"Running 10 minutes late\" on screen. Check it, or have me retry.")
         XCTAssertFalse(reply.contains("\u{2014}"))
         XCTAssertFalse(CompletionCheck.retryCommand.isEmpty)
-    }
-
-    func testModelCheckPromptAndVerdict() {
-        let prompt = CompletionCheck.modelCheckPrompt(goal: "message Sarah that I'm late\nmake it friendly")
-        XCTAssertTrue(prompt.hasPrefix("COMPLETION CHECK"))
-        XCTAssertTrue(prompt.contains("USER GOAL: message Sarah that I'm late ; make it friendly"))
-        XCTAssertTrue(prompt.contains("send no actions"))
-        XCTAssertFalse(prompt.contains("USER COMMAND:"), "the check is not a new command")
-
-        XCTAssertTrue(CompletionCheck.modelVerdict(ModelPlanResponse(say: "", actions: [], done: true)).confirmed)
-        XCTAssertTrue(CompletionCheck.modelVerdict(ModelPlanResponse(say: nil, actions: [], done: true)).confirmed)
-        let doubt = CompletionCheck.modelVerdict(ModelPlanResponse(say: "The message is still in the draft box.", actions: [], done: true))
-        XCTAssertFalse(doubt.confirmed)
-        XCTAssertEqual(CompletionCheck.modelUnconfirmedReply(missing: doubt.missing), "That may not have finished: The message is still in the draft box.")
     }
 }

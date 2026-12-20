@@ -838,15 +838,31 @@ public final class InputInjector: @unchecked Sendable {
         }
     }
 
-    public func click(at point: CGPoint, clickCount: Int = 1, rightButton: Bool = false) {
+    @discardableResult
+    public func click(at point: CGPoint, clickCount: Int = 1, rightButton: Bool = false) -> Bool {
+        checkedClick(at: point, clickCount: clickCount, rightButton: rightButton)
+    }
+
+    func checkedClick(at point: CGPoint, clickCount: Int = 1, rightButton: Bool = false,
+                      preserving: Bool = false, expected: AXUIElement? = nil,
+                      approved: AccessibilityEngine.ClickProof? = nil) -> Bool {
+        guard let proof = approved ?? AccessibilityEngine.shared.clickProof(at: point, expected: expected) else { return false }
+        let saved = preserving ? currentMouseLocation() : nil
+        defer { if let saved { warpRestorePhysicalCursor(to: saved) } }
         let downType: CGEventType = rightButton ? .rightMouseDown : .leftMouseDown
         let upType: CGEventType = rightButton ? .rightMouseUp : .leftMouseUp
         let button: CGMouseButton = rightButton ? .right : .left
 
-        glideMouse(to: point, durationMs: 38)
+        if preserving {
+            onCursorGlideFrame?(point)
+            moveMouse(to: point)
+        } else {
+            glideMouse(to: point, durationMs: 38)
+        }
         usleep(6_000)
-
         for n in 1...max(1, clickCount) {
+            guard let current = AccessibilityEngine.shared.clickProof(at: point, expected: expected),
+                  proof.matches(current) else { return false }
             recordSyntheticPoint(point)
             if let down = CGEvent(mouseEventSource: cachedEventSource, mouseType: downType, mouseCursorPosition: point, mouseButton: button),
                let up = CGEvent(mouseEventSource: cachedEventSource, mouseType: upType, mouseCursorPosition: point, mouseButton: button) {
@@ -858,8 +874,10 @@ public final class InputInjector: @unchecked Sendable {
                 usleep(28_000)
                 tagAndPost(up)
                 if n < clickCount { usleep(24_000) }
-            }
+            } else { return false }
         }
+        if preserving { usleep(25_000) }
+        return true
     }
 
     /// Smoothly restores the physical OS pointer via `CGWarpMouseCursorPosition` (suppresses extraneous
@@ -873,31 +891,9 @@ public final class InputInjector: @unchecked Sendable {
     /// Background Mode non-hijacking click: NEVER calls `glideMouse` on the user's physical mouse.
     /// Animates only Jarvis's HUD cursor, fires an instant 28 ms click at `point`, waits 25 ms post-up
     /// so target apps register the click, and smoothly restores the physical pointer via `CGWarpMouseCursorPosition`.
-    public func clickPreservingCursor(at point: CGPoint, clickCount: Int = 1, rightButton: Bool = false) {
-        let savedCursor = currentMouseLocation()
-        let downType: CGEventType = rightButton ? .rightMouseDown : .leftMouseDown
-        let upType: CGEventType = rightButton ? .rightMouseUp : .leftMouseUp
-        let button: CGMouseButton = rightButton ? .right : .left
-
-        onCursorGlideFrame?(point)
-        moveMouse(to: point)
-        usleep(6_000)
-        for n in 1...max(1, clickCount) {
-            recordSyntheticPoint(point)
-            if let down = CGEvent(mouseEventSource: cachedEventSource, mouseType: downType, mouseCursorPosition: point, mouseButton: button),
-               let up = CGEvent(mouseEventSource: cachedEventSource, mouseType: upType, mouseCursorPosition: point, mouseButton: button) {
-                down.flags = []
-                up.flags = []
-                down.setIntegerValueField(.mouseEventClickState, value: Int64(n))
-                up.setIntegerValueField(.mouseEventClickState, value: Int64(n))
-                tagAndPost(down)
-                usleep(28_000)
-                tagAndPost(up)
-                if n < clickCount { usleep(24_000) }
-            }
-        }
-        usleep(25_000)
-        warpRestorePhysicalCursor(to: savedCursor)
+    @discardableResult
+    public func clickPreservingCursor(at point: CGPoint, clickCount: Int = 1, rightButton: Bool = false) -> Bool {
+        checkedClick(at: point, clickCount: clickCount, rightButton: rightButton, preserving: true)
     }
 
     /// Background Mode non-hijacking hover: animates Jarvis's custom HUD cursor and triggers hover at `point`

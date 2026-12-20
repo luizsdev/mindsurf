@@ -15,6 +15,10 @@ public struct VoiceTurnTiming: Codable, Equatable, Sendable {
     public var sttBackend: String?
     /// Whether a valid prestarted local pass was available at commit.
     public var earlyDecode: Bool?
+    /// What answered: a model name, or the local step that needed no model.
+    public var handledBy: String?
+    /// A model that tried first and passed the request on, so its time is not blamed on the one that finished.
+    public var passedBy: String?
     /// Endpoint decided the utterance was over.
     public var commitMs: Int?
     /// Final transcript ready.
@@ -104,6 +108,15 @@ public final class StageTimingRecorder: @unchecked Sendable {
         }
     }
 
+    /// Records what is answering the active turn. The last one wins, so a local step that passes a request on is replaced.
+    public func noteHandler(_ name: String) {
+        state.withLock { $0.active?.handledBy = name }
+    }
+
+    public func notePassed(by name: String) {
+        state.withLock { $0.active?.passedBy = name }
+    }
+
     /// True while a dispatched turn is waiting for its `done` mark.
     public var hasDispatchedTurn: Bool {
         state.withLock { $0.active?.dispatchMs != nil }
@@ -164,6 +177,7 @@ public final class StageTimingRecorder: @unchecked Sendable {
         if let first = t.firstTokenMs { parts.append("first token \(format(first))") }
         if let action = t.firstActionMs { parts.append("first action \(format(action))") }
         parts.append("done \(format(t.doneMs))")
+        if let handler = t.handledBy { parts.append("handled by \(handler)" + (t.passedBy.map { " after \($0)" } ?? "")) }
         return "\(t.source) \(t.wordCount)w: " + parts.joined(separator: ", ")
     }
 
