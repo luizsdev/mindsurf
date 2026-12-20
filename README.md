@@ -11,9 +11,9 @@
     <img src="https://img.shields.io/badge/license-MIT-4b5563?style=flat-square" alt="License MIT" />
   </p>
 
-  <h3><strong>Steer your Mac by voice or text, with local speed and safety at every step.</strong></h3>
+  <h3><strong>An open-source macOS alternative to OpenAI Skydive — possibly the fastest one out there.</strong></h3>
   <p>
-    On-device speech recognition, pre-click control verification, numbered overlays, and an optional local VLM router —<br />
+    ~107 ms local routing with Qwen3-VL 4B, on-device speech recognition, pre-click verification, and numbered overlays —<br />
     with seamless escalation to Claude, OpenAI, Gemini, OpenRouter, or your ChatGPT plan when tasks get complex.
   </p>
 
