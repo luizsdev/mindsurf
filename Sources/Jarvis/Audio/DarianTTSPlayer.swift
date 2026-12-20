@@ -160,7 +160,7 @@ public final class DarianTTSPlayer {
 
     private init() {}
 
-    /// Locate the compiled Darian helper binary inside `Mollus.app/Contents/Helpers/` (plus repo dev path in DEBUG builds).
+    /// Locate the compiled Darian helper binary inside `Mindsurf.app/Contents/Helpers/` (plus repo dev path in DEBUG builds).
     public nonisolated static func helperURL(for voice: DarianVoiceChoice) -> URL? {
         guard let binName = voice.helperBinaryName else { return nil }
         let fm = FileManager.default
@@ -292,7 +292,7 @@ public final class DarianTTSPlayer {
         case .silent:
             pendingSentences.removeAll()
         case .systemVoice:
-            // The system synthesizer plays outside Mollus's audio graph, so echo cancellation has
+            // The system synthesizer plays outside Mindsurf's audio graph, so echo cancellation has
             // no reference signal for it: the mic is always gated while it speaks.
             beginSpeechSession(allowBargeIn: false)
             isSentenceActive = true
@@ -320,8 +320,8 @@ public final class DarianTTSPlayer {
         unmuteTask = nil
         guard !speechSessionActive else { return }
         speechSessionActive = true
-        // C17d: Optional VoiceProcessingIO AEC barge-in (lets the user say "stop" over Mollus),
-        // otherwise hard-mute mic capture so Mollus never hears its own voice.
+        // C17d: Optional VoiceProcessingIO AEC barge-in (lets the user say "stop" over Mindsurf),
+        // otherwise hard-mute mic capture so Mindsurf never hears its own voice.
         if allowBargeIn, AppState.shared.enableTTSBargeIn, WakeAndSTTManager.shared.setTTSBargeInActive(true) {
             usingBargeInAEC = true
         } else {

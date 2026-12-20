@@ -9,7 +9,7 @@ final class AgentCoreReadingTests: XCTestCase {
 
     private func makePDF(pages: [String]) throws -> URL {
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mollus-read-\(UUID().uuidString).pdf")
+            .appendingPathComponent("mindsurf-read-\(UUID().uuidString).pdf")
         var box = CGRect(x: 0, y: 0, width: 612, height: 792)
         let ctx = try XCTUnwrap(CGContext(url as CFURL, mediaBox: &box, nil))
         for text in pages {

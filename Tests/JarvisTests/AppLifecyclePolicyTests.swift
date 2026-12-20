@@ -6,7 +6,7 @@ import FluidAudio
 
 final class AppLifecyclePolicyTests: XCTestCase {
 
-    // MARK: - Esc twice only acts when Mollus is doing something
+    // MARK: - Esc twice only acts when Mindsurf is doing something
 
     func testKeyboardAbortIsIgnoredWhileIdle() {
         XCTAssertFalse(KeyboardAbortPolicy.shouldAct(.init(phase: .sleeping)))
@@ -53,7 +53,7 @@ final class AppLifecyclePolicyTests: XCTestCase {
         XCTAssertFalse(InputInjector.shouldAcceptConfirmHotkey(now: 100, lastSyntheticKeyAt: 0, secondsSinceCardAppeared: 0.1))
         XCTAssertFalse(InputInjector.shouldAcceptConfirmHotkey(now: 100, lastSyntheticKeyAt: 0, secondsSinceCardAppeared: nil))
         XCTAssertTrue(InputInjector.shouldAcceptConfirmHotkey(now: 100, lastSyntheticKeyAt: 0, secondsSinceCardAppeared: 0.5))
-        // A press right after one of Mollus's own key events can never approve.
+        // A press right after one of Mindsurf's own key events can never approve.
         XCTAssertFalse(InputInjector.shouldAcceptConfirmHotkey(now: 100, lastSyntheticKeyAt: 99.8, secondsSinceCardAppeared: 2.0))
         XCTAssertTrue(InputInjector.shouldAcceptConfirmHotkey(now: 100, lastSyntheticKeyAt: 98.0, secondsSinceCardAppeared: 2.0))
     }
@@ -95,16 +95,16 @@ final class AppLifecyclePolicyTests: XCTestCase {
         )
 
         XCTAssertEqual(
-            PermissionRepair.tccutilArguments(kind: .accessibility, bundleID: "app.mollus.mac") ?? [],
-            ["reset", "Accessibility", "app.mollus.mac"]
+            PermissionRepair.tccutilArguments(kind: .accessibility, bundleID: "app.mindsurf.mac") ?? [],
+            ["reset", "Accessibility", "app.mindsurf.mac"]
         )
         XCTAssertEqual(
-            PermissionRepair.tccutilArguments(kind: .screenRecording, bundleID: "app.mollus.mac") ?? [],
-            ["reset", "ScreenCapture", "app.mollus.mac"]
+            PermissionRepair.tccutilArguments(kind: .screenRecording, bundleID: "app.mindsurf.mac") ?? [],
+            ["reset", "ScreenCapture", "app.mindsurf.mac"]
         )
         // Only this app's own, well-formed bundle identifier is ever passed along.
         XCTAssertNil(PermissionRepair.tccutilArguments(kind: .accessibility, bundleID: ""))
-        XCTAssertNil(PermissionRepair.tccutilArguments(kind: .accessibility, bundleID: "mollus"))
+        XCTAssertNil(PermissionRepair.tccutilArguments(kind: .accessibility, bundleID: "mindsurf"))
         XCTAssertNil(PermissionRepair.tccutilArguments(kind: .accessibility, bundleID: "com.x; rm -rf"))
         XCTAssertTrue(PermissionRepair.explanation.contains("minus"))
     }
@@ -162,8 +162,8 @@ final class AppLifecyclePolicyTests: XCTestCase {
             voicePackProgress: "Downloading Parakeet v2: 42% (3 of 8 files)", now: now
         )
         XCTAssertEqual(downloading, "Downloading Parakeet v2: 42% (3 of 8 files)")
-        XCTAssertEqual(JarvisAppDelegate.menuBarAccessibilityLabel(phase: .sleeping, listening: false), "Mollus, listening off")
-        XCTAssertEqual(JarvisAppDelegate.menuBarAccessibilityLabel(phase: .acting, listening: true), "Mollus, working")
+        XCTAssertEqual(JarvisAppDelegate.menuBarAccessibilityLabel(phase: .sleeping, listening: false), "Mindsurf, listening off")
+        XCTAssertEqual(JarvisAppDelegate.menuBarAccessibilityLabel(phase: .acting, listening: true), "Mindsurf, working")
     }
 
     // MARK: - Voice pack download progress
@@ -209,18 +209,18 @@ final class AppLifecyclePolicyTests: XCTestCase {
     }
 
     func testWakePhraseChoice() {
-        let presets = ["mollus", "hey mollus"]
-        XCTAssertEqual(WakePhraseChoice.from(wakeWord: "Mollus", presets: presets), .preset("mollus"))
-        XCTAssertEqual(WakePhraseChoice.from(wakeWord: " hey   Mollus ", presets: presets), .preset("hey mollus"))
+        let presets = ["mindsurf", "hey mindsurf"]
+        XCTAssertEqual(WakePhraseChoice.from(wakeWord: "Mindsurf", presets: presets), .preset("mindsurf"))
+        XCTAssertEqual(WakePhraseChoice.from(wakeWord: " hey   Mindsurf ", presets: presets), .preset("hey mindsurf"))
         XCTAssertEqual(WakePhraseChoice.from(wakeWord: "Athena", presets: presets), .custom)
-        XCTAssertEqual(WakePhraseChoice.displayName(forPreset: "hey mollus"), "Hey Mollus")
+        XCTAssertEqual(WakePhraseChoice.displayName(forPreset: "hey mindsurf"), "Hey Mindsurf")
     }
 
     func testThingsToTryAndPlaceholders() {
         XCTAssertGreaterThanOrEqual(ThingsToTry.examples.count, 5)
         XCTAssertTrue(ThingsToTry.howToStop.contains("Esc twice"))
         XCTAssertTrue(ThingsToTry.howToStop.contains("stop"))
-        XCTAssertEqual(ThingsToTry.placeholder(forIndex: 0), "Ask Mollus anything…")
+        XCTAssertEqual(ThingsToTry.placeholder(forIndex: 0), "Ask Mindsurf anything…")
         XCTAssertEqual(
             ThingsToTry.placeholder(forIndex: ThingsToTry.commandBarPlaceholders.count),
             ThingsToTry.placeholder(forIndex: 0),
@@ -279,7 +279,7 @@ final class AppLifecyclePolicyTests: XCTestCase {
         XCTAssertFalse(ShortAnswerWindow.replyInvitesAnswer("Compare http://a.example?x=1 and https://b.example?y=2."))
         XCTAssertTrue(ShortAnswerWindow.replyInvitesAnswer("Which one should I open?"))
         XCTAssertTrue(ShortAnswerWindow.replyInvitesAnswer("Did you mean https://example.com/watch?v=1?"))
-        XCTAssertTrue(ShortAnswerWindow.replyInvitesAnswer("Found https://example.com/?q=mollus. Should I open it?"))
+        XCTAssertTrue(ShortAnswerWindow.replyInvitesAnswer("Found https://example.com/?q=mindsurf. Should I open it?"))
     }
 
     func testOpenRouterReadinessAndSetupChecks() {

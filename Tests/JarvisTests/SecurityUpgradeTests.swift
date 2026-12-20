@@ -102,8 +102,8 @@ final class SecurityUpgradeTests: XCTestCase {
             "com.apple.SecurityAgent",
             "com.apple.keychainaccess",
             "Keychain Access",
-            "Mollus",
-            "app.mollus.mac"
+            "Mindsurf",
+            "app.mindsurf.mac"
         ] {
             let risk = SafetyGate.evaluateRisk(
                 for: makeStep(op: "open_app", target: target),
@@ -315,7 +315,7 @@ final class SecurityUpgradeTests: XCTestCase {
 
     func testExpandedCDPEvalAndAppleScriptChecks() {
         XCTAssertEqual(
-            SafetyGate.evaluateRisk(for: makeStep(op: "cdp_eval", script: "defaults write app.mollus.mac foo bar"))?.hardBlocked,
+            SafetyGate.evaluateRisk(for: makeStep(op: "cdp_eval", script: "defaults write app.mindsurf.mac foo bar"))?.hardBlocked,
             true
         )
         XCTAssertNotNil(
@@ -372,7 +372,7 @@ final class SecurityUpgradeTests: XCTestCase {
         XCTAssertEqual(JarvisMCPServer.clampedScrollDelta(NSNumber(value: 12), default: 0), 12)
         XCTAssertEqual(JarvisMCPServer.clampedScrollDelta(NSNumber(value: -4), default: 0), -4)
 
-        // mollus_open_url rejects loopback, metadata, LAN, userinfo, and percent-encoded secrets.
+        // mindsurf_open_url rejects loopback, metadata, LAN, userinfo, and percent-encoded secrets.
         for blockedURL in [
             "http://127.0.0.1:8080",
             "http://169.254.169.254/latest/meta-data/",
@@ -382,31 +382,31 @@ final class SecurityUpgradeTests: XCTestCase {
         ] {
             let res = try await callMCPTool(
                 id: 100,
-                name: "mollus_open_url",
+                name: "mindsurf_open_url",
                 argumentsJSON: #"{"url":"\#(blockedURL)"}"#
             )
-            XCTAssertTrue(res.isError, "Expected mollus_open_url to reject \(blockedURL)")
+            XCTAssertTrue(res.isError, "Expected mindsurf_open_url to reject \(blockedURL)")
         }
 
-        // mollus_web_search and mollus_fetch_url reject percent-encoded secrets.
+        // mindsurf_web_search and mindsurf_fetch_url reject percent-encoded secrets.
         let searchRes = try await callMCPTool(
             id: 101,
-            name: "mollus_web_search",
+            name: "mindsurf_web_search",
             argumentsJSON: #"{"query":"sk%2Dant%2Dapi03%2Dabcdefghijklmnop123456"}"#
         )
         XCTAssertTrue(searchRes.isError)
 
         let fetchRes = try await callMCPTool(
             id: 102,
-            name: "mollus_fetch_url",
+            name: "mindsurf_fetch_url",
             argumentsJSON: #"{"url":"https://example.com/?k=sk%252Dant%252Dapi03%252Dabcdefghijklmnop123456"}"#
         )
         XCTAssertTrue(fetchRes.isError)
 
-        // mollus_click rejects unknown/stale ax_id.
+        // mindsurf_click rejects unknown/stale ax_id.
         let staleClick = try await callMCPTool(
             id: 103,
-            name: "mollus_click",
+            name: "mindsurf_click",
             argumentsJSON: #"{"ax_id":987654}"#
         )
         XCTAssertTrue(staleClick.isError)

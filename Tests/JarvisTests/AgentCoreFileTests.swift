@@ -9,7 +9,7 @@ final class AgentCoreFileTests: XCTestCase {
     private var tempDir: URL!
 
     override func setUpWithError() throws {
-        tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("mollus-files-\(UUID().uuidString)")
+        tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("mindsurf-files-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
     }
 
@@ -109,9 +109,9 @@ final class AgentCoreFileTests: XCTestCase {
             "\(home)/Library/Keychains/login.keychain-db",
             "\(home)/project/.env",
             "\(home)/project/.env.production",
-            "\(home)/Library/Application Support/Mollus/settings.json",
-            "\(home)/Library/Application Support/Mollus/memory.md",
-            "\(home)/Library/Application Support/Mollus/shortcuts.json",
+            "\(home)/Library/Application Support/Mindsurf/settings.json",
+            "\(home)/Library/Application Support/Mindsurf/memory.md",
+            "\(home)/Library/Application Support/Mindsurf/shortcuts.json",
             "\(home)/Library/Application Support/Google/Chrome/Default/Login Data",
             "\(home)/Library/Application Support/Arc/User Data/Default/Cookies",
             "\(home)/Library/Application Support/Microsoft Edge/Default/Login Data",

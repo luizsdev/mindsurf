@@ -22,12 +22,12 @@ public struct AudioInputDeviceInfo: Equatable, Identifiable, Sendable {
     }
 }
 
-/// Input-device discovery and the "which mic should Mollus listen on" decision.
+/// Input-device discovery and the "which mic should Mindsurf listen on" decision.
 ///
-/// By default Mollus follows the macOS default input. Two opt-in overrides exist: a specific
+/// By default Mindsurf follows the macOS default input. Two opt-in overrides exist: a specific
 /// device picked in Settings, and "prefer the built-in mic while Bluetooth headphones are the
 /// output". The second one matters because an always-open mic on AirPods forces them into the
-/// hands-free (call-quality) profile for as long as Mollus listens.
+/// hands-free (call-quality) profile for as long as Mindsurf listens.
 public enum AudioInputDevices {
 
     /// What the capture engine should do about its input device.
@@ -163,7 +163,7 @@ public enum AudioInputDevices {
             guard let uid = stringProperty(id, selector: kAudioDevicePropertyDeviceUID), !uid.isEmpty else { continue }
             let name = stringProperty(id, selector: kAudioObjectPropertyName) ?? "Microphone"
             let transport = transportType(id)
-            // Aggregate and virtual devices (including Mollus's own echo-cancellation tap) are not microphones.
+            // Aggregate and virtual devices (including Mindsurf's own echo-cancellation tap) are not microphones.
             if transport == kAudioDeviceTransportTypeAggregate || transport == kAudioDeviceTransportTypeVirtual {
                 continue
             }

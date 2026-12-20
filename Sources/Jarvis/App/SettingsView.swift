@@ -7,7 +7,7 @@ import SwiftUI
 
 /// Shared by the popover and the setup wizard. The square shell has its
 /// own palette. The primary action always uses dark text over mint.
-enum MollusPanel {
+enum MindsurfPanel {
     static let mint = Color(red: 0.50, green: 0.92, blue: 0.72)
     static let graphite = Color(red: 0.123, green: 0.123, blue: 0.134)
     static let ink = Color(red: 0.10, green: 0.077, blue: 0.073)
@@ -48,15 +48,15 @@ struct PushToTalkKeyMenu: View {
 }
 
 private extension View {
-    func mollusPanelSurface() -> some View {
-        let shape = RoundedRectangle(cornerRadius: MollusPanel.radius, style: .continuous)
+    func mindsurfPanelSurface() -> some View {
+        let shape = RoundedRectangle(cornerRadius: MindsurfPanel.radius, style: .continuous)
         return background(Color.primary.opacity(0.045), in: shape)
             .overlay(shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.8))
     }
 }
 
 @MainActor
-enum MollusAccess {
+enum MindsurfAccess {
     /// Refreshing permission state must never start a recording. Only the
     /// Live button, push-to-talk key or explicit enrollment may do that.
     static func refresh(_ state: AppState) {
@@ -218,7 +218,7 @@ public struct SettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if PopoverMetricsState.shared.isVisible || showPermissions { refreshPermissions() }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .mollusSettingsPopoverClosed)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .mindsurfSettingsPopoverClosed)) { _ in
             showPermissions = false
             cancelPendingKeyVerification()
             openAIInput = ""
@@ -279,7 +279,7 @@ public struct SettingsView: View {
                         .foregroundStyle(Color.primary.opacity(selected ? 1 : 0.70))
                         .frame(maxWidth: .infinity)
                         .frame(height: 30)
-                        .background(MollusPanel.mint.opacity(selected ? (colorScheme == .dark ? 0.25 : 0.45) : 0),
+                        .background(MindsurfPanel.mint.opacity(selected ? (colorScheme == .dark ? 0.25 : 0.45) : 0),
                                     in: RoundedRectangle(cornerRadius: 13, style: .continuous))
                         .contentShape(Rectangle())
                 }
@@ -328,9 +328,9 @@ public struct SettingsView: View {
 
     private var headerRow: some View {
         HStack(spacing: 12) {
-            MollusCloud(size: 46)
+            MindsurfCloud(size: 46)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Mollus")
+                Text("Mindsurf")
                     .font(.system(size: 22, weight: .semibold))
                     .tracking(-0.25)
                 Text(micStatus)
@@ -351,7 +351,7 @@ public struct SettingsView: View {
                 Button("New session") { JarvisOrchestrator.shared.clearSession(showConfirmation: true) }
                 if let onRerunSetup { Button("Run setup again", action: onRerunSetup) }
                 Divider()
-                Button("Quit Mollus") {
+                Button("Quit Mindsurf") {
                     if let onQuit { onQuit() }
                     else {
                         WakeAndSTTManager.shared.stopListening()
@@ -370,7 +370,7 @@ public struct SettingsView: View {
             .menuIndicator(.hidden)
             .menuStyle(.borderlessButton)
             .fixedSize()
-            .accessibilityLabel("Mollus menu")
+            .accessibilityLabel("Mindsurf menu")
             .help("Command bar, new session, setup and quit")
         }
     }
@@ -395,12 +395,12 @@ public struct SettingsView: View {
         VStack(spacing: 7) {
             liveControls
                 .padding(.horizontal, 13)
-                .mollusPanelSurface()
+                .mindsurfPanelSurface()
             HStack(spacing: 13) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Push to talk").font(.system(size: 15, weight: .medium))
                     if appState.pushToTalkTrigger != .off && !appState.permissions.inputMonitoring {
-                        Button("Allow shortcuts") { MollusAccess.request(.shortcuts, for: appState) }
+                        Button("Allow shortcuts") { MindsurfAccess.request(.shortcuts, for: appState) }
                             .buttonStyle(.plain)
                             .font(.system(size: 12))
                             .foregroundStyle(accent)
@@ -414,7 +414,7 @@ public struct SettingsView: View {
             .padding(.leading, 15)
             .padding(.trailing, 8)
             .frame(minHeight: 45)
-            .mollusPanelSurface()
+            .mindsurfPanelSurface()
         }
     }
 
@@ -439,16 +439,16 @@ public struct SettingsView: View {
             }
             Spacer(minLength: 5)
             Button {
-                if needsMic { MollusAccess.request(.microphone, for: appState) }
-                else if needsSpeech { MollusAccess.request(.speech, for: appState) }
+                if needsMic { MindsurfAccess.request(.microphone, for: appState) }
+                else if needsSpeech { MindsurfAccess.request(.speech, for: appState) }
                 else { WakeAndSTTManager.shared.toggleLiveMode() }
             } label: {
                 Text(live ? "End Live" : (needsMic ? "Allow mic" : (needsSpeech ? "Allow speech" : "Start Live")))
                     .font(.system(size: 13, weight: .semibold))
                     .padding(.horizontal, 16)
                     .frame(height: 35)
-                    .foregroundStyle(MollusPanel.ink)
-                    .background(MollusPanel.mint, in: Capsule())
+                    .foregroundStyle(MindsurfPanel.ink)
+                    .background(MindsurfPanel.mint, in: Capsule())
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
@@ -474,9 +474,9 @@ public struct SettingsView: View {
             Button(action: runManual) {
                 Image(systemName: "arrow.right")
                     .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(blank ? Color.primary.opacity(0.66) : MollusPanel.ink)
+                    .foregroundStyle(blank ? Color.primary.opacity(0.66) : MindsurfPanel.ink)
                     .frame(width: 32, height: 32)
-                    .background(blank ? Color.primary.opacity(0.11) : MollusPanel.mint, in: Circle())
+                    .background(blank ? Color.primary.opacity(0.11) : MindsurfPanel.mint, in: Circle())
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -497,20 +497,20 @@ public struct SettingsView: View {
         NSApp.keyWindow?.makeFirstResponder(nil)
     }
 
-    /// Says why Mollus cannot hear right now, instead of leaving it to a log line.
+    /// Says why Mindsurf cannot hear right now, instead of leaving it to a log line.
     @ViewBuilder
     private var listeningStatusBanner: some View {
         if let micNote = appState.micFailureNote {
             let micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
             if micStatus == .denied || micStatus == .restricted {
-                noticeBanner(icon: "mic.slash.fill", tint: .orange, text: "Mollus can't hear you. \(micNote)", buttonTitle: "Open Settings") {
+                noticeBanner(icon: "mic.slash.fill", tint: .orange, text: "Mindsurf can't hear you. \(micNote)", buttonTitle: "Open Settings") {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
                         NSWorkspace.shared.open(url)
                     }
                     refreshPermissions()
                 }
             } else {
-                noticeBanner(icon: "mic.slash.fill", tint: .orange, text: "Mollus can't hear you. \(micNote)", buttonTitle: "Retry") {
+                noticeBanner(icon: "mic.slash.fill", tint: .orange, text: "Mindsurf can't hear you. \(micNote)", buttonTitle: "Retry") {
                     WakeAndSTTManager.shared.retryMicrophone()
                 }
             }
@@ -564,7 +564,7 @@ public struct SettingsView: View {
         )
     }
 
-    /// After an update, macOS can keep showing Mollus as allowed while the permission no longer
+    /// After an update, macOS can keep showing Mindsurf as allowed while the permission no longer
     /// applies to the new copy. This card explains the remove-and-re-add step and offers to do the
     /// removal.
     @ViewBuilder
@@ -592,11 +592,11 @@ public struct SettingsView: View {
                         Text(kind.title)
                             .font(.caption.weight(.medium))
                         Spacer()
-                        Button("Reset Mollus's Entry") {
+                        Button("Reset Mindsurf's Entry") {
                             repairPermission(kind)
                         }
                         .controlSize(.mini)
-                        .help("Removes Mollus's old entry so macOS asks again, then opens the \(kind.title) list")
+                        .help("Removes Mindsurf's old entry so macOS asks again, then opens the \(kind.title) list")
                         Button("Open Settings") {
                             if let url = URL(string: kind.settingsURL) {
                                 NSWorkspace.shared.open(url)
@@ -634,8 +634,8 @@ public struct SettingsView: View {
             NSWorkspace.shared.open(url)
         }
         permissionRepairNote = cleared
-            ? "Old entry removed. Turn Mollus on in the \(kind.title) list. Screen Recording also needs Mollus to be quit and reopened."
-            : "Could not remove the old entry automatically. In the \(kind.title) list, select Mollus, click the minus button, then add it again."
+            ? "Old entry removed. Turn Mindsurf on in the \(kind.title) list. Screen Recording also needs Mindsurf to be quit and reopened."
+            : "Could not remove the old entry automatically. In the \(kind.title) list, select Mindsurf, click the minus button, then add it again."
         refreshPermissions()
     }
 
@@ -695,7 +695,7 @@ public struct SettingsView: View {
             if showThingsToTry { examples }
         }
         .padding(.horizontal, 14)
-        .mollusPanelSurface()
+        .mindsurfPanelSurface()
         .animation(reduceMotion ? nil : .smooth(duration: 0.19), value: showPermissions)
         .animation(reduceMotion ? nil : .smooth(duration: 0.19), value: showThingsToTry)
     }
@@ -717,7 +717,7 @@ public struct SettingsView: View {
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, 6)
-            .frame(minHeight: MollusPanel.rowHeight)
+            .frame(minHeight: MindsurfPanel.rowHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -736,7 +736,7 @@ public struct SettingsView: View {
         }.padding(.bottom, 12)
     }
 
-    private func permissionRow(_ kind: MollusAccess.Permission, _ title: String, _ detail: String, _ granted: Bool) -> some View {
+    private func permissionRow(_ kind: MindsurfAccess.Permission, _ title: String, _ detail: String, _ granted: Bool) -> some View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: 13, weight: .medium))
@@ -749,7 +749,7 @@ public struct SettingsView: View {
                     .foregroundStyle(Color.green)
                     .accessibilityLabel("\(title) allowed")
             } else {
-                Button("Allow") { MollusAccess.request(kind, for: appState) }
+                Button("Allow") { MindsurfAccess.request(kind, for: appState) }
                     .controlSize(.small)
                     .accessibilityLabel("Allow \(title)")
             }
@@ -784,7 +784,7 @@ public struct SettingsView: View {
                 }
                 .controlSize(.small)
                 .disabled(appState.phase != .sleeping || appState.pendingConfirmation != nil)
-                .help("See Mollus in action without sending a request")
+                .help("See Mindsurf in action without sending a request")
             }
             ForEach(ThingsToTry.examples) { example in
                 Button {
@@ -804,10 +804,10 @@ public struct SettingsView: View {
             }
             Divider()
             Text(ThingsToTry.howToStop).font(.caption).fixedSize(horizontal: false, vertical: true)
-            Text("Move the mouse while Mollus is clicking to take control back.")
+            Text("Move the mouse while Mindsurf is clicking to take control back.")
                 .font(.caption).foregroundStyle(.secondary)
             Divider()
-            Text("Personalize Mollus").font(.system(size: 13, weight: .medium))
+            Text("Personalize Mindsurf").font(.system(size: 13, weight: .medium))
             Text("Instructions and voice shortcuts are stored in text files on this Mac.")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
@@ -1336,7 +1336,7 @@ public struct SettingsView: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
-                Text("Mollus already works with the lighter built-in engine and switches over when this finishes.")
+                Text("Mindsurf already works with the lighter built-in engine and switches over when this finishes.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1438,7 +1438,7 @@ public struct SettingsView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else if appState.voiceReplyChoice != .off && DarianTTSPlayer.helperURL(for: appState.voiceReplyChoice) == nil {
-                Text("The \(appState.voiceReplyChoice.displayName) voice is not bundled in this build, so Mollus speaks with the macOS system voice.")
+                Text("The \(appState.voiceReplyChoice.displayName) voice is not bundled in this build, so Mindsurf speaks with the macOS system voice.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1830,7 +1830,7 @@ public struct SettingsView: View {
                                     appState.customModelID = model
                                     endpointStatusNote = "Selected model: \(model)"
                                 }
-                                .help("Mollus sends screenshots, so pick a vision model (for example Qwen-VL, GLM-4V or Pixtral).")
+                                .help("Mindsurf sends screenshots, so pick a vision model (for example Qwen-VL, GLM-4V or Pixtral).")
                                 .font(.caption2.weight(.medium))
                                 .buttonStyle(.bordered)
                                 .controlSize(.mini)
@@ -2162,7 +2162,7 @@ public struct SettingsView: View {
             Toggle(isOn: $appState.preferBuiltInMicWithBluetooth) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Use Built-in Mic with Bluetooth Headphones")
-                    Text("Keeps AirPods in high-quality playback instead of call mode while Mollus listens. Leave off if you use Mollus away from the Mac or with the lid closed.")
+                    Text("Keeps AirPods in high-quality playback instead of call mode while Mindsurf listens. Leave off if you use Mindsurf away from the Mac or with the lid closed.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -2262,13 +2262,13 @@ public struct SettingsView: View {
                     launchAtLoginNote = ""
                 } catch {
                     launchAtLogin = (SMAppService.mainApp.status == .enabled)
-                    launchAtLoginNote = "Requires running Mollus.app (approve in System Settings -> Login Items)"
+                    launchAtLoginNote = "Requires running Mindsurf.app (approve in System Settings -> Login Items)"
                 }
             }
         )) {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Launch at Login")
-                Text(launchAtLoginNote.isEmpty ? "Start Mollus automatically when you sign in to macOS" : launchAtLoginNote)
+                Text(launchAtLoginNote.isEmpty ? "Start Mindsurf automatically when you sign in to macOS" : launchAtLoginNote)
                     .font(.caption2)
                     .foregroundStyle(launchAtLoginNote.isEmpty ? Color.secondary : Color.orange)
             }
@@ -2392,9 +2392,9 @@ public struct SettingsView: View {
 
         HStack {
             VStack(alignment: .leading, spacing: 1) {
-                Text("MCP Server (`Mollus --mcp`)")
+                Text("MCP Server (`Mindsurf --mcp`)")
                     .font(.subheadline)
-                Text("Drive Mollus safely from Claude Code, Cursor, or Codex")
+                Text("Drive Mindsurf safely from Claude Code, Cursor, or Codex")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -2647,7 +2647,7 @@ public struct SettingsView: View {
     /// LM Studio, MLX servers and oMLX. Probes the Base URL the user set; with none set (or the
     /// untouched OpenRouter default) it looks for Ollama on localhost:11434, as "Detect Ollama" did.
     /// The saved Custom key follows the chat client's rule (`shouldAttachBearerKey`) and is never
-    /// sent to the Ollama fallback, a server the user did not point Mollus at.
+    /// sent to the Ollama fallback, a server the user did not point Mindsurf at.
     private func detectEndpointModels() {
         guard !isDetectingModels else { return }
         isDetectingModels = true
@@ -2700,7 +2700,7 @@ public struct SettingsView: View {
                 if let first = ids.first {
                     let currentModel = appState.customModelID.trimmingCharacters(in: .whitespacesAndNewlines)
                     if target.isFallback {
-                        // "Detect Ollama" found one: point Mollus at it, so URL and model match.
+                        // "Detect Ollama" found one: point Mindsurf at it, so URL and model match.
                         appState.customBaseURL = probeBase
                         if !ids.contains(currentModel) { appState.customModelID = first }
                     } else if currentModel.isEmpty {
@@ -2735,7 +2735,7 @@ public struct SettingsView: View {
     }
 
     private func refreshPermissions() {
-        MollusAccess.refresh(appState)
+        MindsurfAccess.refresh(appState)
         appState.refreshMemoryUsage()
     }
 }

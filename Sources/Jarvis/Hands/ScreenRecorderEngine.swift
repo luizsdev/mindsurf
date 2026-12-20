@@ -113,7 +113,7 @@ private final class RecorderWriterSession: @unchecked Sendable {
 }
 
 /// Native `SCStream` + `AVAssetWriter` H.264 `.mp4` screen recorder with optional 1–60s countdown.
-/// Saves directly to `~/Desktop/Mollus-Recording-yyyyMMdd-HHmmss.mp4` at $0 LLM cost.
+/// Saves directly to `~/Desktop/Mindsurf-Recording-yyyyMMdd-HHmmss.mp4` at $0 LLM cost.
 @MainActor
 public final class ScreenRecorderEngine {
     public static let shared = ScreenRecorderEngine()
@@ -224,7 +224,7 @@ public final class ScreenRecorderEngine {
     public func startRecording(countdownSeconds: Int) {
         let clampedCountdown = max(0, min(60, countdownSeconds))
         guard ScreenVisionEngine.shared.hasScreenRecordingPermission() else {
-            AppState.shared.showReply("Grant Screen Recording permission from the Mollus menu to record your screen.", autoHideAfter: 4.5)
+            AppState.shared.showReply("Grant Screen Recording permission from the Mindsurf menu to record your screen.", autoHideAfter: 4.5)
             return
         }
 
@@ -357,7 +357,7 @@ public final class ScreenRecorderEngine {
 
             let desktopURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
             let stamp = Self.filenameDateFormatter.string(from: Date())
-            let outputURL = desktopURL.appendingPathComponent("Mollus-Recording-\(stamp).mp4")
+            let outputURL = desktopURL.appendingPathComponent("Mindsurf-Recording-\(stamp).mp4")
 
             let writer = try RecorderWriterSession(outputURL: outputURL, width: targetWidth, height: targetHeight)
             let output = ScreenRecorderStreamOutput(

@@ -3,8 +3,8 @@ import Combine
 import SwiftUI
 
 public extension Notification.Name {
-    static let mollusSettingsPopoverClosed = Notification.Name("app.mollus.mac.settingsPopoverClosed")
-    static let mollusOpenSettingsPopover = Notification.Name("app.mollus.mac.openSettingsPopover")
+    static let mindsurfSettingsPopoverClosed = Notification.Name("app.mindsurf.mac.settingsPopoverClosed")
+    static let mindsurfOpenSettingsPopover = Notification.Name("app.mindsurf.mac.openSettingsPopover")
 }
 
 @MainActor
@@ -205,7 +205,7 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
 
         installLockAndPowerObservers()
 
-        NotificationCenter.default.publisher(for: .mollusOpenSettingsPopover)
+        NotificationCenter.default.publisher(for: .mindsurfOpenSettingsPopover)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 self?.openSettingsFromExternal()
@@ -376,7 +376,7 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
 
         // macOS window restoration re-opens the SwiftUI `Settings` scene window at launch whenever
         // the app was last terminated with it visible (the saved state is keyed by bundle ID, so it
-        // survives rebuilds and reinstalls, and force-quits preserve it indefinitely). Mollus's
+        // survives rebuilds and reinstalls, and force-quits preserve it indefinitely). Mindsurf's
         // settings window is on-demand only (⌘, / quick menu), so dismiss any restored instance —
         // restoration can complete slightly after didFinishLaunching, hence the second sweep.
         Task { @MainActor [weak self] in
@@ -460,13 +460,13 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
         memTimer?.cancel()
         memTimer = nil
         PopoverMetricsState.shared.setPopoverVisible(false, cgFrame: nil)
-        NotificationCenter.default.post(name: .mollusSettingsPopoverClosed, object: nil)
+        NotificationCenter.default.post(name: .mindsurfSettingsPopoverClosed, object: nil)
     }
 
     private nonisolated static func wireHardwareCallbacks() {
         InputInjector.shared.onDoubleEscapeAbort = {
             Task { @MainActor in
-                // Esc twice in another app must do nothing while Mollus is idle (no chime, no hidden undo chip).
+                // Esc twice in another app must do nothing while Mindsurf is idle (no chime, no hidden undo chip).
                 let state = AppState.shared
                 let activity = KeyboardAbortPolicy.Activity(
                     phase: state.phase,
@@ -491,7 +491,7 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
                     return
                 }
                 // Same 300 ms reading delay as the Confirm button, and never right after one of
-                // Mollus's own key events.
+                // Mindsurf's own key events.
                 let shownFor = SafetyGate.shared.confirmationStartedAt.map { Date().timeIntervalSince($0) }
                 guard InputInjector.shouldAcceptConfirmHotkey(
                     now: CFAbsoluteTimeGetCurrent(),
@@ -604,13 +604,13 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
         case .confirming: symbolName = "exclamationmark.triangle.fill"
         case .error: symbolName = "xmark.circle.fill"
         }
-        if let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: "Mollus") {
+        if let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: "Mindsurf") {
             img.isTemplate = true
             button.image = img
             button.imagePosition = .imageLeading
         }
         // A small arrow marks an available update without the user having to open Settings.
-        button.title = state.availableUpdateTag == nil ? " Mollus" : " Mollus ↑"
+        button.title = state.availableUpdateTag == nil ? " Mindsurf" : " Mindsurf ↑"
         button.toolTip = Self.menuBarTooltip(
             watcher: state.activeWatcherSummary,
             micFailure: state.micFailureNote,
@@ -667,12 +667,12 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
 
     public nonisolated static func menuBarAccessibilityLabel(phase: JarvisPhase, listening: Bool) -> String {
         switch phase {
-        case .sleeping: return listening ? "Mollus, ready" : "Mollus, listening off"
-        case .listening: return "Mollus, listening"
-        case .thinking: return "Mollus, thinking"
-        case .acting: return "Mollus, working"
-        case .confirming: return "Mollus, waiting for confirmation"
-        case .error: return "Mollus, problem"
+        case .sleeping: return listening ? "Mindsurf, ready" : "Mindsurf, listening off"
+        case .listening: return "Mindsurf, listening"
+        case .thinking: return "Mindsurf, thinking"
+        case .acting: return "Mindsurf, working"
+        case .confirming: return "Mindsurf, waiting for confirmation"
+        case .error: return "Mindsurf, problem"
         }
     }
 
@@ -702,7 +702,7 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
     // MARK: - Lock, display sleep and power
 
     /// Pauses wake listening while the Mac is locked or the display is asleep (nobody can see what
-    /// Mollus would do), and eases off when the system asks apps to save power.
+    /// Mindsurf would do), and eases off when the system asks apps to save power.
     private func installLockAndPowerObservers() {
         guard lockObservers.isEmpty else { return }
         let distributed = DistributedNotificationCenter.default()
@@ -894,7 +894,7 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
         settingsItem.target = self
         menu.addItem(settingsItem)
 
-        let quitItem = NSMenuItem(title: "Quit Mollus", action: #selector(menuQuit), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: "Quit Mindsurf", action: #selector(menuQuit), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
 

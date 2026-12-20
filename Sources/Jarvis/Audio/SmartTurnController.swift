@@ -9,7 +9,7 @@ import os
 /// - Takes the last 8 seconds (128,000 samples) of 16 kHz mono Float32 PCM (front zero-padded, most recent audio last);
 ///   the model embeds waveform normalization and the 80-mel Whisper front-end internally.
 /// - Returns `probability` in `0...1` indicating whether the user finished speaking (`>= 0.5` = complete).
-/// - Fails open (`nil`) whenever disabled, uncached, or loading, falling back seamlessly to Mollus's silence timers.
+/// - Fails open (`nil`) whenever disabled, uncached, or loading, falling back seamlessly to Mindsurf's silence timers.
 public final class SmartTurnController: @unchecked Sendable {
     public static let shared = SmartTurnController()
 
@@ -68,7 +68,7 @@ public final class SmartTurnController: @unchecked Sendable {
             return nil
         }
         return appSupport
-            .appendingPathComponent("Mollus", isDirectory: true)
+            .appendingPathComponent("Mindsurf", isDirectory: true)
             .appendingPathComponent("Models", isDirectory: true)
             .appendingPathComponent("SmartTurn-v3.2", isDirectory: true)
             .appendingPathComponent("smart_turn.mlmodelc", isDirectory: true)

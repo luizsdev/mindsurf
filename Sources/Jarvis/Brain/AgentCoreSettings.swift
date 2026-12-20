@@ -16,14 +16,14 @@ public extension AppState {
 
     /// Whether the model may run `shell` and `applescript` actions at all (each still asks first unless it is a
     /// read-only command in an untainted session). Separate from "Instant App & Tab Shortcuts", which only
-    /// controls Mollus's own tab-reuse scripts. Until it is set, it follows that older toggle.
+    /// controls Mindsurf's own tab-reuse scripts. Until it is set, it follows that older toggle.
     var allowShellCommands: Bool {
         get { agentCoreBool("jarvis.allowShellCommands", default: enableShellAndAppleScript) }
         set { setAgentCoreBool(newValue, key: "jarvis.allowShellCommands") }
     }
 
     /// Show a 3-second countdown (with the text and where it is going) before Return, Cmd+Return or a Send
-    /// button delivers a message Mollus typed in a chat or mail app. Default ON.
+    /// button delivers a message Mindsurf typed in a chat or mail app. Default ON.
     var confirmSends: Bool {
         get { agentCoreBool("jarvis.confirmSends", default: true) }
         set { setAgentCoreBool(newValue, key: "jarvis.confirmSends") }
@@ -118,7 +118,7 @@ public struct AgentCoreSettingsRows: View {
     public var body: some View {
         row(
             "Terminal & AppleScript Commands",
-            "Lets Mollus run shell and AppleScript steps (each one still asks first)",
+            "Lets Mindsurf run shell and AppleScript steps (each one still asks first)",
             isOn: $appState.allowShellCommands
         )
         row(

@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import JarvisCore
 
-/// Done is shown first; a finished task is then checked once and Mollus only speaks up if it did not work.
+/// Done is shown first; a finished task is then checked once and Mindsurf only speaks up if it did not work.
 final class AgentCoreCompletionTests: XCTestCase {
 
     func testOnlyTasksThatChangedSomethingAreChecked() {

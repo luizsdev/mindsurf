@@ -2,9 +2,9 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APP_NAME="Mollus"
-SWIFT_EXEC_NAME="Mollus"
-OUTPUT_DIR="${MOLLUS_OUTPUT_DIR:-$ROOT_DIR/build/0.1.5}"
+APP_NAME="Mindsurf"
+SWIFT_EXEC_NAME="Mindsurf"
+OUTPUT_DIR="${MINDSURF_OUTPUT_DIR:-$ROOT_DIR/build/0.1.5}"
 mkdir -p "$OUTPUT_DIR"
 APP_DIR="$OUTPUT_DIR/$APP_NAME.app"
 if [[ -e "$APP_DIR" ]]; then
@@ -15,17 +15,17 @@ CONTENTS_DIR="${APP_DIR}/Contents"
 MACOS_DIR="${CONTENTS_DIR}/MacOS"
 ENTITLEMENTS_PATH="${ROOT_DIR}/Resources/Jarvis.entitlements"
 
-RAW_VERSION="${1:-${MOLLUS_VERSION:-}}"
+RAW_VERSION="${1:-${MINDSURF_VERSION:-}}"
 if [[ -z "${RAW_VERSION}" && "${GITHUB_REF_NAME:-}" == v[0-9]* ]]; then
   RAW_VERSION="${GITHUB_REF_NAME#v}"
 fi
 BUNDLE_SHORT_VERSION="${RAW_VERSION#v}"
 BUNDLE_SHORT_VERSION="${BUNDLE_SHORT_VERSION:-0.1.5}"
-BUNDLE_VERSION="${2:-${MOLLUS_BUILD_NUMBER:-${GITHUB_RUN_NUMBER:-6}}}"
+BUNDLE_VERSION="${2:-${MINDSURF_BUILD_NUMBER:-${GITHUB_RUN_NUMBER:-8}}}"
 
 echo "Building ${APP_NAME} ${BUNDLE_SHORT_VERSION} (${BUNDLE_VERSION}) (release, Apple Silicon)..."
 cd "${ROOT_DIR}"
-BUILD_SCRATCH="${MOLLUS_BUILD_PATH:-${JARVIS_BUILD_PATH:-${ROOT_DIR}/.build}}"
+BUILD_SCRATCH="${MINDSURF_BUILD_PATH:-${JARVIS_BUILD_PATH:-${ROOT_DIR}/.build}}"
 SWIFT_EXTRA_ARGS=()
 if [[ "${JARVIS_DISABLE_SPM_SANDBOX:-0}" == "1" ]]; then
   SPM_CACHE="${BUILD_SCRATCH}/spm-cache"
@@ -92,15 +92,15 @@ cat > "${CONTENTS_DIR}/Info.plist" << EOF
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleExecutable</key>
-  <string>Mollus</string>
+  <string>Mindsurf</string>
   <key>CFBundleIconFile</key>
   <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
-  <string>app.mollus.mac</string>
+  <string>app.mindsurf.mac</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>Mollus</string>
+  <string>Mindsurf</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
@@ -112,26 +112,26 @@ cat > "${CONTENTS_DIR}/Info.plist" << EOF
   <key>LSUIElement</key>
   <true/>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Mollus uses the microphone for Live, push-to-talk and optional Voice ID setup.</string>
+  <string>Mindsurf uses the microphone for Live, push-to-talk and optional Voice ID setup.</string>
   <key>NSSpeechRecognitionUsageDescription</key>
-  <string>Mollus uses on-device speech recognition for voice command transcription.</string>
+  <string>Mindsurf uses on-device speech recognition for voice command transcription.</string>
   <key>NSAppleEventsUsageDescription</key>
-  <string>Mollus uses AppleScript to control macOS apps and reuse browser tabs quickly without clicking.</string>
+  <string>Mindsurf uses AppleScript to control macOS apps and reuse browser tabs quickly without clicking.</string>
   <key>NSScreenCaptureUsageDescription</key>
-  <string>Mollus captures screen frames only when needed to see visual UIs and perform on-device OCR.</string>
+  <string>Mindsurf captures screen frames only when needed to see visual UIs and perform on-device OCR.</string>
   <key>NSAudioCaptureUsageDescription</key>
-  <string>Mollus optionally listens to laptop speaker output only to cancel media echo from your microphone.</string>
+  <string>Mindsurf optionally listens to laptop speaker output only to cancel media echo from your microphone.</string>
 </dict>
 </plist>
 EOF
 
-SIGN_IDENTITY="${MOLLUS_SIGN_IDENTITY:-${JARVIS_SIGN_IDENTITY:-}}"
+SIGN_IDENTITY="${MINDSURF_SIGN_IDENTITY:-${JARVIS_SIGN_IDENTITY:-}}"
 if [[ -z "${SIGN_IDENTITY}" ]]; then
   DEV_ID="$(security find-identity -v -p codesigning 2>/dev/null | grep -m1 "Developer ID Application:" | sed -E 's/.*"([^"]+)".*/\1/' || true)"
   if [[ -n "${DEV_ID}" ]]; then
     SIGN_IDENTITY="${DEV_ID}"
-  elif security find-identity -v -p codesigning 2>/dev/null | grep -q "Mollus Local Dev"; then
-    SIGN_IDENTITY="Mollus Local Dev"
+  elif security find-identity -v -p codesigning 2>/dev/null | grep -q "Mindsurf Local Dev"; then
+    SIGN_IDENTITY="Mindsurf Local Dev"
   elif security find-identity -v -p codesigning 2>/dev/null | grep -q "Jarvis Local Dev"; then
     SIGN_IDENTITY="Jarvis Local Dev"
   else
@@ -167,9 +167,9 @@ codesign "${SIGN_ARGS[@]}" "${APP_DIR}"
 # as "not trusted" on a machine that has never seen it, even though the signature is intact and the
 # designated requirement is stable. Only that one finding is tolerated, and only when the caller
 # asks for it (the release workflow does, after probing the certificate).
-VERIFY_LOG="$(mktemp "${TMPDIR:-/tmp}/mollus-verify.XXXXXX")"
+VERIFY_LOG="$(mktemp "${TMPDIR:-/tmp}/mindsurf-verify.XXXXXX")"
 if ! codesign --verify --strict --deep "${APP_DIR}" > "${VERIFY_LOG}" 2>&1; then
-  if [[ "${MOLLUS_ALLOW_UNTRUSTED_SIGNER:-0}" == "1" && "${SIGN_IDENTITY}" != "-" ]] \
+  if [[ "${MINDSURF_ALLOW_UNTRUSTED_SIGNER:-0}" == "1" && "${SIGN_IDENTITY}" != "-" ]] \
      && grep -q "CSSMERR_TP_NOT_TRUSTED" "${VERIFY_LOG}"; then
     echo "warning: signature is intact, but the signing certificate is not trusted on this machine."
   else

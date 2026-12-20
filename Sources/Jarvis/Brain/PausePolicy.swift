@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Pausing instead of stopping when the user takes the mouse mid-task.
 ///
-/// The task, its steering queue and the session history are kept. Mollus stops acting at once, shows
+/// The task, its steering queue and the session history are kept. Mindsurf stops acting at once, shows
 /// "Paused, you moved the mouse" with a Resume button, and carries on from a fresh look at the screen when the
 /// user clicks Resume, says or types "continue", or gives a new instruction. Esc twice and the abort hotkey
 /// remain hard stops.
@@ -53,7 +53,7 @@ public enum PausePolicy {
 
     /// True for a bare "continue" style command (optionally with the wake word or a polite filler).
     public static func isResumeCommand(_ raw: String, wakeWord: String = "") -> Bool {
-        let fillers: Set<String> = ["ok", "okay", "please", "now", "yes", "yeah", "alright", "hey", "so", "and", "then", "mollus", "jarvis"]
+        let fillers: Set<String> = ["ok", "okay", "please", "now", "yes", "yeah", "alright", "hey", "so", "and", "then", "mindsurf", "jarvis"]
         let wakeTokens = tokenize(wakeWord)
         var tokens = removingSubsequence(wakeTokens, from: tokenize(raw))
             .filter { !fillers.contains($0) }
@@ -99,7 +99,7 @@ public struct PauseResumeButton: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Resume the paused task")
-            .help("Resume where Mollus left off (or say \"continue\")")
+            .help("Resume where Mindsurf left off (or say \"continue\")")
         }
     }
 }

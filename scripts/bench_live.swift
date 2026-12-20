@@ -53,7 +53,7 @@ import JarvisCore
         let model = try EarlybirdModel(directory: URL(fileURLWithPath: "Resources/Earlybird"))
         let local = ParakeetLocalSTT.isModelDownloaded(.englishV2)
         let voice = CommandLine.arguments.dropFirst().first ?? "Samantha"
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("MollusBench-\(UUID())")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("MindsurfBench-\(UUID())")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: dir) }
         let ctx = VoiceEndpointPolicy.Context(usingEarlybird: true, isLiveSession: true)
@@ -103,7 +103,7 @@ import JarvisCore
                 var early = ""
                 for pad in [180, 520] {
                     let outcome = await ParakeetLocalSTT.shared.transcribeOutcome(
-                        pcm16k: Array(pcm.prefix((end + pad) * 16)), wakeWord: "Mollus", capturedViaWakeWord: false)
+                        pcm16k: Array(pcm.prefix((end + pad) * 16)), wakeWord: "Mindsurf", capturedViaWakeWord: false)
                     guard case let .text(transcript, ms) = outcome else { throw CocoaError(.fileReadUnknown) }
                     if pad == 180 {
                         early = normalize(transcript)

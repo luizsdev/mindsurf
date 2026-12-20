@@ -35,7 +35,7 @@ public struct VoiceTurnTiming: Codable, Equatable, Sendable {
 public final class StageTimingRecorder: @unchecked Sendable {
     public static let shared = StageTimingRecorder(
         persistURL: FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Logs/Mollus/stage-timings.jsonl")
+            .appendingPathComponent("Library/Logs/Mindsurf/stage-timings.jsonl")
     )
 
     public enum Stage: String, Sendable {
@@ -55,7 +55,7 @@ public final class StageTimingRecorder: @unchecked Sendable {
     private let state = OSAllocatedUnfairLock(initialState: State())
     private let persistURL: URL?
     private let now: @Sendable () -> Double
-    private let writeQueue = DispatchQueue(label: "app.mollus.mac.stagetimings", qos: .utility)
+    private let writeQueue = DispatchQueue(label: "app.mindsurf.mac.stagetimings", qos: .utility)
 
     public init(
         persistURL: URL? = nil,

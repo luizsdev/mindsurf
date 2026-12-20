@@ -76,8 +76,8 @@ final class RestingTypeBarTests: XCTestCase {
         XCTAssertEqual(Policy.decide(inputs), .hide(.commandBarOpen))
     }
 
-    func testStepsAsideWhileMollusWorksWhereverThePillIs() {
-        // Even with the pill parked far to the right, Mollus's own clicks and lookups near the top
+    func testStepsAsideWhileMindsurfWorksWhereverThePillIs() {
+        // Even with the pill parked far to the right, Mindsurf's own clicks and lookups near the top
         // must never land on the bar while it works.
         let farSlot = slot(.topRight, on: external)
         for phase in [JarvisPhase.listening, .thinking, .acting, .confirming] {
@@ -85,17 +85,17 @@ final class RestingTypeBarTests: XCTestCase {
             inputs.phase = phase
             inputs.pillHasContent = true
             inputs.pillSlotFrame = farSlot
-            XCTAssertEqual(Policy.decide(inputs), .hide(.mollusWorking), "\(phase)")
+            XCTAssertEqual(Policy.decide(inputs), .hide(.mindsurfWorking), "\(phase)")
         }
         var running = idle()
         running.hasRunningTask = true
-        XCTAssertEqual(Policy.decide(running), .hide(.mollusWorking))
+        XCTAssertEqual(Policy.decide(running), .hide(.mindsurfWorking))
         var confirming = idle()
         confirming.hasPendingConfirmation = true
-        XCTAssertEqual(Policy.decide(confirming), .hide(.mollusWorking))
+        XCTAssertEqual(Policy.decide(confirming), .hide(.mindsurfWorking))
         var pointer = idle()
         pointer.isDrivingPointer = true
-        XCTAssertEqual(Policy.decide(pointer), .hide(.mollusWorking))
+        XCTAssertEqual(Policy.decide(pointer), .hide(.mindsurfWorking))
     }
 
     func testReplyCardShowingHidesTheBar() {
@@ -172,9 +172,9 @@ final class RestingTypeBarTests: XCTestCase {
         inputs.phase = .thinking
         inputs.pillHasContent = true
         inputs.pillSlotFrame = center
-        XCTAssertEqual(Policy.decide(inputs), .hide(.mollusWorking))
+        XCTAssertEqual(Policy.decide(inputs), .hide(.mindsurfWorking))
         inputs.phase = .acting
-        XCTAssertEqual(Policy.decide(inputs), .hide(.mollusWorking))
+        XCTAssertEqual(Policy.decide(inputs), .hide(.mindsurfWorking))
         // Done: the undo chip or open mic still owns the top center.
         inputs.phase = .sleeping
         XCTAssertEqual(Policy.decide(inputs), .hide(.pillInTheWay))

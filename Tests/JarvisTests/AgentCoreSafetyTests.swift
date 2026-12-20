@@ -202,7 +202,7 @@ final class AgentCoreSafetyTests: XCTestCase {
     func testRequestedSearchResultAndHomepageLinksOpenFreely() {
         // A site the user named.
         XCTAssertNil(SafetyGate.evaluateRisk(
-            for: ActionStep(op: "open_url", url: "https://github.com/kenvero/mollus/issues"),
+            for: ActionStep(op: "open_url", url: "https://github.com/kenvero/mindsurf/issues"),
             webTainted: true,
             allowedWebHosts: ["github.com"]
         ))
@@ -373,25 +373,25 @@ final class AgentCoreProviderAndMCPTests: XCTestCase {
             let tool = try XCTUnwrap(tools.first { ($0["name"] as? String) == name }, name)
             return try XCTUnwrap((tool["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])
         }
-        for name in ["mollus_click", "mollus_type", "mollus_hotkey", "mollus_scroll", "mollus_open_app", "mollus_open_url"] {
+        for name in ["mindsurf_click", "mindsurf_type", "mindsurf_hotkey", "mindsurf_scroll", "mindsurf_open_app", "mindsurf_open_url"] {
             XCTAssertNotNil(try properties(name)["observe"], name)
         }
-        for name in ["mollus_desktop_context", "mollus_screenshot", "mollus_web_search", "mollus_fetch_url"] {
+        for name in ["mindsurf_desktop_context", "mindsurf_screenshot", "mindsurf_web_search", "mindsurf_fetch_url"] {
             XCTAssertNil(try properties(name)["observe"], name)
         }
         // Existing arguments are untouched.
-        XCTAssertNotNil(try properties("mollus_click")["ax_id"])
+        XCTAssertNotNil(try properties("mindsurf_click")["ax_id"])
     }
 
     func testObservationIsAppendedOnlyWhenAskedAndOnlyOnSuccess() {
         let ok: [String: Any] = ["content": [["type": "text", "text": "Clicked (10,10)"]]]
         let failed: [String: Any] = ["content": [["type": "text", "text": "Blocked"]], "isError": true]
-        XCTAssertTrue(JarvisMCPServer.shouldObserveAfter(toolName: "mollus_click", args: ["observe": true], result: ok))
+        XCTAssertTrue(JarvisMCPServer.shouldObserveAfter(toolName: "mindsurf_click", args: ["observe": true], result: ok))
         XCTAssertTrue(JarvisMCPServer.shouldObserveAfter(toolName: "jarvis_click", args: ["observe": true], result: ok), "legacy tool names behave the same")
-        XCTAssertFalse(JarvisMCPServer.shouldObserveAfter(toolName: "mollus_click", args: [:], result: ok))
-        XCTAssertFalse(JarvisMCPServer.shouldObserveAfter(toolName: "mollus_click", args: ["observe": false], result: ok))
-        XCTAssertFalse(JarvisMCPServer.shouldObserveAfter(toolName: "mollus_click", args: ["observe": true], result: failed))
-        XCTAssertFalse(JarvisMCPServer.shouldObserveAfter(toolName: "mollus_web_search", args: ["observe": true], result: ok))
+        XCTAssertFalse(JarvisMCPServer.shouldObserveAfter(toolName: "mindsurf_click", args: [:], result: ok))
+        XCTAssertFalse(JarvisMCPServer.shouldObserveAfter(toolName: "mindsurf_click", args: ["observe": false], result: ok))
+        XCTAssertFalse(JarvisMCPServer.shouldObserveAfter(toolName: "mindsurf_click", args: ["observe": true], result: failed))
+        XCTAssertFalse(JarvisMCPServer.shouldObserveAfter(toolName: "mindsurf_web_search", args: ["observe": true], result: ok))
 
         let combined = JarvisMCPServer.appendingObservation(to: ok, observation: "App: Notes")
         let content = combined["content"] as? [[String: Any]]

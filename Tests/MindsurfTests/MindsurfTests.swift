@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import JarvisCore
 
-@Suite(.serialized) struct MollusTests {
+@Suite(.serialized) struct MindsurfTests {
     @Test func testEarlyDecodeNeverCoversSoftContinuation() {
         var tail = PauseTail()
         tail.observe(rms: 0.04, ambient: 0.002, endCursor: 1600)
@@ -80,16 +80,16 @@ import Testing
     }
 
     @Test func testWakeMatching() {
-        for text in ["Hey Mollus", "mol lus", "Molus"] {
-            #expect(WakeAndSTTManager.extractAfterWakeWord(in: text + " open Notes", wakeWord: "mollus") == "open Notes")
+        for text in ["Hey Mindsurf", "mind surf", "Mindserf"] {
+            #expect(WakeAndSTTManager.extractAfterWakeWord(in: text + " open Notes", wakeWord: "mindsurf") == "open Notes")
         }
-        #expect(WakeAndSTTManager.extractAfterWakeWord(in: "Benson open Notes", wakeWord: "mollus") == nil)
-        #expect(WakeAndSTTManager.damerauLevenshtein("mollus", "mollsu") == 1)
-        #expect(WakeAndSTTManager.damerauLevenshtein("mollus", "") == 6)
+        #expect(WakeAndSTTManager.extractAfterWakeWord(in: "Benson open Notes", wakeWord: "mindsurf") == nil)
+        #expect(WakeAndSTTManager.damerauLevenshtein("mindsurf", "mindsruf") == 1)
+        #expect(WakeAndSTTManager.damerauLevenshtein("mindsurf", "") == 8)
     }
 }
 
-extension MollusTests {
+extension MindsurfTests {
     private struct GoldenFile: Decodable {
         struct IntentVector: Decodable {
             let id: String

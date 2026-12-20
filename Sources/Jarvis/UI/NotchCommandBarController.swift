@@ -166,7 +166,7 @@ public final class NotchCommandBarController: NSObject, NSWindowDelegate {
     }
 
     public func show(preferredPreviousApp: NSRunningApplication? = nil) {
-        // The resting "Type to Mollus" bar (when that setting is on) hands over to the full bar.
+        // The resting "Type to Mindsurf" bar (when that setting is on) hands over to the full bar.
         defer { RestingTypeBarController.shared.commandBarVisibilityChanged() }
         // Remember whatever app the user was working in BEFORE stealing focus to type.
         if let preferredPreviousApp {
@@ -388,7 +388,7 @@ public final class NotchCommandBarController: NSObject, NSWindowDelegate {
 @MainActor
 final class NotchBarViewModel: ObservableObject {
     @Published var inputText: String = ""
-    @Published var placeholder: String = "Ask Mollus anything…"
+    @Published var placeholder: String = "Ask Mindsurf anything…"
     @Published var notchHeight: CGFloat = 0
     @Published var topBleed: CGFloat = 0
     @Published var focusTrigger: Int = 0
@@ -431,11 +431,11 @@ struct NotchCommandBarView: View {
                         .foregroundStyle(Color(red: 0.36, green: 0.88, blue: 0.54))
                         .accessibilityHidden(true)
                 } else {
-                    MollusCloud(size: 20)
+                    MindsurfCloud(size: 20)
                 }
 
-                TextField(viewModel.isSteeringMode ? "Steer Mollus…" : viewModel.placeholder, text: $viewModel.inputText)
-                    .accessibilityLabel(viewModel.isSteeringMode ? "Steer Mollus" : "Command for Mollus")
+                TextField(viewModel.isSteeringMode ? "Steer Mindsurf…" : viewModel.placeholder, text: $viewModel.inputText)
+                    .accessibilityLabel(viewModel.isSteeringMode ? "Steer Mindsurf" : "Command for Mindsurf")
                     .textFieldStyle(.plain)
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(Color.white)

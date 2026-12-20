@@ -5,7 +5,7 @@ import SwiftUI
 // MARK: - Setting
 
 /// "Always show the type bar": keeps a compact, quiet form of the Notch Command Bar at the top of
-/// the screen while Mollus is idle, so typing a command never starts with finding a button.
+/// the screen while Mindsurf is idle, so typing a command never starts with finding a button.
 enum RestingTypeBarSettings {
     static let defaultsKey = "jarvis.alwaysShowTypeBar"
     static let defaultValue = false
@@ -23,9 +23,9 @@ enum RestingTypeBarPolicy {
         case noScreen
         /// The full command bar is open (or opening) in its place.
         case commandBarOpen
-        /// Mollus is listening, thinking, acting, confirming or driving the pointer. Its own clicks
+        /// Mindsurf is listening, thinking, acting, confirming or driving the pointer. Its own clicks
         /// and lookups near the top edge must never land on the bar.
-        case mollusWorking
+        case mindsurfWorking
         case replyShowing
         /// The status pill has something to show where the bar sits.
         case pillInTheWay
@@ -62,12 +62,12 @@ enum RestingTypeBarPolicy {
         if inputs.isCommandBarOpen { return .hide(.commandBarOpen) }
         switch inputs.phase {
         case .listening, .thinking, .acting, .confirming:
-            return .hide(.mollusWorking)
+            return .hide(.mindsurfWorking)
         case .sleeping, .error:
             break
         }
         if inputs.hasRunningTask || inputs.hasPendingConfirmation || inputs.isDrivingPointer {
-            return .hide(.mollusWorking)
+            return .hide(.mindsurfWorking)
         }
         if inputs.isReplyShowing { return .hide(.replyShowing) }
         let visiblePillOverlaps = inputs.pillVisibleFrame.map { $0.intersects(resting) } ?? false
@@ -162,7 +162,7 @@ enum RestingTypeBarLayout {
 // MARK: - Panel and view
 
 /// Never key, never main and non-activating: resting on screen never takes keyboard focus or
-/// activates Mollus. A click on it opens the full command bar.
+/// activates Mindsurf. A click on it opens the full command bar.
 private final class RestingTypeBarPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
@@ -205,7 +205,7 @@ private struct RestingTypeBarView: View {
                     Image(systemName: "keyboard")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Color.white.opacity(isHovered ? 0.72 : 0.46))
-                    Text("Type to Mollus")
+                    Text("Type to Mindsurf")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Color.white.opacity(isHovered ? 0.84 : 0.54))
                         .lineLimit(1)
@@ -240,7 +240,7 @@ private struct RestingTypeBarView: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .accessibilityLabel("Type to Mollus")
+        .accessibilityLabel("Type to Mindsurf")
         .accessibilityHint("Opens the command bar. Shortcut: \(model.hotkeySpokenName).")
         .opacity(model.isPresented ? 1.0 : 0.0)
         .offset(y: model.isPresented ? 0 : -6)
@@ -252,17 +252,17 @@ private struct RestingTypeBarView: View {
     }
 }
 
-/// The first click on the bar must act even though Mollus is not the active app.
+/// The first click on the bar must act even though Mindsurf is not the active app.
 private final class RestingTypeBarHostingView: NSHostingView<RestingTypeBarView> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 // MARK: - Controller
 
-/// Resting state of the Notch Command Bar. When "Always show the type bar" is on and Mollus is idle,
-/// a compact "Type to Mollus" bar stays at the top center. A click on it, or the command bar
+/// Resting state of the Notch Command Bar. When "Always show the type bar" is on and Mindsurf is idle,
+/// a compact "Type to Mindsurf" bar stays at the top center. A click on it, or the command bar
 /// hotkey, opens the full bar through `NotchCommandBarController.show()`; after submit, Esc or
-/// losing focus it comes back. It steps aside whenever Mollus is working or the status pill or a
+/// losing focus it comes back. It steps aside whenever Mindsurf is working or the status pill or a
 /// reply card would sit where it is. With the setting off nothing here is shown.
 @MainActor
 final class RestingTypeBarController {
@@ -276,7 +276,7 @@ final class RestingTypeBarController {
     private static let maxFadeRetries = 20
     /// Keeps the resting bar under the full bar while the full bar animates open.
     private static let handoffNanos: UInt64 = 200_000_000
-    /// After one of Mollus's own synthetic clicks hits the bar, stay out of the way this long.
+    /// After one of Mindsurf's own synthetic clicks hits the bar, stay out of the way this long.
     private static let syntheticClickBackoffNanos: UInt64 = 3_000_000_000
     /// Same tag `InputInjector` stamps on every event it posts.
     private static let syntheticEventTag: Int64 = 0x4A52_5653_0001
@@ -328,7 +328,7 @@ final class RestingTypeBarController {
             }
             .store(in: &cancellables)
 
-        // Follows "Stealth on Screen Share" live, like the status pill. Mollus's own screenshots
+        // Follows "Stealth on Screen Share" live, like the status pill. Mindsurf's own screenshots
         // and recordings leave it out regardless, since they exclude every window of this process.
         appState.$stealthOnScreenShare
             .receive(on: RunLoop.main)
@@ -578,7 +578,7 @@ final class RestingTypeBarController {
         withTransaction(snap) {
             model.isPresented = false
         }
-        // Ordered front without becoming key or activating Mollus.
+        // Ordered front without becoming key or activating Mindsurf.
         p.orderFrontRegardless()
         presentTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 16_000_000)
@@ -597,7 +597,7 @@ final class RestingTypeBarController {
         }
     }
 
-    /// Gets out of the way at once, so it never overlaps the pill or catches one of Mollus's clicks.
+    /// Gets out of the way at once, so it never overlaps the pill or catches one of Mindsurf's clicks.
     private func hideNow() {
         hideTask?.cancel()
         hideTask = nil
@@ -636,7 +636,7 @@ final class RestingTypeBarController {
     // MARK: Activation
 
     private func activateFromRest() {
-        // Mollus's own synthetic clicks (an action or an MCP client aiming at something under the
+        // Mindsurf's own synthetic clicks (an action or an MCP client aiming at something under the
         // bar) must never open the command bar. Step aside so a retry reaches its real target.
         if let cg = NSApp.currentEvent?.cgEvent,
            cg.getIntegerValueField(.eventSourceUserData) == Self.syntheticEventTag {
@@ -698,7 +698,7 @@ struct AlwaysShowTypeBarToggleRow: View {
         Toggle(isOn: $isOn) {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Always show the type bar")
-                Text("Keeps a small \"Type to Mollus\" bar at the top of the screen while Mollus is idle. Click it or press \(hotkeyName) to type.")
+                Text("Keeps a small \"Type to Mindsurf\" bar at the top of the screen while Mindsurf is idle. Click it or press \(hotkeyName) to type.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

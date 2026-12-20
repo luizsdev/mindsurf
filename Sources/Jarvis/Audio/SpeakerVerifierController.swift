@@ -15,7 +15,7 @@ import os
 ///   `FluidAudio.ModelHub`), so `Package.swift` stays on `traits: []` without pulling `Diarizer` or
 ///   `pyannote_segmentation.mlmodelc`.
 /// - Persists **only** a 256-float L2-normalized centroid per audio input device UID (`~1 KB` JSON written
-///   atomically at mode `0600` to `~/Library/Application Support/Mollus/voice_profiles.json`). Zero raw audio
+///   atomically at mode `0600` to `~/Library/Application Support/Mindsurf/voice_profiles.json`). Zero raw audio
 ///   is ever written to disk.
 /// - Always fails open (`(true, nil)`) when disabled, unsupported, not enrolled for the active device, or
 ///   when the CoreML model is unavailable.
@@ -141,7 +141,7 @@ public final class SpeakerVerifierController {
         let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
         return appSupport
-            .appendingPathComponent("Mollus", isDirectory: true)
+            .appendingPathComponent("Mindsurf", isDirectory: true)
             .appendingPathComponent("voice_profiles.json", isDirectory: false)
     }
 
@@ -687,7 +687,7 @@ public final class SpeakerVerifierController {
     }
 
     /// Reads the CoreAudio default input device UID, falling back to `"default"`.
-    /// When Mollus is pinned to a specific microphone, that device's UID is returned instead, so
+    /// When Mindsurf is pinned to a specific microphone, that device's UID is returned instead, so
     /// voice profiles stay tied to the microphone actually in use.
     public nonisolated static func currentDefaultInputDeviceUID() -> String {
         if let pinned = AudioInputDevices.activeOverrideUID, !pinned.isEmpty {

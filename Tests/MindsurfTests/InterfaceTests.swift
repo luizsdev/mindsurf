@@ -3,7 +3,7 @@ import SwiftUI
 import Testing
 @testable import JarvisCore
 
-extension MollusTests {
+extension MindsurfTests {
     @Test @MainActor func testListeningHandoff() {
         for compact in [true, false] {
             var pose = ListeningHandoff(progress: 0, compact: compact)
@@ -19,7 +19,7 @@ extension MollusTests {
 
     /// Render layout only. Avoid settings and setup lifecycle hooks that query devices and credentials.
     @Test @MainActor func testRenderPagesAndMotion() throws {
-        guard let path = ProcessInfo.processInfo.environment["MOLLUS_RENDER_UI"] else { return }
+        guard let path = ProcessInfo.processInfo.environment["MINDSURF_RENDER_UI"] else { return }
         let folder = URL(fileURLWithPath: path)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         func render<V: View>(_ view: V, _ name: String, _ width: Int, _ height: Int) throws {

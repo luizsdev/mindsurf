@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import JarvisCore
 
-extension MollusTests {
+extension MindsurfTests {
     @Test func testCodexPolicy() throws {
         let flags = try CodexPolicy.flags(servers: ["test-1"])
         #expect(flags.contains("mcp_servers.test-1.enabled=false"))
@@ -32,7 +32,7 @@ extension MollusTests {
 
     // No inference, microphone, screen capture or action dispatch.
     @Test func testCodexHandshake() async throws {
-        guard ProcessInfo.processInfo.environment["MOLLUS_CHECK_CODEX"] == "1" else { return }
+        guard ProcessInfo.processInfo.environment["MINDSURF_CHECK_CODEX"] == "1" else { return }
         try await CodexPlanner.shared.checkThread()
     }
 }

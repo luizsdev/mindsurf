@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Creates a self-signed code-signing certificate for Mollus release builds.
+# Creates a self-signed code-signing certificate for Mindsurf release builds.
 #
 # Why: ad-hoc signed builds get a new code identity on every release, so macOS forgets the
 # Accessibility, Screen Recording and Keychain grants after each update. Signing every release
@@ -11,9 +11,9 @@
 #
 # Run this once, on your own Mac, and keep the output private:
 #
-#   ./scripts/make_signing_cert.sh "Mollus Release Signing" [output-directory]
+#   ./scripts/make_signing_cert.sh "Mindsurf Release Signing" [output-directory]
 #
-# The output directory defaults to ~/mollus-signing and must be outside any git repository.
+# The output directory defaults to ~/mindsurf-signing and must be outside any git repository.
 # Never commit these files, and never create a second certificate for the same app: a new
 # certificate is a new identity, and every user would have to grant permissions again.
 set -euo pipefail
@@ -23,14 +23,14 @@ usage() {
 Usage: scripts/make_signing_cert.sh "<certificate name>" [output-directory]
 
   <certificate name>   Shown by codesign as the signing identity, for example
-                       "Mollus Release Signing". Letters, digits, spaces, dots,
+                       "Mindsurf Release Signing". Letters, digits, spaces, dots,
                        dashes and underscores only.
-  [output-directory]   Where to write the files (default: ~/mollus-signing).
+  [output-directory]   Where to write the files (default: ~/mindsurf-signing).
                        Must be outside any git repository.
 
 Environment:
-  MOLLUS_SIGN_CERT_DAYS       Validity in days (default 7300, about 20 years).
-  MOLLUS_SIGN_P12_PASSWORD    Password for the .p12 (default: a random one is generated).
+  MINDSURF_SIGN_CERT_DAYS       Validity in days (default 7300, about 20 years).
+  MINDSURF_SIGN_P12_PASSWORD    Password for the .p12 (default: a random one is generated).
 USAGE
   exit 2
 }
@@ -39,8 +39,8 @@ NAME="${1:-}"
 if [[ -z "${NAME}" || "${NAME}" == "-h" || "${NAME}" == "--help" ]]; then
   usage
 fi
-OUT_DIR="${2:-${HOME}/mollus-signing}"
-DAYS="${MOLLUS_SIGN_CERT_DAYS:-7300}"
+OUT_DIR="${2:-${HOME}/mindsurf-signing}"
+DAYS="${MINDSURF_SIGN_CERT_DAYS:-7300}"
 
 if [[ ! "${NAME}" =~ '^[A-Za-z0-9][A-Za-z0-9 ._-]{2,63}$' ]]; then
   echo "error: the certificate name must be 3 to 64 characters: letters, digits, spaces, dots, dashes, underscores." >&2
@@ -53,7 +53,7 @@ case "${NAME}" in
     ;;
 esac
 if [[ ! "${DAYS}" =~ '^[0-9]+$' ]] || (( DAYS < 365 || DAYS > 9125 )); then
-  echo "error: MOLLUS_SIGN_CERT_DAYS must be between 365 and 9125." >&2
+  echo "error: MINDSURF_SIGN_CERT_DAYS must be between 365 and 9125." >&2
   exit 2
 fi
 
@@ -81,10 +81,10 @@ umask 077
 mkdir -p "${OUT_DIR}"
 chmod 700 "${OUT_DIR}"
 
-P12_PATH="${OUT_DIR}/mollus-signing.p12"
-B64_PATH="${OUT_DIR}/mollus-signing.p12.base64"
-PASS_PATH="${OUT_DIR}/mollus-signing.p12.password"
-CERT_PATH="${OUT_DIR}/mollus-signing-cert.pem"
+P12_PATH="${OUT_DIR}/mindsurf-signing.p12"
+B64_PATH="${OUT_DIR}/mindsurf-signing.p12.base64"
+PASS_PATH="${OUT_DIR}/mindsurf-signing.p12.password"
+CERT_PATH="${OUT_DIR}/mindsurf-signing-cert.pem"
 
 # Replacing the certificate changes the app's identity for every user. Make that a deliberate act.
 for existing in "${P12_PATH}" "${B64_PATH}" "${PASS_PATH}" "${CERT_PATH}"; do
@@ -96,7 +96,7 @@ for existing in "${P12_PATH}" "${B64_PATH}" "${PASS_PATH}" "${CERT_PATH}"; do
   fi
 done
 
-WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/mollus-signing.XXXXXX")"
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/mindsurf-signing.XXXXXX")"
 cleanup() {
   rm -rf "${WORK_DIR}"
 }
@@ -129,8 +129,8 @@ echo "Creating a self-signed code-signing certificate \"${NAME}\" (valid ${DAYS}
     exit 1
   }
 
-if [[ -n "${MOLLUS_SIGN_P12_PASSWORD:-}" ]]; then
-  P12_PASSWORD="${MOLLUS_SIGN_P12_PASSWORD}"
+if [[ -n "${MINDSURF_SIGN_P12_PASSWORD:-}" ]]; then
+  P12_PASSWORD="${MINDSURF_SIGN_P12_PASSWORD}"
 else
   P12_PASSWORD="$("${OPENSSL}" rand -hex 24)"
 fi
@@ -143,12 +143,12 @@ if "${OPENSSL}" version | grep -q '^OpenSSL 3'; then
 fi
 
 # The password goes through the environment, never the command line, so it does not show in `ps`.
-MOLLUS_P12_PASS_ENV="${P12_PASSWORD}" "${OPENSSL}" pkcs12 -export \
+MINDSURF_P12_PASS_ENV="${P12_PASSWORD}" "${OPENSSL}" pkcs12 -export \
   -inkey "${WORK_DIR}/key.pem" \
   -in "${CERT_PATH}" \
   -name "${NAME}" \
   -out "${P12_PATH}" \
-  -passout env:MOLLUS_P12_PASS_ENV \
+  -passout env:MINDSURF_P12_PASS_ENV \
   "${P12_COMPAT_ARGS[@]}"
 
 /usr/bin/base64 < "${P12_PATH}" | tr -d '\n' > "${B64_PATH}"
@@ -167,21 +167,21 @@ Done. Files (keep them private, never commit them):
   ${CERT_PATH}       public certificate only
 
 Add three repository secrets on GitHub (Settings > Secrets and variables > Actions):
-  MOLLUS_SIGN_P12_BASE64     contents of ${B64_PATH}
-  MOLLUS_SIGN_P12_PASSWORD   contents of ${PASS_PATH}
-  MOLLUS_SIGN_IDENTITY       ${NAME}
+  MINDSURF_SIGN_P12_BASE64     contents of ${B64_PATH}
+  MINDSURF_SIGN_P12_PASSWORD   contents of ${PASS_PATH}
+  MINDSURF_SIGN_IDENTITY       ${NAME}
 
 Copy a value without printing it:
   pbcopy < "${B64_PATH}"
   pbcopy < "${PASS_PATH}"
 
 Every release signed with this certificate should print this designated requirement:
-  identifier "app.mollus.mac" and certificate leaf = H"${LEAF_SHA1}"
+  identifier "app.mindsurf.mac" and certificate leaf = H"${LEAF_SHA1}"
 
 To sign local builds with the same identity (so local and release builds share permissions):
   security import "${P12_PATH}" -k ~/Library/Keychains/login.keychain-db -P "\$(cat "${PASS_PATH}")" -T /usr/bin/codesign
   security add-trusted-cert -r trustRoot -p codeSign -k ~/Library/Keychains/login.keychain-db "${CERT_PATH}"
-  MOLLUS_SIGN_IDENTITY="${NAME}" ./scripts/build_app.sh
+  MINDSURF_SIGN_IDENTITY="${NAME}" ./scripts/build_app.sh
 The second line asks for your login password. It is required: codesign answers "no identity found"
 for a self-signed certificate until it is trusted for code signing on the Mac doing the signing.
 

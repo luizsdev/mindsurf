@@ -3,7 +3,7 @@ import SwiftUI
 import XCTest
 @testable import JarvisCore
 
-final class MollusGlassTests: XCTestCase {
+final class MindsurfGlassTests: XCTestCase {
 
     /// WCAG relative luminance of an sRGB component triple in 0...1.
     private func relativeLuminance(_ r: Double, _ g: Double, _ b: Double) -> Double {
@@ -23,8 +23,8 @@ final class MollusGlassTests: XCTestCase {
     /// white pill text vanished. The scrim must keep white text readable even in the worst case,
     /// where the glass contributes nothing and the content behind is pure white.
     func testGlassScrimKeepsWhiteTextReadableOverPureWhite() throws {
-        let tint = try XCTUnwrap(NSColor(MollusGlass.darkTint).usingColorSpace(.sRGB))
-        let alpha = MollusGlass.glassScrimOpacity
+        let tint = try XCTUnwrap(NSColor(MindsurfGlass.darkTint).usingColorSpace(.sRGB))
+        let alpha = MindsurfGlass.glassScrimOpacity
         XCTAssertGreaterThanOrEqual(alpha, 0.70)
         XCTAssertLessThan(alpha, 1.0, "A fully opaque scrim would hide the glass entirely")
 
@@ -48,7 +48,7 @@ final class MollusGlassTests: XCTestCase {
 
     /// The macOS 14 to 25 fallback is untouched by the Light Mode fix.
     func testLegacyScrimOpacityIsUnchanged() {
-        XCTAssertEqual(MollusGlass.legacyScrimOpacity, 0.84, accuracy: 0.0001)
+        XCTAssertEqual(MindsurfGlass.legacyScrimOpacity, 0.84, accuracy: 0.0001)
     }
 }
 

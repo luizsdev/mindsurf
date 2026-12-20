@@ -1295,7 +1295,7 @@ public final class WakeAndSTTManager {
     private var lastAcousticSilenceMs: Int = 0
     /// Set once per mic-failure episode so the user is told once, not on every retry.
     private var hasReportedMicFailure = false
-    /// When Mollus itself last rebuilt the audio graph (voice processing on or off).
+    /// When Mindsurf itself last rebuilt the audio graph (voice processing on or off).
     private var lastSelfReconfigureAt: CFAbsoluteTime = 0
     /// True once the capture engine has been pinned to a non-default input device.
     private var hasPinnedInputDevice = false
@@ -1453,10 +1453,10 @@ public final class WakeAndSTTManager {
         AppState.shared.micFailureNote = detail
         guard !hasReportedMicFailure else { return }
         hasReportedMicFailure = true
-        AppState.shared.recordError("Mollus can't hear you. \(detail)")
+        AppState.shared.recordError("Mindsurf can't hear you. \(detail)")
         SoundCuePlayer.shared.play(.error)
         AppState.shared.showReply(
-            "Mollus can't hear you. \(detail)",
+            "Mindsurf can't hear you. \(detail)",
             autoHideAfter: 10.0,
             speak: false,
             actionLabel: "Retry"
@@ -1479,7 +1479,7 @@ public final class WakeAndSTTManager {
         AppState.shared.showReply("Start Live or hold your talk shortcut to try again.", autoHideAfter: 4, speak: false)
     }
 
-    /// A configuration-change notification that arrives just after Mollus's own voice-processing
+    /// A configuration-change notification that arrives just after Mindsurf's own voice-processing
     /// toggle is the echo of that toggle, not a real route change. The engine has already been
     /// rebuilt and restarted by then, so rebuilding it again would cut the spoken reply mid-sentence.
     nonisolated static let selfReconfigureDebounceSeconds: Double = 1.5
@@ -2406,7 +2406,7 @@ public final class WakeAndSTTManager {
         return await verifier.enrollSinglePhrase(pcm16k: samples, deviceID: deviceUID)
     }
 
-    /// Auto-sleep open-session listening after 60s of true inactivity (loops safely if Mollus is still working).
+    /// Auto-sleep open-session listening after 60s of true inactivity (loops safely if Mindsurf is still working).
     /// The window is shorter in Low Power Mode or under thermal pressure, stays open while a reply
     /// (often a question) is still on screen, and closes with a soft cue instead of silently.
     public func resetOpenSessionIdleTimer() {
@@ -3133,7 +3133,7 @@ public final class WakeAndSTTManager {
                 latestCommandText = cmd
 
                 // Promote the small open-mic pill to the active Listening orb the instant live speech
-                // reads as addressed to Mollus, so open-mic follow-ups feel just as snappy as wake word.
+                // reads as addressed to Mindsurf, so open-mic follow-ups feel just as snappy as wake word.
                 if !isSteeringCapture,
                    !capturedViaWakeWord,
                    !capturedViaManualTrigger,
@@ -3208,7 +3208,7 @@ public final class WakeAndSTTManager {
         guard inputMode == .live, appState.isLiveMode else { return }
         let cleanOpenTail = tailText.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
         let allowShortScrollCue = isInScrollFlow && cleanOpenTail == "up"
-        // "no" and "ok" are two letters: accepted only as answers to a question Mollus is showing.
+        // "no" and "ok" are two letters: accepted only as answers to a question Mindsurf is showing.
         let allowShortAnswer = ShortAnswerWindow.isOpenNow && ShortAnswerWindow.isShortAnswer(cleanOpenTail)
         if appState.isSessionAwake,
            !isCommittingCommand,
@@ -3504,7 +3504,7 @@ public final class WakeAndSTTManager {
         // Local "was that meant for me" check: open-mic speech that never used the wake word and
         // reads as conversation with someone else is dropped here, with no cloud key involved.
         if openSession, Self.shouldDropOpenMicCommand(text, filterEnabled: AppState.shared.useLocalAddresseeFilter) {
-            AppState.shared.appendLog("Open mic: ignored side conversation (say \"\(AppState.shared.wakeWord)\" to address Mollus)")
+            AppState.shared.appendLog("Open mic: ignored side conversation (say \"\(AppState.shared.wakeWord)\" to address Mindsurf)")
             StageTimingRecorder.shared.discardActiveTurn()
             resetPhaseToSleepingIfIdle()
             return
@@ -3521,7 +3521,7 @@ public final class WakeAndSTTManager {
         self.onCommandReady?(text, openSession)
     }
 
-    /// Pure decision for the open-mic command filter (answers to Mollus's own question always pass).
+    /// Pure decision for the open-mic command filter (answers to Mindsurf's own question always pass).
     nonisolated static func shouldDropOpenMicCommand(
         _ text: String,
         filterEnabled: Bool,
@@ -3532,7 +3532,7 @@ public final class WakeAndSTTManager {
         return OpenMicAddressee.assess(text) == .sideChatter
     }
 
-    /// Mid-task steering from the open mic must read as addressed to Mollus, because a stray
+    /// Mid-task steering from the open mic must read as addressed to Mindsurf, because a stray
     /// sentence from someone else would otherwise halt the running job.
     private func deliverSteeringNote(_ note: String, fromOpenSession: Bool) {
         let sinceOwnCommand: Double? = lastOwnCommandHandedOffAt > 0
@@ -3540,7 +3540,7 @@ public final class WakeAndSTTManager {
             : nil
         if fromOpenSession, AppState.shared.useLocalAddresseeFilter,
            !OpenMicAddressee.allowsSteering(note, secondsSinceOwnCommand: sinceOwnCommand) {
-            AppState.shared.appendLog("Mid-task: ignored speech not addressed to Mollus (say \"\(AppState.shared.wakeWord)\" to steer)")
+            AppState.shared.appendLog("Mid-task: ignored speech not addressed to Mindsurf (say \"\(AppState.shared.wakeWord)\" to steer)")
             return
         }
         lastOwnCommandHandedOffAt = CFAbsoluteTimeGetCurrent()
@@ -5136,11 +5136,11 @@ public final class WakeAndSTTManager {
     /// Filters tiny 1-word open-mic breath/filler noise, bare wake-word fragments, or ASR hallucination loops
     /// locally at $0 so they never burn an LLM turn or falsely steer an active job.
     ///
-    /// While one of Mollus's own questions is on screen (`allowShortAnswers`), one-word replies such as
+    /// While one of Mindsurf's own questions is on screen (`allowShortAnswers`), one-word replies such as
     /// "yes", "no" or "okay" are answers and pass through.
     public nonisolated static func isTrivialOpenSessionNoise(
         _ raw: String,
-        wakeWord: String = "mollus",
+        wakeWord: String = "mindsurf",
         allowShortAnswers: Bool = ShortAnswerWindow.isOpenNow
     ) -> Bool {
         if looksLikeASRHallucinationLoop(raw) { return true }
@@ -5587,7 +5587,7 @@ public final class WakeAndSTTManager {
     public nonisolated static func stripLeadingWakeWord(in transcript: String, wakeWord: String) -> String? {
         let trimmed = transcript.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
         guard !trimmed.isEmpty else { return nil }
-        // A wake phrase that itself starts with a greeting ("hey mollus") must be matched whole first.
+        // A wake phrase that itself starts with a greeting ("hey mindsurf") must be matched whole first.
         if let first = findWakeMatchRanges(in: trimmed, wakeWord: wakeWord).first, first.lowerBound == trimmed.startIndex {
             return String(trimmed[first.upperBound...])
                 .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
@@ -5619,7 +5619,7 @@ public final class WakeAndSTTManager {
         guard !ordered.isEmpty else { return nil }
 
         // Skip matches preceded directly (no punctuation) by a determiner, copula, preposition, or quote verb
-        // so noun/self references like "open the Jarvis folder" or "saying Hi, this is Mollus" never wipe the command.
+        // so noun/self references like "open the Jarvis folder" or "saying Hi, this is Mindsurf" never wipe the command.
         let nonAddressPrecedingWords = VoiceLexicon.active.nonAddressPrecedingWords
         let trimChars = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
         func isPrecededDirectlyByNonAddress(_ range: Range<String.Index>) -> Bool {

@@ -4,7 +4,7 @@ import Foundation
 import ImageIO
 import SwiftUI
 
-// Renders Mollus's exact Listening / Thinking / Working status HUD on a plain white background
+// Renders Mindsurf's exact Listening / Thinking / Working status HUD on a plain white background
 // at 3x Retina scale for README.md.
 // Usage: swift scripts/render_readme_hud.swift [outputPngPath]
 

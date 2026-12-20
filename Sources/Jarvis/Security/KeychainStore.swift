@@ -17,7 +17,7 @@ public enum KeychainStore {
         }
     }
 
-    private static let service = "app.mollus.mac.byok"
+    private static let service = "app.mindsurf.mac.byok"
     private static let cache = CacheBox()
 
     public enum Account: String, CaseIterable, Sendable {
@@ -75,7 +75,7 @@ public enum KeychainStore {
     public static func describeError(_ status: OSStatus) -> String {
         switch status {
         case errSecAuthFailed:
-            return "Keychain denied access (click Always Allow or rebuild with Mollus Local Dev cert)"
+            return "Keychain denied access (click Always Allow or rebuild with Mindsurf Local Dev cert)"
         case errSecUserCanceled:
             return "Keychain prompt canceled"
         case errSecDuplicateItem:

@@ -8,7 +8,7 @@ if [[ "$developer" == */CommandLineTools && -d "$developer/SDKs/MacOSX26.sdk" ]]
   args+=(--sdk "$developer/SDKs/MacOSX26.sdk")
 fi
 if [[ "$1" == test && "$developer" == */CommandLineTools && ! -d "$developer/Library/Developer/Frameworks/XCTest.framework" ]]; then
-  echo "Standalone CLT detected. Running Mollus Swift Testing checks. The complete XCTest suite requires Xcode." >&2
+  echo "Standalone CLT detected. Running Mindsurf Swift Testing checks. The complete XCTest suite requires Xcode." >&2
   shift
   cd "$(dirname "$0")/.."
   ./scripts/swiftpm.sh build
@@ -23,8 +23,8 @@ if [[ "$1" == test && "$developer" == */CommandLineTools && ! -d "$developer/Lib
     -load-plugin-library "$developer/usr/lib/swift/host/plugins/testing/libTestingMacros.dylib" \
     -I "$bin/Modules" -I "$wrappers/MachTaskSelfWrapper/include" -I "$wrappers/FastClusterWrapper/include" \
     -lc++ "$bin"/{JarvisCore,FluidAudio,FastClusterWrapper,MachTaskSelfWrapper}.build/*.o \
-    "$bin/Runner.swift" Tests/MollusTests/*.swift -o "$bin/MollusChecks"
-  exec "$bin/MollusChecks" "$@"
+    "$bin/Runner.swift" Tests/MindsurfTests/*.swift -o "$bin/MindsurfChecks"
+  exec "$bin/MindsurfChecks" "$@"
 fi
 command="$1"
 shift

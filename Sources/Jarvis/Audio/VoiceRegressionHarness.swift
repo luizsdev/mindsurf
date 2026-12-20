@@ -9,7 +9,7 @@ import Foundation
 /// The test suite runs it against `Resources/Shared/voice-regression-corpus.json` and fails when
 /// a number gets worse, so threshold changes are measured instead of guessed. The optional audio
 /// layer speaks the wake corpus with the system voice and runs it through the bundled recognizer
-/// (`Mollus --voice-regression --audio`); it needs an optimized build to be fast.
+/// (`Mindsurf --voice-regression --audio`); it needs an optimized build to be fast.
 public enum VoiceRegressionHarness {
 
     // MARK: - Corpus
@@ -20,7 +20,7 @@ public enum VoiceRegressionHarness {
             public let text: String
             public let command: String?
             /// False for cases that only make sense as text (recognizer spellings such as
-            /// "a mollus" or "Molus"); the audio layer skips them.
+            /// "a mindsurf" or "Molus"); the audio layer skips them.
             public let speak: Bool?
         }
         public struct Utterance: Decodable, Sendable {
@@ -50,7 +50,7 @@ public enum VoiceRegressionHarness {
 
     public struct WakeOutcome: Equatable, Sendable {
         public let id: String
-        /// Whether Mollus woke at any point while the transcript streamed in.
+        /// Whether Mindsurf woke at any point while the transcript streamed in.
         public let woke: Bool
         /// Words heard when the wake fired (nil if it never did).
         public let wordsAtWake: Int?
@@ -60,8 +60,8 @@ public enum VoiceRegressionHarness {
 
     /// Streams `text` word by word through the dormant wake decision.
     ///
-    /// The wake fires on the first partial that addresses Mollus, as it does live: later words
-    /// cannot take it back. A deferred bare wake ("a mollus") only fires when nothing follows it,
+    /// The wake fires on the first partial that addresses Mindsurf, as it does live: later words
+    /// cannot take it back. A deferred bare wake ("a mindsurf") only fires when nothing follows it,
     /// exactly as the timer behaves in the app: more words cancel it.
     public static func replayWake(
         id: String,
@@ -107,10 +107,10 @@ public enum VoiceRegressionHarness {
         /// The cut happened right after a complete instant command ("open YouTube | and ..."):
         /// the instant part runs and the rest arrives as a follow-up.
         public let cutPrefixWasInstant: Bool
-        /// Whether the rest of a cut sentence still reaches Mollus (as a follow-up after an
+        /// Whether the rest of a cut sentence still reaches Mindsurf (as a follow-up after an
         /// instant command, or as steering for a running task). Nil when there was no cut.
         public let remainderKept: Bool?
-        /// Silence Mollus waits after the final word before committing.
+        /// Silence Mindsurf waits after the final word before committing.
         public let finalDelayMs: Int
     }
 
@@ -310,9 +310,9 @@ public enum VoiceRegressionHarness {
         }
     }
 
-    /// When (on the audio clock) a stream of recognizer partials would wake a dormant Mollus, or
+    /// When (on the audio clock) a stream of recognizer partials would wake a dormant Mindsurf, or
     /// nil if it never would. Mirrors the live path: direct address wakes at once, a bare
-    /// "a mollus" wakes only if the transcript then stays unchanged for the bare-wake delay.
+    /// "a mindsurf" wakes only if the transcript then stays unchanged for the bare-wake delay.
     public static func wakeTime(
         partials: [TimedPartial],
         wakeWord: String,
@@ -321,7 +321,7 @@ public enum VoiceRegressionHarness {
         wakeTrigger(partials: partials, wakeWord: wakeWord, lexicon: lexicon)?.time
     }
 
-    /// The partial that would wake a dormant Mollus (its text shows what the recognizer had
+    /// The partial that would wake a dormant Mindsurf (its text shows what the recognizer had
     /// heard at that moment, which is often not what the finished transcript says).
     public static func wakeTrigger(
         partials: [TimedPartial],
@@ -465,12 +465,12 @@ public enum VoiceRegressionHarness {
             positives.isEmpty ? 0 : Double(positives.filter(\.woke).count) / Double(positives.count)
         }
         public var missedWakes: [AudioCaseResult] { positives.filter { !$0.woke } }
-        /// Recall where the wake phrase opens the utterance ("Mollus, open ...", "hey Mollus"), the normal case.
+        /// Recall where the wake phrase opens the utterance ("Mindsurf, open ...", "hey Mindsurf"), the normal case.
         public var openingWakeRecall: Double {
             let opening = positives.filter(\.opensWithWake)
             return opening.isEmpty ? 0 : Double(opening.filter(\.woke).count) / Double(opening.count)
         }
-        /// Recall where other speech comes first ("see you later. Mollus, ...").
+        /// Recall where other speech comes first ("see you later. Mindsurf, ...").
         public var embeddedWakeRecall: Double {
             let embedded = positives.filter { !$0.opensWithWake }
             return embedded.isEmpty ? 0 : Double(embedded.filter(\.woke).count) / Double(embedded.count)
@@ -524,7 +524,7 @@ public enum VoiceRegressionHarness {
         lexicon: VoiceLexicon.Resolved = VoiceLexicon.Resolved(.builtIn, preferredLanguages: ["en-US"])
     ) -> AudioReport? {
         let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mollus-voice-regression-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("mindsurf-voice-regression-\(UUID().uuidString)", isDirectory: true)
         guard (try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)) != nil else {
             return nil
         }
@@ -584,7 +584,7 @@ public enum VoiceRegressionHarness {
         return results.isEmpty ? nil : AudioReport(voice: voice, results: results)
     }
 
-    // MARK: - Command line (`Mollus --voice-regression`)
+    // MARK: - Command line (`Mindsurf --voice-regression`)
 
     /// Limits the transcript layer must hold. Measured on the corpus, then pinned: a change
     /// that makes any of these worse fails CI and has to be justified by changing the number.
@@ -648,7 +648,7 @@ public enum VoiceRegressionHarness {
 
     /// Runs the harness from the command line and returns the process exit code.
     ///
-    ///     Mollus --voice-regression [--audio] [--verbose] [--corpus <file>] [--earlybird <dir>]
+    ///     Mindsurf --voice-regression [--audio] [--verbose] [--corpus <file>] [--earlybird <dir>]
     ///            [--voice <name>] [--limit <n>] [--min-audio-recall <0..1>] [--max-audio-false-wakes <n>]
     ///
     /// The transcript layer always runs and decides the exit code. `--audio` adds the spoken

@@ -320,7 +320,7 @@ final class AgentCoreResilienceTests: XCTestCase {
         let decodeErr = DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "bad json"))
         XCTAssertEqual(LLMErrorClassifier.kind(of: decodeErr), .invalidOutput)
         let decodeShown = LLMErrorClassifier.present(decodeErr, provider: "Anthropic", actionsAlreadyRan: true)
-        XCTAssertEqual(decodeShown.message, "The model sent a reply Mollus could not read. Try again.")
+        XCTAssertEqual(decodeShown.message, "The model sent a reply Mindsurf could not read. Try again.")
         XCTAssertEqual(decodeShown.actionLabel, "Continue")
         XCTAssertEqual(LLMErrorClassifier.kind(of: NSError(domain: NSCocoaErrorDomain, code: 3840)), .invalidOutput)
 

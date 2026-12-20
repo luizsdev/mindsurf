@@ -1,7 +1,7 @@
 import Foundation
 
 /// How hard the always-on voice loop is allowed to work right now. In Low Power Mode or under
-/// serious thermal pressure Mollus eases off: the big speech model is released as soon as the
+/// serious thermal pressure Mindsurf eases off: the big speech model is released as soon as the
 /// session sleeps, speculative work (early drafts, early refinement) is skipped, and the open
 /// mic closes sooner.
 public struct VoicePowerPolicy: Equatable, Sendable {

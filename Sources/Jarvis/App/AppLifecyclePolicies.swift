@@ -3,8 +3,8 @@ import Foundation
 
 /// Small, pure decisions used by the app delegate. Kept apart from AppKit wiring so they can be tested.
 
-/// Esc twice (and the abort hotkey) should only do something when Mollus is doing something.
-/// Pressing Esc twice in another app while Mollus is idle used to play the abort chime and hide
+/// Esc twice (and the abort hotkey) should only do something when Mindsurf is doing something.
+/// Pressing Esc twice in another app while Mindsurf is idle used to play the abort chime and hide
 /// the undo chip.
 public enum KeyboardAbortPolicy {
     public struct Activity: Equatable, Sendable {
@@ -117,7 +117,7 @@ public enum PermissionRepair {
     }
 
     public static let explanation =
-        "macOS ties these permissions to the exact copy of Mollus that asked for them. After an update the switch can still look on in System Settings while it no longer applies. Remove Mollus from the list (select it and click the minus button), then turn it on again."
+        "macOS ties these permissions to the exact copy of Mindsurf that asked for them. After an update the switch can still look on in System Settings while it no longer applies. Remove Mindsurf from the list (select it and click the minus button), then turn it on again."
 
     /// Arguments for `/usr/bin/tccutil`, which clears this app's old entry so macOS asks afresh.
     /// Returns nil for a bundle identifier that is not a plain reverse-DNS name.
@@ -132,7 +132,7 @@ public enum PermissionRepair {
         return ["reset", kind.tccService, trimmed]
     }
 
-    /// Clears Mollus's own stale entry for `kind` (user-initiated). Returns true when `tccutil` succeeded.
+    /// Clears Mindsurf's own stale entry for `kind` (user-initiated). Returns true when `tccutil` succeeded.
     @discardableResult
     public static func resetOwnEntry(kind: Kind, bundleID: String? = Bundle.main.bundleIdentifier) -> Bool {
         guard let bundleID, let args = tccutilArguments(kind: kind, bundleID: bundleID) else { return false }
@@ -166,17 +166,17 @@ public enum ThingsToTry {
         Example(phrase: "Type in the chat: running late", note: "Types as you speak"),
         Example(phrase: "Scroll down... more... up", note: "Changes direction as you speak in Live"),
         Example(phrase: "Reply to the last email and say thanks", note: "A multi-step task across apps"),
-        Example(phrase: "Undo that", note: "Rewinds Mollus's last reversible actions"),
+        Example(phrase: "Undo that", note: "Rewinds Mindsurf's last reversible actions"),
         Example(phrase: "Remember that I use Apple Mail for email", note: "Saved to memory.md on your Mac"),
         Example(phrase: "When I say good morning, open Mail then open Calendar", note: "Creates a voice shortcut")
     ]
 
-    /// How to stop Mollus, in one line. Shown wherever examples are shown.
+    /// How to stop Mindsurf, in one line. Shown wherever examples are shown.
     public static let howToStop = "Press Esc twice or click the stop square. In Live, you can also say \"stop listening\"."
 
     /// Short typed examples that rotate in the command bar placeholder.
     public static let commandBarPlaceholders: [String] = [
-        "Ask Mollus anything…",
+        "Ask Mindsurf anything…",
         "Try: open YouTube",
         "Try: summarize this page",
         "Try: what is this?",
@@ -185,7 +185,7 @@ public enum ThingsToTry {
     ]
 
     public static func placeholder(forIndex index: Int) -> String {
-        guard !commandBarPlaceholders.isEmpty else { return "Ask Mollus anything…" }
+        guard !commandBarPlaceholders.isEmpty else { return "Ask Mindsurf anything…" }
         let count = commandBarPlaceholders.count
         return commandBarPlaceholders[((index % count) + count) % count]
     }

@@ -88,7 +88,7 @@ public enum ErrorPresenter {
         if low.hasPrefix("no api key") {
             return FriendlyError(
                 kind: .missingKey,
-                message: "Mollus needs an API key before it can act. Add an Anthropic, OpenAI, or OpenRouter key in Settings.",
+                message: "Mindsurf needs an API key before it can act. Add an Anthropic, OpenAI, or OpenRouter key in Settings.",
                 pillLabel: "No API key",
                 actionLabel: "Add Key",
                 action: .openSettings
@@ -177,7 +177,7 @@ public enum ErrorPresenter {
         if offlineCues.contains(where: { low.contains($0) }) {
             return FriendlyError(
                 kind: .offline,
-                message: "Mollus can't reach \(name). Check your internet connection and try again.",
+                message: "Mindsurf can't reach \(name). Check your internet connection and try again.",
                 pillLabel: "Offline"
             )
         }
@@ -220,7 +220,7 @@ public enum ErrorPresenter {
         case .missingKey:
             return FriendlyError(
                 kind: .missingKey,
-                message: message(fallback: "Mollus needs an API key before it can act. Add an Anthropic, OpenAI, or OpenRouter key in Settings."),
+                message: message(fallback: "Mindsurf needs an API key before it can act. Add an Anthropic, OpenAI, or OpenRouter key in Settings."),
                 pillLabel: "No API key",
                 actionLabel: "Add Key",
                 action: .openSettings
@@ -273,7 +273,7 @@ public enum ErrorPresenter {
         case .network:
             return FriendlyError(
                 kind: .offline,
-                message: message(fallback: "Mollus can't reach \(name). Check your internet connection and try again."),
+                message: message(fallback: "Mindsurf can't reach \(name). Check your internet connection and try again."),
                 pillLabel: "Offline"
             )
         case .timeout:
@@ -393,8 +393,8 @@ public enum APIKeyValidator {
             guard let url = URL(string: "https://openrouter.ai/api/v1/key") else { return nil }
             request = URLRequest(url: url)
             request.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
-            request.setValue("Mollus", forHTTPHeaderField: "X-Title")
-            request.setValue("https://mollus.invalid", forHTTPHeaderField: "HTTP-Referer")
+            request.setValue("Mindsurf", forHTTPHeaderField: "X-Title")
+            request.setValue("https://mindsurf.invalid", forHTTPHeaderField: "HTTP-Referer")
         case .custom(let baseURL):
             // Same rule as the chat client: HTTPS anywhere, plain HTTP only to this Mac. A key is
             // never sent in plaintext across a network, not even to check it.
@@ -470,7 +470,7 @@ public enum APIKeyValidator {
     }
 }
 
-/// VoiceOver announcements for state changes and replies. Mollus's surfaces are non-activating
+/// VoiceOver announcements for state changes and replies. Mindsurf's surfaces are non-activating
 /// panels, so without these a VoiceOver user never learns that it woke, started, finished or failed.
 @MainActor
 public enum AccessibilityAnnouncer {
@@ -479,17 +479,17 @@ public enum AccessibilityAnnouncer {
     public nonisolated static func phaseAnnouncement(from old: JarvisPhase, to new: JarvisPhase) -> String? {
         switch new {
         case .listening:
-            return "Mollus is listening"
+            return "Mindsurf is listening"
         case .thinking:
-            return old == .acting ? nil : "Mollus is thinking"
+            return old == .acting ? nil : "Mindsurf is thinking"
         case .acting:
-            return old == .thinking || old == .listening || old == .sleeping ? "Mollus is working" : nil
+            return old == .thinking || old == .listening || old == .sleeping ? "Mindsurf is working" : nil
         case .confirming:
             return nil // The confirmation card announces itself with the action summary.
         case .error:
-            return "Mollus hit a problem"
+            return "Mindsurf hit a problem"
         case .sleeping:
-            return (old == .acting || old == .thinking) ? "Mollus is done" : nil
+            return (old == .acting || old == .thinking) ? "Mindsurf is done" : nil
         }
     }
 

@@ -4,10 +4,10 @@ import Foundation
 import Testing
 @testable import JarvisCore
 
-extension MollusTests {
+extension MindsurfTests {
     /// Opt-in offline rendering. Does not start capture, create a panel, or dispatch a command.
     @Test @MainActor func testRenderControls() throws {
-        guard let path = ProcessInfo.processInfo.environment["MOLLUS_RENDER_CONTROLS"] else { return }
+        guard let path = ProcessInfo.processInfo.environment["MINDSURF_RENDER_CONTROLS"] else { return }
         let state = AppState.shared
         let saved = state.permissions
         defer {

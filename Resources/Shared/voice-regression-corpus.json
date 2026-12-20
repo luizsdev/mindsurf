@@ -1,51 +1,51 @@
 {
   "schemaVersion": 1,
   "description": "Offline voice regression corpus shared by the macOS and Windows test suites. Transcripts are replayed word by word through the wake, endpoint and addressee logic; no audio is needed. gapsMs[i] is the silence between word i and word i+1. Utterance kinds: complete (no pause), deictic (short and ends on this/that), instant (a local instant command), midPause (a natural 350 to 520 ms pause mid-sentence), thinkingPause (a long pause after a function word or filler), contentPause (a long pause after a content word, which no silence threshold can tell from the end of a command). Pause lengths are hand-written to be representative; they are not measured from recordings.",
-  "wakeWord": "mollus",
+  "wakeWord": "mindsurf",
   "wakePositives": [
     {
       "id": "p01",
-      "text": "Mollus open YouTube",
+      "text": "Mindsurf open YouTube",
       "command": "open YouTube"
     },
     {
       "id": "p02",
-      "text": "Mollus",
+      "text": "Mindsurf",
       "command": ""
     },
     {
       "id": "p03",
-      "text": "hey Mollus",
+      "text": "hey Mindsurf",
       "command": ""
     },
     {
       "id": "p04",
-      "text": "Hey Mollus what time is it",
+      "text": "Hey Mindsurf what time is it",
       "command": "what time is it"
     },
     {
       "id": "p05",
-      "text": "Mollus, scroll down",
+      "text": "Mindsurf, scroll down",
       "command": "scroll down"
     },
     {
       "id": "p06",
-      "text": "okay Mollus open my calendar",
+      "text": "okay Mindsurf open my calendar",
       "command": "open my calendar"
     },
     {
       "id": "p07",
-      "text": "Mollus what is this",
+      "text": "Mindsurf what is this",
       "command": "what is this"
     },
     {
       "id": "p08",
-      "text": "Mollus, can you summarize this page",
+      "text": "Mindsurf, can you summarize this page",
       "command": "can you summarize this page"
     },
     {
       "id": "p09",
-      "text": "um Mollus close this tab",
+      "text": "um Mindsurf close this tab",
       "command": "close this tab"
     },
     {
@@ -56,108 +56,108 @@
     },
     {
       "id": "p11",
-      "text": "see you later. Mollus, pause the music",
+      "text": "see you later. Mindsurf, pause the music",
       "command": "pause the music"
     },
     {
       "id": "p12",
-      "text": "talk to you at five Mollus open YouTube",
+      "text": "talk to you at five Mindsurf open YouTube",
       "command": "open YouTube"
     },
     {
       "id": "p13",
-      "text": "alright Mollus could you reply to that email",
+      "text": "alright Mindsurf could you reply to that email",
       "command": "could you reply to that email"
     },
     {
       "id": "p14",
-      "text": "Mollus, open the Mollus folder",
-      "command": "open the Mollus folder"
+      "text": "Mindsurf, open the Mindsurf folder",
+      "command": "open the Mindsurf folder"
     },
     {
       "id": "p15",
-      "text": "a Mollus open Notes",
+      "text": "a Mindsurf open Notes",
       "command": "open Notes",
       "speak": false
     },
     {
       "id": "p16",
-      "text": "so Mollus type in the chat running late",
+      "text": "so Mindsurf type in the chat running late",
       "command": "type in the chat running late"
     },
     {
       "id": "p17",
-      "text": "Mollus new tab",
+      "text": "Mindsurf new tab",
       "command": "new tab"
     },
     {
       "id": "p18",
-      "text": "hello Mollus show last reply",
+      "text": "hello Mindsurf show last reply",
       "command": "show last reply"
     },
     {
       "id": "p19",
-      "text": "yes Mollus go ahead and send it",
+      "text": "yes Mindsurf go ahead and send it",
       "command": "go ahead and send it"
     },
     {
       "id": "p20",
-      "text": "Mollus, remember that I use Apple Mail for email",
+      "text": "Mindsurf, remember that I use Apple Mail for email",
       "command": "remember that I use Apple Mail for email"
     }
   ],
   "wakeNegatives": [
     {
       "id": "n01",
-      "text": "the Mollus team shipped the update last night"
+      "text": "the Mindsurf team shipped the update last night"
     },
     {
       "id": "n02",
-      "text": "I told Mollus about it yesterday"
+      "text": "I told Mindsurf about it yesterday"
     },
     {
       "id": "n03",
-      "text": "this is Mollus from accounting calling about your invoice"
+      "text": "this is Mindsurf from accounting calling about your invoice"
     },
     {
       "id": "n04",
-      "text": "we were talking about Mollus earlier today"
+      "text": "we were talking about Mindsurf earlier today"
     },
     {
       "id": "n05",
-      "text": "Detective Mollus walked into the room"
+      "text": "Detective Mindsurf walked into the room"
     },
     {
       "id": "n06",
-      "text": "Captain Mollus open the case file"
+      "text": "Captain Mindsurf open the case file"
     },
     {
       "id": "n07",
-      "text": "there is an app called Mollus that controls your Mac"
+      "text": "there is an app called Mindsurf that controls your Mac"
     },
     {
       "id": "n08",
-      "text": "have you seen the new Mollus Boone video"
+      "text": "have you seen the new Mindsurf Boone video"
     },
     {
       "id": "n09",
-      "text": "my friend Mollus is coming over later"
+      "text": "my friend Mindsurf is coming over later"
     },
     {
       "id": "n10",
-      "text": "she works with Mollus and Stabler"
+      "text": "she works with Mindsurf and Stabler"
     },
     {
       "id": "n11",
-      "text": "I think Mollus was right about that"
+      "text": "I think Mindsurf was right about that"
     },
     {
       "id": "n12",
-      "text": "if I say Mollus open YouTube it opens YouTube"
+      "text": "if I say Mindsurf open YouTube it opens YouTube"
     },
     {
       "id": "n13",
-      "text": "the name Mollus comes from an English surname"
+      "text": "the name Mindsurf comes from an English surname"
     },
     {
       "id": "n14",
@@ -165,28 +165,28 @@
     },
     {
       "id": "n15",
-      "text": "give it to Mollus when you see him"
+      "text": "give it to Mindsurf when you see him"
     },
     {
       "id": "n16",
-      "text": "a Mollus burner is a kind of lab burner",
+      "text": "a Mindsurf burner is a kind of lab burner",
       "speak": false
     },
     {
       "id": "n17",
-      "text": "people keep asking for Mollus on Windows"
+      "text": "people keep asking for Mindsurf on Windows"
     },
     {
       "id": "n18",
-      "text": "I was reading a review of Mollus this morning"
+      "text": "I was reading a review of Mindsurf this morning"
     },
     {
       "id": "n19",
-      "text": "Sergeant Mollus, stop right there"
+      "text": "Sergeant Mindsurf, stop right there"
     },
     {
       "id": "n20",
-      "text": "did you tell Mollus to open the door"
+      "text": "did you tell Mindsurf to open the door"
     }
   ],
   "utterances": [

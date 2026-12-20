@@ -43,8 +43,8 @@ final class OpenRouterTests: XCTestCase {
 
     func testCatalogConstantsAndAnthropicMessagesRouting() {
         XCTAssertEqual(OpenRouterCatalog.defaultModel, "anthropic/claude-haiku-5.5")
-        XCTAssertEqual(OpenRouterCatalog.appTitle, "Mollus")
-        XCTAssertEqual(OpenRouterCatalog.appReferer, "https://mollus.invalid")
+        XCTAssertEqual(OpenRouterCatalog.appTitle, "Mindsurf")
+        XCTAssertEqual(OpenRouterCatalog.appReferer, "https://mindsurf.invalid")
 
         XCTAssertTrue(OpenRouterCatalog.usesAnthropicMessagesAPI(modelID: "anthropic/claude-haiku-5.5"))
         XCTAssertTrue(OpenRouterCatalog.usesAnthropicMessagesAPI(modelID: "  Anthropic/claude-sonnet-5.5 "))
@@ -97,8 +97,8 @@ final class OpenRouterTests: XCTestCase {
         XCTAssertEqual(routerReq.value(forHTTPHeaderField: "Authorization"), "Bearer or-test-key")
         XCTAssertNil(routerReq.value(forHTTPHeaderField: "x-api-key"))
         XCTAssertEqual(routerReq.value(forHTTPHeaderField: "anthropic-version"), "2023-06-01")
-        XCTAssertEqual(routerReq.value(forHTTPHeaderField: "X-Title"), "Mollus")
-        XCTAssertEqual(routerReq.value(forHTTPHeaderField: "HTTP-Referer"), "https://mollus.invalid")
+        XCTAssertEqual(routerReq.value(forHTTPHeaderField: "X-Title"), "Mindsurf")
+        XCTAssertEqual(routerReq.value(forHTTPHeaderField: "HTTP-Referer"), "https://mindsurf.invalid")
         XCTAssertEqual(routerReq.value(forHTTPHeaderField: "Accept"), "text/event-stream")
 
         let directReq = try AnthropicClient.shared.makeRequest(
@@ -115,7 +115,7 @@ final class OpenRouterTests: XCTestCase {
         XCTAssertNil(directReq.value(forHTTPHeaderField: "HTTP-Referer"))
     }
 
-    func testCustomOpenAIClientSendsMollusAttributionHeaders() throws {
+    func testCustomOpenAIClientSendsMindsurfAttributionHeaders() throws {
         let endpoint = try XCTUnwrap(CustomOpenAIClient.resolvedEndpointURL(from: OpenRouterCatalog.baseURL))
         let payload = LLMRequestPayload(
             systemPrompt: "sys",
@@ -132,8 +132,8 @@ final class OpenRouterTests: XCTestCase {
                 streaming: streaming
             )
             XCTAssertEqual(req.value(forHTTPHeaderField: "Authorization"), "Bearer or-test-key")
-            XCTAssertEqual(req.value(forHTTPHeaderField: "X-Title"), "Mollus")
-            XCTAssertEqual(req.value(forHTTPHeaderField: "HTTP-Referer"), "https://mollus.invalid")
+            XCTAssertEqual(req.value(forHTTPHeaderField: "X-Title"), "Mindsurf")
+            XCTAssertEqual(req.value(forHTTPHeaderField: "HTTP-Referer"), "https://mindsurf.invalid")
         }
     }
 }

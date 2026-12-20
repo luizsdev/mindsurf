@@ -107,7 +107,7 @@ final class UXUpgradeTests: XCTestCase {
             "", "   ", "stop", "STOP!", "abort", "halt", "cancel", "confirm",
             "sleep", "go to sleep", "stop listening",
             "undo", "undo that", "undo all of that",
-            "jarvis", "mollus", "nova", "hey nova"
+            "jarvis", "mindsurf", "nova", "hey nova"
         ]
         for word in reserved {
             XCTAssertTrue(

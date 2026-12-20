@@ -1,4 +1,4 @@
-"""Summarize Mollus stage timestamps without reading the activity log."""
+"""Summarize Mindsurf stage timestamps without reading the activity log."""
 import argparse
 from collections import defaultdict
 import json
@@ -42,10 +42,10 @@ def summarize(lines):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", nargs="?", type=Path,
-                        default=Path.home() / "Library/Logs/Mollus/stage-timings.jsonl")
+                        default=Path.home() / "Library/Logs/Mindsurf/stage-timings.jsonl")
     path = parser.parse_args().path
     if not path.is_file():
-        parser.exit(1, "No timing file yet. Finish a command in Mollus first.\n")
+        parser.exit(1, "No timing file yet. Finish a command in Mindsurf first.\n")
     with path.open(encoding="utf-8") as stream:
         groups = summarize(stream)
     if not groups:

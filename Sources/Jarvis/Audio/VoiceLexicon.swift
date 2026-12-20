@@ -278,10 +278,10 @@ public struct VoiceLexicon: Codable, Equatable, Sendable {
     public static let builtIn = VoiceLexicon(
         schemaVersion: 1,
         wake: Wake(
-            defaultWakeWord: "mollus",
-            selectablePhrases: ["mollus", "hey mollus"],
+            defaultWakeWord: "mindsurf",
+            selectablePhrases: ["mindsurf", "hey mindsurf"],
             variants: [
-                "mollus": ["mollus", "mollus's", "molus", "mollis", "molles"],
+                "mindsurf": ["mindsurf", "mindsurf's", "molus", "mollis", "molles"],
                 "jarvis": [
                     "jarvis's", "javis's", "javavis", "jarvish", "jarviss", "jarvice", "charvis",
                     "jarvis", "java's", "jarves", "jarvus", "jarvas", "jarvez", "jervis", "garvis",
@@ -291,7 +291,7 @@ public struct VoiceLexicon: Codable, Equatable, Sendable {
                 "hey": ["hey", "hay", "hei", "heya"]
             ],
             nearMisses: [
-                "mollus": ["mollusk", "mollusc", "malus", "mollies"],
+                "mindsurf": ["mindsurfk", "mindsurfc", "malus", "mollies"],
                 "jarvis": ["drivers", "office", "travis", "davis", "chavis", "jovis"],
                 "benson": [
                     "penson", "vincent", "bensen", "bensin", "bentsen", "bentson", "bensons", "jensen", "hanson",

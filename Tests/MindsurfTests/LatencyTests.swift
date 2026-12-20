@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import JarvisCore
 
-extension MollusTests {
+extension MindsurfTests {
     @Test func testIncompleteOrSensitiveLiveRequestsKeepTheirPause() {
         for earlybird in [false, true] {
             let standard = VoiceEndpointPolicy.Context(usingEarlybird: earlybird)
@@ -37,7 +37,7 @@ extension MollusTests {
         ], guess: [])
         func refine(_ update: EarlybirdUpdate?, _ text: String) -> Bool {
             EarlybirdLocalSTT.shouldRefineWithParakeet(update: update, commandText: text,
-                                                       wakeWord: "mollus", capturedViaWakeWord: false)
+                                                       wakeWord: "mindsurf", capturedViaWakeWord: false)
         }
         #expect(!refine(sure, "next tab"))
         #expect(refine(nil, "next tab"))

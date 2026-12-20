@@ -3,7 +3,7 @@ import AppKit
 import Testing
 @testable import JarvisCore
 
-extension MollusTests {
+extension MindsurfTests {
     @Test func explicitVoiceInput() {
         #expect(PushToTalkTrigger.savedChoice(nil) == .rightOption)
         #expect(PushToTalkTrigger.savedChoice("off") == .off)
@@ -26,14 +26,14 @@ extension MollusTests {
     }
 
     @MainActor @Test func renderCloudIcon() throws {
-        guard let path = ProcessInfo.processInfo.environment["MOLLUS_RENDER_UI"] else { return }
-        let folder = URL(fileURLWithPath: path).appendingPathComponent("Mollus.iconset")
+        guard let path = ProcessInfo.processInfo.environment["MINDSURF_RENDER_UI"] else { return }
+        let folder = URL(fileURLWithPath: path).appendingPathComponent("Mindsurf.iconset")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         // Sample a complete rise and return for visual inspection.
         for i in 0...32 {
             let t = Double(i) / 32
             let amplitude = (1 - cos(2 * .pi * t)) / 2
-            let preview = MollusCloud(size: 96, lift: 0.82 * amplitude)
+            let preview = MindsurfCloud(size: 96, lift: 0.82 * amplitude)
                 .rotationEffect(.degrees(-7 * amplitude))
                 .frame(width: 160, height: 120).background(Color(white: 0.105))
             let renderer = ImageRenderer(content: preview)
@@ -50,7 +50,7 @@ extension MollusTests {
                         .overlay(RoundedRectangle(cornerRadius: 208, style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 6))
                         .frame(width: 836,height: 836)
                         .shadow(color: .black.opacity(0.28), radius: 16, y: 12)
-                    MollusCloud(size: 640).shadow(color: .mint.opacity(0.34), radius: 38, y: 6).offset(y: 20)
+                    MindsurfCloud(size: 640).shadow(color: .mint.opacity(0.34), radius: 38, y: 6).offset(y: 20)
                 }.frame(width: 1024, height: 1024)
                 let renderer = ImageRenderer(content: icon)
                 renderer.scale = CGFloat(side * scale) / 1024

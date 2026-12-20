@@ -64,7 +64,7 @@ public enum CompletionCheck {
         return """
         COMPLETION CHECK (do not act, send no actions).
         USER GOAL: \(flatGoal.prefix(480))
-        Mollus just reported this goal as done. Look at the attached screenshot.
+        Mindsurf just reported this goal as done. Look at the attached screenshot.
         If the goal is visibly met, reply with done:true and an empty `say`.
         If it is not, reply with done:true and one short sentence in `say` that names what is missing.
         """

@@ -673,7 +673,7 @@ private final class AudioOutputRouteMonitor: @unchecked Sendable {
     private static let headphonesDataSource: UInt32 = 0x6864_706E // 'hdpn'
 
     private let lock = NSLock()
-    private let queue = DispatchQueue(label: "app.mollus.mac.audioroute", qos: .utility)
+    private let queue = DispatchQueue(label: "app.mindsurf.mac.audioroute", qos: .utility)
     private var defaultDeviceBlock: AudioObjectPropertyListenerBlock?
     private var dataSourceBlock: AudioObjectPropertyListenerBlock?
     private var observedDeviceID: AudioObjectID = AudioObjectID(kAudioObjectUnknown)

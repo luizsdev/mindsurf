@@ -832,7 +832,7 @@ public actor SystemToolsEngine {
             return ToolExecResult(ok: false, output: "Invalid app name: \(appName)")
         }
         let low = trimmed.lowercased()
-        if low == "finder" || low == "jarvis" || low == "mollus" {
+        if low == "finder" || low == "jarvis" || low == "mindsurf" {
             return ToolExecResult(ok: false, output: "Blocked closing protected system/self app: \(trimmed)")
         }
         if privacyShieldEnabled && PrivacyAppPolicy.isPrivacyBlocked(appName: trimmed, bundleID: "", userExcludedApps: excludedAppNames) {

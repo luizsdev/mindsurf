@@ -192,7 +192,7 @@ final class AgentCoreTargetingTests: XCTestCase {
             targetElementTitle: "Delete account"
         ))
         XCTAssertFalse(risk.hardBlocked)
-        // Pressing Mollus's own UI or a Privacy Shield app is refused outright.
+        // Pressing Mindsurf's own UI or a Privacy Shield app is refused outright.
         XCTAssertEqual(SafetyGate.evaluateRisk(for: ActionStep(op: "press", label: "OK"), targetBundleID: "com.apple.SecurityAgent")?.hardBlocked, true)
         // Repeating the same press is seen by the repetition breaker; different labels are not the same action.
         let a = JarvisOrchestrator.actionSignature(for: [ActionStep(op: "press", label: "Next")])

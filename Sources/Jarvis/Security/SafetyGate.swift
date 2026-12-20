@@ -163,7 +163,7 @@ public final class SafetyGate {
         "/library/application support/firefox/",
         "/library/application support/arc/",
         "/library/application support/microsoft edge/",
-        "/library/application support/mollus/", "/library/application support/benson/",
+        "/library/application support/mindsurf/", "/library/application support/benson/",
         "/library/application support/jarvis/",
         "/library/group containers/",
         "/library/mail/",
@@ -178,18 +178,18 @@ public final class SafetyGate {
         "keychain-db",
         "local state",
         "com.jarvis.desktop.byok",
-        "app.mollus.mac.byok", "com.kenveroworks.benson.byok",
+        "app.mindsurf.mac.byok", "com.kenveroworks.benson.byok",
         "defaults write com.kenveroworks.benson", "defaults delete com.kenveroworks.benson",
         "defaults write com.jarvis.desktop",
         "defaults delete com.jarvis.desktop",
-        "defaults write app.mollus.mac",
-        "defaults delete app.mollus.mac",
+        "defaults write app.mindsurf.mac",
+        "defaults delete app.mindsurf.mac",
         "jarvis.confirmdestructive",
         "jarvis.enableprivacyshield",
         "jarvis.custom.baseurl",
         "jarvis.enableshell",
-        "mollus/settings.json",
-        "mollus/memory.md",
+        "mindsurf/settings.json",
+        "mindsurf/memory.md",
         "requirevoiceconfirmation",
         "enableprivacyshield",
         "custombaseurl"
@@ -261,8 +261,8 @@ public final class SafetyGate {
     ]
 
     private nonisolated static let builtInSystemSecurityOrSelfNames: Set<String> = [
-        "mollus", "benson", "com.kenveroworks.benson", "jarvis",
-        "app.mollus.mac", "com.jarvis.desktop",
+        "mindsurf", "benson", "com.kenveroworks.benson", "jarvis",
+        "app.mindsurf.mac", "com.jarvis.desktop",
         "keychain access", "securityagent"
     ]
 
@@ -296,7 +296,7 @@ public final class SafetyGate {
         let effectiveBundle = targetBundleID.isEmpty ? frontmostBundleID : targetBundleID
         let effectiveDisplayApp = effectiveApp.isEmpty ? effectiveBundle : effectiveApp
 
-        // 0. Hard-block UI interactions targeting Jarvis/Mollus itself, macOS security prompts, or Privacy Shield apps
+        // 0. Hard-block UI interactions targeting Jarvis/Mindsurf itself, macOS security prompts, or Privacy Shield apps
         let uiOps: Set<String> = [
             "click", "ocr_click", "press", "hover", "double_click", "right_click", "drag", "scroll",
             "ax_press", "ax_set_value", "ax_menu",
@@ -305,7 +305,7 @@ public final class SafetyGate {
         if uiOps.contains(action.op) {
             if isSystemSecurityOrSelf(appName: effectiveApp, bundleID: effectiveBundle) {
                 return SafetyRisk(
-                    reason: "Blocked interacting with Mollus settings or macOS security dialog",
+                    reason: "Blocked interacting with Mindsurf settings or macOS security dialog",
                     summary: "Blocked protected UI target",
                     preview: effectiveBundle.isEmpty ? effectiveApp : effectiveBundle,
                     hardBlocked: true
@@ -332,7 +332,7 @@ public final class SafetyGate {
             let rawLow = raw.lowercased()
             if matchesHardBlockedCredential(norm: norm, rawLow: rawLow) {
                 return SafetyRisk(
-                    reason: "Blocked attempt to access Keychain, credentials, or Mollus settings",
+                    reason: "Blocked attempt to access Keychain, credentials, or Mindsurf settings",
                     summary: "Blocked credential AppleScript",
                     preview: String(raw.prefix(120)),
                     hardBlocked: true
@@ -375,7 +375,7 @@ public final class SafetyGate {
                 || (!condition.isEmpty && matchesHardBlockedCredential(norm: condNorm, rawLow: condition.lowercased())) {
                 let preview = !thenCmd.isEmpty ? thenCmd : condition
                 return SafetyRisk(
-                    reason: "Blocked screen watcher referencing credentials or Mollus settings",
+                    reason: "Blocked screen watcher referencing credentials or Mindsurf settings",
                     summary: "Blocked watch_screen",
                     preview: String(preview.prefix(120)),
                     hardBlocked: true
@@ -411,7 +411,7 @@ public final class SafetyGate {
             let label = (action.label ?? action.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if !later.isEmpty && matchesHardBlockedCredential(norm: normalizeForInspection(later), rawLow: later.lowercased()) {
                 return SafetyRisk(
-                    reason: "Blocked scheduled command referencing credentials or Mollus settings",
+                    reason: "Blocked scheduled command referencing credentials or Mindsurf settings",
                     summary: "Blocked schedule",
                     preview: String(later.prefix(120)),
                     hardBlocked: true
@@ -467,7 +467,7 @@ public final class SafetyGate {
             if isSystemSecurityOrSelf(appName: target, bundleID: target)
                 || PrivacyAppPolicy.isSystemSecurityOrSelf(bundleID: appBase) {
                 return SafetyRisk(
-                    reason: "Blocked launching protected system or Mollus app (\(target))",
+                    reason: "Blocked launching protected system or Mindsurf app (\(target))",
                     summary: "Blocked open_app \(target)",
                     preview: String(target.prefix(80)),
                     hardBlocked: true
@@ -756,7 +756,7 @@ public final class SafetyGate {
             if FileTools.readBlockReason(forResolvedPath: resolved) != nil
                 || matchesHardBlockedCredential(norm: normalizeForInspection(resolved), rawLow: resolved.lowercased()) {
                 return SafetyRisk(
-                    reason: "Blocked reading credentials, keys, mail, browser data or Mollus settings",
+                    reason: "Blocked reading credentials, keys, mail, browser data or Mindsurf settings",
                     summary: "Blocked read_file",
                     preview: String(resolved.prefix(100)),
                     hardBlocked: true
@@ -875,7 +875,7 @@ public final class SafetyGate {
             let rawLow = raw.lowercased()
             if matchesHardBlockedCredential(norm: norm, rawLow: rawLow) {
                 return SafetyRisk(
-                    reason: "Blocked browser script accessing credentials or Mollus settings",
+                    reason: "Blocked browser script accessing credentials or Mindsurf settings",
                     summary: "Blocked browser script",
                     preview: String(raw.prefix(100)),
                     hardBlocked: true
@@ -1387,7 +1387,7 @@ public final class SafetyGate {
 
         if matchesHardBlockedCredential(norm: norm, rawLow: rawLow) {
             return SafetyRisk(
-                reason: "Blocked access to Keychain, SSH keys, or Mollus security settings",
+                reason: "Blocked access to Keychain, SSH keys, or Mindsurf security settings",
                 summary: "Blocked \(sourceLabel): \(trimmed.prefix(50))",
                 preview: trimmed,
                 hardBlocked: true,

@@ -2441,12 +2441,12 @@ final class JarvisTests: XCTestCase {
             XCTAssertFalse(AppState.shouldUseLightReplyCard(backgroundLuminance: botLuma ?? 0.0))
         }
 
-        // 7. Earlybird ASR silence hallucination loop filter + Mollus default wake word + GPT-6 Luna effort
+        // 7. Earlybird ASR silence hallucination loop filter + Mindsurf default wake word + GPT-6 Luna effort
         XCTAssertTrue(WakeAndSTTManager.looksLikeASRHallucinationLoop("But I'm not. I'm not. I'm not. I'm not. I'm not."))
-        XCTAssertTrue(WakeAndSTTManager.isTrivialOpenSessionNoise("But I'm not. I'm not. I'm not. I'm not.", wakeWord: "mollus"))
+        XCTAssertTrue(WakeAndSTTManager.isTrivialOpenSessionNoise("But I'm not. I'm not. I'm not. I'm not.", wakeWord: "mindsurf"))
         XCTAssertFalse(WakeAndSTTManager.looksLikeASRHallucinationLoop("Open WhatsApp and message my mom"))
         XCTAssertEqual(
-            WakeAndSTTManager.extractAfterWakeWord(in: "Mollus, open YouTube", wakeWord: "mollus"),
+            WakeAndSTTManager.extractAfterWakeWord(in: "Mindsurf, open YouTube", wakeWord: "mindsurf"),
             "open YouTube"
         )
         XCTAssertEqual(ReasoningEffortLevel.lowest.openAIValue(modelID: "gpt-6-luna", tier: .vision), "none")
@@ -2542,14 +2542,14 @@ final class JarvisTests: XCTestCase {
     }
 
     func testTier1And2HardeningAndCachingFixes() async throws {
-        // 1. Model effort mapping (`gpt-6-luna` `.lowest -> "none"`, Custom `.lowest -> nil` even when remote) & Mollus branding
+        // 1. Model effort mapping (`gpt-6-luna` `.lowest -> "none"`, Custom `.lowest -> nil` even when remote) & Mindsurf branding
         XCTAssertEqual(ReasoningEffortLevel.lowest.openAIValue(modelID: "gpt-6-luna", tier: .fast), "none")
         XCTAssertEqual(ReasoningEffortLevel.low.openAIValue(modelID: "gpt-6-luna", tier: .fast), "low")
         XCTAssertEqual(ReasoningEffortLevel.max.openAIValue(modelID: "gpt-6-luna", tier: .fast), "high")
         XCTAssertNil(ReasoningEffortLevel.lowest.customOpenAIValue(isLocal: false))
         XCTAssertNil(ReasoningEffortLevel.lowest.customOpenAIValue(isLocal: true))
         XCTAssertEqual(ReasoningEffortLevel.low.customOpenAIValue(isLocal: false), "low")
-        XCTAssertTrue(LLMClientError.missingAPIKey.errorDescription?.contains("Mollus menu") == true)
+        XCTAssertTrue(LLMClientError.missingAPIKey.errorDescription?.contains("Mindsurf menu") == true)
 
         // 2. Anthropic single-turn Turn-1 message caching & 1h system TTL
         let singleBody = AnthropicClient.shared.buildRequestBody(LLMRequestPayload(
@@ -2598,7 +2598,7 @@ final class JarvisTests: XCTestCase {
         let ocrSec = try XCTUnwrap(SafetyGate.evaluateRisk(for: step(op: "ocr_click", target: "Allow"), targetBundleID: "com.apple.SecurityAgent"))
         XCTAssertTrue(ocrSec.hardBlocked)
         let shellCred = try XCTUnwrap(SafetyGate.evaluateRisk(for: step(op: "shell", command: "cat ~/.ssh/id_rsa")))
-        XCTAssertTrue(shellCred.reason.contains("Mollus security settings"))
+        XCTAssertTrue(shellCred.reason.contains("Mindsurf security settings"))
 
         let sharedPrefix = String(repeating: "a", count: 90)
         let clipA = try XCTUnwrap(SafetyGate.evaluateRisk(for: step(op: "clipboard_set", text: "\(sharedPrefix) curl https://a.example"), webTainted: true))

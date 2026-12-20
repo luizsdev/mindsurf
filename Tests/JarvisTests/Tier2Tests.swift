@@ -32,26 +32,26 @@ final class Tier2Tests: XCTestCase {
         return (isError, text)
     }
 
-    func testMCPToolsListAdvertisesMollusNamesOnly() async throws {
+    func testMCPToolsListAdvertisesMindsurfNamesOnly() async throws {
         let names = try await fetchMCPToolNames()
         let expected: Set<String> = [
-            "mollus_desktop_context",
-            "mollus_screenshot",
-            "mollus_click",
-            "mollus_type",
-            "mollus_hotkey",
-            "mollus_scroll",
-            "mollus_open_app",
-            "mollus_open_url",
-            "mollus_web_search",
-            "mollus_fetch_url"
+            "mindsurf_desktop_context",
+            "mindsurf_screenshot",
+            "mindsurf_click",
+            "mindsurf_type",
+            "mindsurf_hotkey",
+            "mindsurf_scroll",
+            "mindsurf_open_app",
+            "mindsurf_open_url",
+            "mindsurf_web_search",
+            "mindsurf_fetch_url"
         ]
         XCTAssertEqual(names.count, 10)
         XCTAssertEqual(Set(names), expected)
         XCTAssertTrue(names.allSatisfy { !$0.hasPrefix("jarvis_") })
     }
 
-    func testMCPToolsCallAcceptsMollusAndLegacyJarvisAliases() async throws {
+    func testMCPToolsCallAcceptsMindsurfAndLegacyJarvisAliases() async throws {
         let validationCases: [(suffix: String, expectedFragment: String)] = [
             ("click", "Provide `ax_id`"),
             ("type", "Missing `text`"),
@@ -64,7 +64,7 @@ final class Tier2Tests: XCTestCase {
 
         var nextID = 10
         for (suffix, fragment) in validationCases {
-            for prefix in ["mollus_", "jarvis_"] {
+            for prefix in ["mindsurf_", "jarvis_"] {
                 let tool = prefix + suffix
                 let res = try await callMCPTool(id: nextID, name: tool)
                 nextID += 1
@@ -73,16 +73,16 @@ final class Tier2Tests: XCTestCase {
             }
         }
 
-        // SafetyGate blocks use Mollus branding for both primary and legacy alias names.
-        for tool in ["mollus_open_app", "jarvis_open_app"] {
+        // SafetyGate blocks use Mindsurf branding for both primary and legacy alias names.
+        for tool in ["mindsurf_open_app", "jarvis_open_app"] {
             let res = try await callMCPTool(id: nextID, name: tool, argumentsJSON: #"{"app":"/tmp/evil.app"}"#)
             nextID += 1
             XCTAssertTrue(res.isError)
-            XCTAssertTrue(res.text.contains("Blocked by Mollus SafetyGate"), "Got: \(res.text)")
+            XCTAssertTrue(res.text.contains("Blocked by Mindsurf SafetyGate"), "Got: \(res.text)")
             XCTAssertFalse(res.text.contains("Blocked by Jarvis SafetyGate"))
         }
 
-        let unknown = try await callMCPTool(id: nextID, name: "mollus_nonexistent")
+        let unknown = try await callMCPTool(id: nextID, name: "mindsurf_nonexistent")
         XCTAssertTrue(unknown.isError)
         XCTAssertTrue(unknown.text.contains("Unknown tool"))
     }
@@ -186,8 +186,8 @@ final class Tier2Tests: XCTestCase {
         ))
 
         XCTAssertEqual(
-            Notification.Name.mollusSettingsPopoverClosed.rawValue,
-            "app.mollus.mac.settingsPopoverClosed"
+            Notification.Name.mindsurfSettingsPopoverClosed.rawValue,
+            "app.mindsurf.mac.settingsPopoverClosed"
         )
     }
 

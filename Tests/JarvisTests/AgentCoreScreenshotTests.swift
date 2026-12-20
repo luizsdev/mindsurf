@@ -123,7 +123,7 @@ final class AgentCoreScreenshotTests: XCTestCase {
         }
         // Dense small text, the part JPEG finds expensive.
         let font = NSFont.systemFont(ofSize: 13)
-        let words = ["Invoice", "total", "Reply", "Forward", "Archive", "Mollus", "Meeting", "Tuesday", "attachment", "Draft", "1,284.50", "Subject:"]
+        let words = ["Invoice", "total", "Reply", "Forward", "Archive", "Mindsurf", "Meeting", "Tuesday", "attachment", "Draft", "1,284.50", "Subject:"]
         var y = height - 80
         var lineIndex = 0
         while y > 20 {

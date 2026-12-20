@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Run from Mollus after building the release. Uses no live inputs or provider.
+# Run from Mindsurf after building the release. Uses no live inputs or provider.
 set -euo pipefail
 cd "${0:A:h:h}"
 bin="$(./scripts/swiftpm.sh build -c release --show-bin-path)"

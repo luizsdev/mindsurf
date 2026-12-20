@@ -442,7 +442,7 @@ public final class JarvisOrchestrator {
     private var tightROIBaseline: (point: CGPoint, hash: UInt64)?
     /// Exact URLs returned by `web_search` this session (safe to open: an attacker cannot shape them).
     private var searchResultURLKeys: Set<String> = []
-    /// When Mollus last asked something, said it was waiting, or was told to hold on. For a short while after,
+    /// When Mindsurf last asked something, said it was waiting, or was told to hold on. For a short while after,
     /// whatever the user says is part of that exchange and can never be dropped as side talk.
     private var lastEngagementAt: Date?
 
@@ -463,7 +463,7 @@ public final class JarvisOrchestrator {
 
     // MARK: - Pause and resume (mouse takeover)
 
-    /// The user moved the mouse while Mollus was acting. Stop acting immediately but keep the task, the
+    /// The user moved the mouse while Mindsurf was acting. Stop acting immediately but keep the task, the
     /// steering queue and the history, so it can be resumed. Esc twice and the abort hotkey still hard-stop.
     public func pauseForUserTakeover() {
         InputInjector.shared.setAgentActing(false)
@@ -1578,7 +1578,7 @@ public final class JarvisOrchestrator {
             return
         }
 
-        // If the user just clicked Mollus's menu bar popover (e.g. New Session) and started speaking,
+        // If the user just clicked Mindsurf's menu bar popover (e.g. New Session) and started speaking,
         // cleanly close the Settings popover and yield focus back to their active app before acting!
         if PopoverMetricsState.shared.isVisible {
             PopoverMetricsState.shared.onRequestCloseSettingsPopover?()
@@ -2076,8 +2076,8 @@ public final class JarvisOrchestrator {
         let state = AppState.shared
         let startedWithErrorReply = (state.phase == .error)
         activeUserCommand = command
-        // Snapshot before this command can refresh it: was a conversation with Mollus already under way?
-        // Either Mollus asked or was told to hold on within the last two minutes, or a reply that invites an
+        // Snapshot before this command can refresh it: was a conversation with Mindsurf already under way?
+        // Either Mindsurf asked or was told to hold on within the last two minutes, or a reply that invites an
         // answer is still on screen.
         let engagedRecently = (lastEngagementAt.map {
             Date().timeIntervalSince($0) < IgnorePolicy.engagementWindowSeconds
@@ -2118,7 +2118,7 @@ public final class JarvisOrchestrator {
             state.phase = .sleeping
             WakeAndSTTManager.shared.resetTranscriptBufferForIdle()
             if !localReply.isEmpty {
-                state.appendLog("Mollus: \(localReply)")
+                state.appendLog("Mindsurf: \(localReply)")
                 SoundCuePlayer.shared.play(.done)
                 state.showReply(localReply, autoHideAfter: 2.5)
             }
@@ -2137,7 +2137,7 @@ public final class JarvisOrchestrator {
             if state.providerChoice == .codex {
                 state.errorPillLabel = "Connect Codex"
                 state.phase = .error
-                state.showReply("Select Use ChatGPT plan in Mollus settings to enable Codex.", autoHideAfter: 7,
+                state.showReply("Select Use ChatGPT plan in Mindsurf settings to enable Codex.", autoHideAfter: 7,
                                 actionLabel: "Settings", isError: true) {
                     PopoverMetricsState.shared.onRequestOpenSettingsPopover?()
                 }
@@ -2147,8 +2147,8 @@ public final class JarvisOrchestrator {
             state.phase = .error
             state.showReply(
                 state.providerChoice == .openRouter
-                    ? "Add your OpenRouter key in Mollus to continue."
-                    : "Open Mollus to choose a model and add an API key.",
+                    ? "Add your OpenRouter key in Mindsurf to continue."
+                    : "Open Mindsurf to choose a model and add an API key.",
                 autoHideAfter: 5.0,
                 actionLabel: "Add Key",
                 isError: true
@@ -2295,7 +2295,7 @@ public final class JarvisOrchestrator {
             axIDsRenumberedMidBatch = false
             let pauseEventsAtTurnStart = pauseEventCount
             // Keep open-session Turn 1 silent ONLY while optional fast triage checks for side chatter;
-            // otherwise show the Thinking orb IMMEDIATELY so Mollus never looks stuck or invisible!
+            // otherwise show the Thinking orb IMMEDIATELY so Mindsurf never looks stuck or invisible!
             if !willTriageOpenSession || turn >= 2 {
                 state.liveStatusText = turn == 1 ? Self.thinkingStatusLabel(for: command) : "Thinking"
                 state.phase = .thinking
@@ -3575,7 +3575,7 @@ public final class JarvisOrchestrator {
                 state.appendLog("Kept message despite ignore flag (turn \(turn), \(fromOpenSession ? "open mic" : "direct command"))")
             }
             if !honorIgnore && turn == 1 && !untrustedOrigin
-                && IgnorePolicy.directlyAddressesMollus(command, wakeWord: wakeWordForIgnore) {
+                && IgnorePolicy.directlyAddressesMindsurf(command, wakeWord: wakeWordForIgnore) {
                 lastEngagementAt = Date()
             }
             if honorIgnore {
@@ -3978,7 +3978,7 @@ public final class JarvisOrchestrator {
                 }
                 state.phase = .sleeping
                 WakeAndSTTManager.shared.resetTranscriptBufferForIdle()
-                // Words the model wanted dropped as side talk end quietly: no chime for something Mollus did nothing about.
+                // Words the model wanted dropped as side talk end quietly: no chime for something Mindsurf did nothing about.
                 let quietFinish = plan.ignore && !honorIgnore && plan.actions.isEmpty && streamExecutedCount == 0
                 if !quietFinish {
                     SoundCuePlayer.shared.play(.done)
@@ -4016,7 +4016,7 @@ public final class JarvisOrchestrator {
                         sessionMessages[memoIndex] = ConversationMessage(role: .assistant, text: updated)
                     }
                     lastUnsentSay = nil
-                    state.appendLog("Mollus: \(say)")
+                    state.appendLog("Mindsurf: \(say)")
                     // Contextual Skydive-style placement: anchor beside a drawing or cursor-targeted element;
                     // otherwise float cleanly at top-center below the status pill.
                     let replyAnchor: CGPoint? = {
@@ -4042,7 +4042,7 @@ public final class JarvisOrchestrator {
                     state.showReply(say, autoHideAfter: hideAfter, anchor: replyAnchor, avoidRect: replyAvoidRect)
                 } else {
                     if let say = plan.say?.trimmingCharacters(in: .whitespacesAndNewlines), !say.isEmpty {
-                        state.appendLog("Mollus (hidden): \(Self.trimDrawingLabel(say, maxLength: 120))")
+                        state.appendLog("Mindsurf (hidden): \(Self.trimDrawingLabel(say, maxLength: 120))")
                     }
                     if didStreamSay { state.dismissReply() }
                     // Be straight about Background Mode: say once per session when a task needed the front window.
@@ -4152,7 +4152,7 @@ public final class JarvisOrchestrator {
                 let safeFallback = state.enablePrivacyShield ? PrivacyRedactor.redactText(fallback) : fallback
                 appendOrMergeAssistantMessage("Replied: \(safeFallback)")
                 lastEngagementAt = Date()
-                state.appendLog("Mollus: \(fallback)")
+                state.appendLog("Mindsurf: \(fallback)")
                 let fallbackAvoid = Self.resolveReplyAvoidRect(
                     focusedLive: AccessibilityEngine.shared.focusedElementFrame(
                         excludedAppNames: state.excludedAppNameSet(),
@@ -7100,7 +7100,7 @@ public final class JarvisOrchestrator {
                 case .success(let item):
                     let when = LocalScheduler.describe(delay: item.fireAt.timeIntervalSince(now))
                     state.appendLog("Scheduled in \(when): \(item.label)")
-                    return SingleExecResult("scheduled \"\(item.label)\" in \(when) (kept in memory until Mollus quits)")
+                    return SingleExecResult("scheduled \"\(item.label)\" in \(when) (kept in memory until Mindsurf quits)")
                 }
             }
 
@@ -8233,7 +8233,7 @@ public final class JarvisOrchestrator {
         mapDrawingPairs(items, frame: frame).map(\.drawing)
     }
 
-    /// Returns true when a reply asks a clarifying question or indicates Mollus is waiting on user input.
+    /// Returns true when a reply asks a clarifying question or indicates Mindsurf is waiting on user input.
     public nonisolated static func looksLikeClarificationOrWait(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
@@ -9707,7 +9707,7 @@ public final class JarvisOrchestrator {
         }.value
     }
 
-    /// Tools that read or fetch data whose result the user expects Mollus to report back.
+    /// Tools that read or fetch data whose result the user expects Mindsurf to report back.
     public nonisolated static let infoGatheringOps: Set<String> = [
         "web_search", "fetch_url", "read_text", "find_files", "read_file",
         "screen_history", "cdp_eval", "shell", "applescript", "mcp_call"

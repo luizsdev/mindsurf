@@ -465,7 +465,7 @@
       "message",
       "please"
     ],
-    "defaultWakeWord" : "mollus",
+    "defaultWakeWord" : "mindsurf",
     "dormantLogitBias" : 1.65,
     "fuzzyBlockedWords" : [
       "the",
@@ -612,9 +612,9 @@
         "chavis",
         "jovis"
       ],
-      "mollus" : [
-        "mollusk",
-        "mollusc",
+      "mindsurf" : [
+        "mindsurfk",
+        "mindsurfc",
         "malus",
         "mollies"
       ]
@@ -660,8 +660,8 @@
       "would"
     ],
     "selectablePhrases" : [
-      "mollus",
-      "hey mollus"
+      "mindsurf",
+      "hey mindsurf"
     ],
     "titleWords" : [
       "mr",
@@ -738,9 +738,9 @@
         "chvis",
         "jarv"
       ],
-      "mollus" : [
-        "mollus",
-        "mollus's",
+      "mindsurf" : [
+        "mindsurf",
+        "mindsurf's",
         "molus",
         "mollis",
         "molles"

@@ -1354,7 +1354,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
         var pid: pid_t = 0
         AXUIElementGetPid(resolvedEl, &pid)
 
-        // If AX hit-testing lands on Mollus's own transient floating HUD/Status Pill outside our Settings
+        // If AX hit-testing lands on Mindsurf's own transient floating HUD/Status Pill outside our Settings
         // popover while another app (e.g. Brave's URL bar) is frontmost, pierce through to the real
         // frontmost app so SafetyGate inspects the true target instead of false-blocking our own HUD!
         if pid == getpid(),
@@ -1723,7 +1723,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
                   !Self.isPointInsideActiveConfirmationCard(globalPoint),
                   let front = NSWorkspace.shared.frontmostApplication,
                   front.processIdentifier != getpid() else {
-                return (false, "Blocked background AXPress on Mollus UI")
+                return (false, "Blocked background AXPress on Mindsurf UI")
             }
             let frontAppEl = AXUIElementCreateApplication(front.processIdentifier)
             AXUIElementSetMessagingTimeout(frontAppEl, 0.15)
@@ -2143,7 +2143,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
         var pid: pid_t = 0
         guard AXUIElementGetPid(el, &pid) == .success, pid > 0 else { return nil }
         if pid == getpid() {
-            return "Blocked AX action on Mollus UI"
+            return "Blocked AX action on Mindsurf UI"
         }
         guard let app = NSRunningApplication(processIdentifier: pid) else { return nil }
         let bid = app.bundleIdentifier ?? ""

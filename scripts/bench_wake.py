@@ -8,10 +8,10 @@ end = src.index("    /// Strip a wake word ONLY", start)
 program = "import Foundation\nenum Matcher {\n" + src[start:end] + "}\n" + """
 let input = [
     "show me the messages I got today", "can you find that for me",
-    "hey Mollus open Notes", "turn the volume down a little",
-    "we should ask Mollus tomorrow", "my meeting starts in five minutes",
-    "what am I looking at", "Mol lus scroll down", "Mollus",
-    "go back to the previous tab", "hello how is everyone today", "Mollus zoom in"
+    "hey Mindsurf open Notes", "turn the volume down a little",
+    "we should ask Mindsurf tomorrow", "my meeting starts in five minutes",
+    "what am I looking at", "Mol lus scroll down", "Mindsurf",
+    "go back to the previous tab", "hello how is everyone today", "Mindsurf zoom in"
 ]
 var results = [Double]()
 for run in 0...7 {
@@ -19,7 +19,7 @@ for run in 0...7 {
     var count = 0
     for _ in 0..<250 {
         for text in input {
-            count += Matcher.findWakeMatchRanges(in: text, wakeWord: "mollus").count
+            count += Matcher.findWakeMatchRanges(in: text, wakeWord: "mindsurf").count
         }
     }
     let elapsed = DispatchTime.now().uptimeNanoseconds - start

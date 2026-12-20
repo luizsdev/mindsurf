@@ -4,11 +4,11 @@ import Foundation
 ///
 /// Honoring it erases the user's message from session memory and ends the turn, so it is limited to the one
 /// case it exists for: an open-mic first turn that might be background talk. It is never honored after a wake
-/// word, for typed commands, on a later turn of a task, when the words plainly address Mollus, or while a
-/// conversation with Mollus is in progress. An `ignore` that is not honored is treated as `ignore: false`:
+/// word, for typed commands, on a later turn of a task, when the words plainly address Mindsurf, or while a
+/// conversation with Mindsurf is in progress. An `ignore` that is not honored is treated as `ignore: false`:
 /// the message stays in memory, any `say` is shown, and a plan with no actions simply ends the turn.
 public enum IgnorePolicy {
-    /// How long after Mollus asked something or was told to wait a follow-up counts as part of that exchange.
+    /// How long after Mindsurf asked something or was told to wait a follow-up counts as part of that exchange.
     public static let engagementWindowSeconds: TimeInterval = 120
 
     private static let directAddressPhrases: [String] = [
@@ -40,7 +40,7 @@ public enum IgnorePolicy {
         low.split { !$0.isLetter && !$0.isNumber && $0 != "'" }.map(String.init)
     }
 
-    /// The user told Mollus to wait or not act yet. This is an instruction to keep, never side talk.
+    /// The user told Mindsurf to wait or not act yet. This is an instruction to keep, never side talk.
     public static func isHoldInstruction(_ command: String) -> Bool {
         let low = normalized(command)
         guard !low.isEmpty, !WakeAndSTTManager.looksLikeThirdPersonOrHypothetical(low) else { return false }
@@ -49,9 +49,9 @@ public enum IgnorePolicy {
         return tokens.first == "wait" || tokens == ["hold", "up"]
     }
 
-    /// The words are plainly said to Mollus: the wake word used as a name, a second-person request or question,
-    /// or an instruction to wait. Hypothetical talk about Mollus ("if I say stop, it stops") does not count.
-    public static func directlyAddressesMollus(_ command: String, wakeWord: String) -> Bool {
+    /// The words are plainly said to Mindsurf: the wake word used as a name, a second-person request or question,
+    /// or an instruction to wait. Hypothetical talk about Mindsurf ("if I say stop, it stops") does not count.
+    public static func directlyAddressesMindsurf(_ command: String, wakeWord: String) -> Bool {
         let low = normalized(command)
         guard !low.isEmpty, !WakeAndSTTManager.looksLikeThirdPersonOrHypothetical(low) else { return false }
         if isHoldInstruction(low) { return true }
@@ -60,7 +60,7 @@ public enum IgnorePolicy {
         let tokens = words(low)
         guard !tokens.isEmpty else { return false }
         // Wake word as a form of address: first or last word, optionally after "hey" / "ok" / "okay".
-        var names: Set<String> = ["mollus", "jarvis"]
+        var names: Set<String> = ["mindsurf", "jarvis"]
         let wake = normalized(wakeWord)
         if !wake.isEmpty { names.insert(wake) }
         let greetings: Set<String> = ["hey", "ok", "okay", "yo", "hi", "hello", "so", "and", "please"]
@@ -73,7 +73,7 @@ public enum IgnorePolicy {
         return tokens.contains(where: { secondPerson.contains($0) })
     }
 
-    /// Mollus's last reply asked something or said it was waiting, so the next thing the user says is an answer.
+    /// Mindsurf's last reply asked something or said it was waiting, so the next thing the user says is an answer.
     public static func assistantInvitedAReply(_ assistantText: String?) -> Bool {
         guard let text = assistantText?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
             return false
@@ -100,7 +100,7 @@ public enum IgnorePolicy {
     ) -> Bool {
         guard fromOpenSession, turn == 1, !untrustedOrigin else { return false }
         if engagedRecently { return false }
-        return !directlyAddressesMollus(command, wakeWord: wakeWord)
+        return !directlyAddressesMindsurf(command, wakeWord: wakeWord)
     }
 
     public static func shouldHonorIgnore(
@@ -174,7 +174,7 @@ public enum IdleTurnPolicy {
         return .proceed
     }
 
-    /// Stuck means Mollus acted and it did not work: the same action repeated, the screen did not change after
+    /// Stuck means Mindsurf acted and it did not work: the same action repeated, the screen did not change after
     /// acting, or actions kept failing. Re-checking or waiting without acting is a stall, which gets a hint but
     /// no extra effort.
     public static func countsAsStuck(

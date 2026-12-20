@@ -19,7 +19,7 @@ final class AgentCoreIgnoreTests: XCTestCase {
             turn: turn,
             untrustedOrigin: untrustedOrigin,
             command: command,
-            wakeWord: "mollus",
+            wakeWord: "mindsurf",
             engagedRecently: engagedRecently
         )
     }
@@ -45,33 +45,33 @@ final class AgentCoreIgnoreTests: XCTestCase {
         XCTAssertFalse(honored(untrustedOrigin: true))
     }
 
-    // MARK: - Condition 3: words that address Mollus, or an exchange already under way
+    // MARK: - Condition 3: words that address Mindsurf, or an exchange already under way
 
-    func testIgnoreIsNotHonoredWhenTheWordsAddressMollus() {
+    func testIgnoreIsNotHonoredWhenTheWordsAddressMindsurf() {
         // The owner's log: these were erased.
         XCTAssertFalse(honored(command: "don't do anything yet, I'm going to explain what I need"))
         XCTAssertFalse(honored(command: "Why aren't you doing anything?"))
         XCTAssertFalse(honored(command: "That's everything"))
         XCTAssertFalse(honored(command: "I want you to draft a post"))
-        XCTAssertFalse(honored(command: "Mollus, draft a post about the launch"))
-        XCTAssertFalse(honored(command: "hey mollus what time is it"))
-        XCTAssertFalse(honored(command: "open the settings for me Mollus"))
+        XCTAssertFalse(honored(command: "Mindsurf, draft a post about the launch"))
+        XCTAssertFalse(honored(command: "hey mindsurf what time is it"))
+        XCTAssertFalse(honored(command: "open the settings for me Mindsurf"))
         XCTAssertFalse(honored(command: "can you hear me"))
         XCTAssertFalse(honored(command: "wait"))
         XCTAssertFalse(honored(command: "hold on, not yet"))
     }
 
-    func testHypotheticalTalkAboutMollusCanStillBeIgnored() {
-        // The case `ignore` exists for: describing Mollus to someone else.
+    func testHypotheticalTalkAboutMindsurfCanStillBeIgnored() {
+        // The case `ignore` exists for: describing Mindsurf to someone else.
         XCTAssertTrue(honored(command: "if I say stop it stops listening"))
         XCTAssertTrue(honored(command: "when you say the wake word it will stop"))
-        XCTAssertFalse(IgnorePolicy.directlyAddressesMollus("if you say stop, it stops", wakeWord: "mollus"))
+        XCTAssertFalse(IgnorePolicy.directlyAddressesMindsurf("if you say stop, it stops", wakeWord: "mindsurf"))
         XCTAssertFalse(IgnorePolicy.isHoldInstruction("if I say wait it stops"))
     }
 
-    func testIgnoreIsNotHonoredRightAfterMollusAskedOrWaited() {
-        // "draft an X post about Mollus" right after "don't do anything yet": part of the same exchange.
-        XCTAssertFalse(honored(command: "draft an X post about Mollus and the new release", engagedRecently: true))
+    func testIgnoreIsNotHonoredRightAfterMindsurfAskedOrWaited() {
+        // "draft an X post about Mindsurf" right after "don't do anything yet": part of the same exchange.
+        XCTAssertFalse(honored(command: "draft an X post about Mindsurf and the new release", engagedRecently: true))
         XCTAssertTrue(honored(command: "draft an X post about the weather and the new release", engagedRecently: false))
     }
 
@@ -97,16 +97,16 @@ final class AgentCoreIgnoreTests: XCTestCase {
     func testHoldOnlyAppliesWhereIgnoreCouldBeHonored() {
         // No hold is needed (actions may stream at once) whenever `ignore` could not be honored anyway.
         XCTAssertFalse(IgnorePolicy.ignoreCouldBeHonored(
-            fromOpenSession: false, turn: 1, untrustedOrigin: false, command: "open notes", wakeWord: "mollus", engagedRecently: false
+            fromOpenSession: false, turn: 1, untrustedOrigin: false, command: "open notes", wakeWord: "mindsurf", engagedRecently: false
         ))
         XCTAssertFalse(IgnorePolicy.ignoreCouldBeHonored(
-            fromOpenSession: true, turn: 2, untrustedOrigin: false, command: "open notes", wakeWord: "mollus", engagedRecently: false
+            fromOpenSession: true, turn: 2, untrustedOrigin: false, command: "open notes", wakeWord: "mindsurf", engagedRecently: false
         ))
         XCTAssertFalse(IgnorePolicy.ignoreCouldBeHonored(
-            fromOpenSession: true, turn: 1, untrustedOrigin: false, command: "can you open notes", wakeWord: "mollus", engagedRecently: false
+            fromOpenSession: true, turn: 1, untrustedOrigin: false, command: "can you open notes", wakeWord: "mindsurf", engagedRecently: false
         ))
         XCTAssertTrue(IgnorePolicy.ignoreCouldBeHonored(
-            fromOpenSession: true, turn: 1, untrustedOrigin: false, command: "open notes", wakeWord: "mollus", engagedRecently: false
+            fromOpenSession: true, turn: 1, untrustedOrigin: false, command: "open notes", wakeWord: "mindsurf", engagedRecently: false
         ))
     }
 
@@ -238,7 +238,7 @@ final class AgentCoreIgnoreTests: XCTestCase {
         XCTAssertEqual(first, second)
         let text = try XCTUnwrap(String(data: first, encoding: .utf8))
         XCTAssertTrue(text.contains(json))
-        XCTAssertFalse(text.contains("@@MOLLUS"))
+        XCTAssertFalse(text.contains("@@MINDSURF"))
         XCTAssertNotNil(try JSONSerialization.jsonObject(with: first) as? [String: Any])
     }
 

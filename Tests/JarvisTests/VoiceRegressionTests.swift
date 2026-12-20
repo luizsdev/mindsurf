@@ -34,11 +34,11 @@ final class VoiceRegressionTests: XCTestCase {
         )
         // The headline numbers, spelled out.
         XCTAssertEqual(report.wakeRecall, 1.0, "missed: \(report.missedWakeIDs)")
-        XCTAssertEqual(report.falseWakeIDs, [], "A mention of the name must never wake Mollus")
+        XCTAssertEqual(report.falseWakeIDs, [], "A mention of the name must never wake Mindsurf")
         XCTAssertEqual(report.wrongCommandIDs, [])
         XCTAssertEqual(report.sideConversationDropped, corpus.sideConversation.count)
         XCTAssertEqual(report.commandsWronglyDropped, [])
-        XCTAssertEqual(report.lostRemainderIDs, [], "Words after an early cut must still reach Mollus")
+        XCTAssertEqual(report.lostRemainderIDs, [], "Words after an early cut must still reach Mindsurf")
         XCTAssertEqual(report.endpointByKind["instant"]?.delayP50Ms, 300)
         XCTAssertEqual(report.endpointByKind["complete"]?.delayP50Ms, 460)
         XCTAssertEqual(report.endpointByKind["thinkingPause"]?.earlyCuts, 0)
@@ -176,28 +176,28 @@ final class VoiceRegressionTests: XCTestCase {
     func testWakeTimingFromRecognizerPartials() {
         typealias Partial = VoiceRegressionHarness.TimedPartial
         func wake(_ partials: [Partial]) -> Double? {
-            VoiceRegressionHarness.wakeTime(partials: partials, wakeWord: "mollus", lexicon: english)
+            VoiceRegressionHarness.wakeTime(partials: partials, wakeWord: "mindsurf", lexicon: english)
         }
 
         // Direct address wakes on the first partial that shows it.
-        XCTAssertEqual(wake([Partial(time: 0.24, text: "Ben"), Partial(time: 0.40, text: "Mollus"), Partial(time: 0.9, text: "Mollus open")]), 0.40)
+        XCTAssertEqual(wake([Partial(time: 0.24, text: "Ben"), Partial(time: 0.40, text: "Mindsurf"), Partial(time: 0.9, text: "Mindsurf open")]), 0.40)
 
         // A recognizer spelling of a title is still a title: this exact sequence used to wake.
         XCTAssertNil(wake([
             Partial(time: 0.3, text: "Sargent"),
-            Partial(time: 0.6, text: "Sargent Mollus"),
-            Partial(time: 0.9, text: "Sargent Mollus, stop"),
-            Partial(time: 1.4, text: "Sergeant Mollus, stop right there.")
+            Partial(time: 0.6, text: "Sargent Mindsurf"),
+            Partial(time: 0.9, text: "Sargent Mindsurf, stop"),
+            Partial(time: 1.4, text: "Sergeant Mindsurf, stop right there.")
         ]))
 
-        // "a mollus" alone wakes only after it has stayed unchanged for the bare-wake delay.
-        XCTAssertNil(wake([Partial(time: 0.5, text: "a mollus"), Partial(time: 0.7, text: "a mollus")]))
-        XCTAssertEqual(wake([Partial(time: 0.5, text: "a mollus"), Partial(time: 0.7, text: "a mollus"), Partial(time: 0.96, text: "a mollus")]), 0.96)
+        // "a mindsurf" alone wakes only after it has stayed unchanged for the bare-wake delay.
+        XCTAssertNil(wake([Partial(time: 0.5, text: "a mindsurf"), Partial(time: 0.7, text: "a mindsurf")]))
+        XCTAssertEqual(wake([Partial(time: 0.5, text: "a mindsurf"), Partial(time: 0.7, text: "a mindsurf"), Partial(time: 0.96, text: "a mindsurf")]), 0.96)
         // More words cancel it.
-        XCTAssertNil(wake([Partial(time: 0.5, text: "a mollus"), Partial(time: 0.8, text: "a mollus burner"), Partial(time: 1.6, text: "a mollus burner")]))
+        XCTAssertNil(wake([Partial(time: 0.5, text: "a mindsurf"), Partial(time: 0.8, text: "a mindsurf burner"), Partial(time: 1.6, text: "a mindsurf burner")]))
 
         // Hypotheticals never wake.
-        XCTAssertNil(wake([Partial(time: 0.5, text: "if I say"), Partial(time: 1.0, text: "if I say Mollus open YouTube")]))
+        XCTAssertNil(wake([Partial(time: 0.5, text: "if I say"), Partial(time: 1.0, text: "if I say Mindsurf open YouTube")]))
         XCTAssertNil(wake([]))
     }
 
@@ -242,7 +242,7 @@ final class VoiceRegressionTests: XCTestCase {
 
     func testCommandLineGateExitsCleanOnTheShippedCorpus() {
         XCTAssertEqual(
-            VoiceRegressionHarness.runCommandLine(arguments: ["Mollus", "--voice-regression", "--corpus", corpusURL.path]),
+            VoiceRegressionHarness.runCommandLine(arguments: ["Mindsurf", "--voice-regression", "--corpus", corpusURL.path]),
             0
         )
     }
@@ -251,10 +251,10 @@ final class VoiceRegressionTests: XCTestCase {
     /// produces usable audio; the recognizer pass itself runs from the optimized binary.
     func testSystemVoiceProducesSpeechForTheAudioLayer() throws {
         let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mollus-voice-test-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("mindsurf-voice-test-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        guard let samples = VoiceRegressionHarness.synthesize("Mollus, open YouTube", voice: "Samantha", directory: directory) else {
+        guard let samples = VoiceRegressionHarness.synthesize("Mindsurf, open YouTube", voice: "Samantha", directory: directory) else {
             throw XCTSkip("Speech synthesis is not available here (sandbox, no speech service, or the voice is missing)")
         }
         XCTAssertGreaterThan(samples.count, 8_000, "At least half a second of audio")

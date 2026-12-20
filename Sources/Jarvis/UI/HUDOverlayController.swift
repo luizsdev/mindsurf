@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// Fully non-activating, click-through overlay panel so Mollus's transparent HUD canvas never steals focus.
+/// Fully non-activating, click-through overlay panel so Mindsurf's transparent HUD canvas never steals focus.
 private final class HUDPassthroughPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }

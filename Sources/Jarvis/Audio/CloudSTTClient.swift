@@ -83,7 +83,7 @@ public final class CloudSTTClient: @unchecked Sendable {
         pcm16k: [Int16],
         mode: STTProviderMode,
         apiKey: String,
-        wakeWord: String = "mollus",
+        wakeWord: String = "mindsurf",
         contextPrompt: String? = nil
     ) async -> TranscriptionOutcome {
         guard let url = mode.endpointURL,
@@ -138,7 +138,7 @@ public final class CloudSTTClient: @unchecked Sendable {
         pcm16k: [Int16],
         mode: STTProviderMode,
         apiKey: String,
-        wakeWord: String = "mollus",
+        wakeWord: String = "mindsurf",
         contextPrompt: String? = nil
     ) async -> (text: String, latencyMs: Int)? {
         if case .text(let text, let latencyMs) = await transcribeOutcome(
@@ -165,7 +165,7 @@ public final class CloudSTTClient: @unchecked Sendable {
         windowTitle: String? = nil
     ) -> String {
         let cleanWake = wakeWord.trimmingCharacters(in: .whitespacesAndNewlines)
-        var parts: [String] = ["Voice command for \(cleanWake.isEmpty ? "Mollus" : cleanWake), a macOS assistant."]
+        var parts: [String] = ["Voice command for \(cleanWake.isEmpty ? "Mindsurf" : cleanWake), a macOS assistant."]
         if let app = frontmostApp?.trimmingCharacters(in: .whitespacesAndNewlines), !app.isEmpty {
             parts.append("Active app: \(app).")
         }
@@ -328,7 +328,7 @@ public final class CloudSTTClient: @unchecked Sendable {
         var out = cloudText.trimmingCharacters(in: .whitespacesAndNewlines)
         if capturedViaWakeWord {
             // Single-utterance refinement clips: strip a leading wake word first so a wake word
-            // mentioned later in the same command (e.g. "Mollus, message Dad saying Hi, this is Mollus")
+            // mentioned later in the same command (e.g. "Mindsurf, message Dad saying Hi, this is Mindsurf")
             // never discards the command text before it.
             if let afterLeading = WakeAndSTTManager.stripLeadingWakeWord(in: out, wakeWord: wakeWord) {
                 out = afterLeading

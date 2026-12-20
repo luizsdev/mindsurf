@@ -344,7 +344,7 @@ public final class PopoverMetricsState: ObservableObject {
         visibilityLock.withLock { $0 }
     }
 
-    /// Thread-safe ~6 ns geometric check for Accessibility hit-testing: returns `true` ONLY when Mollus's Settings
+    /// Thread-safe ~6 ns geometric check for Accessibility hit-testing: returns `true` ONLY when Mindsurf's Settings
     /// popover is genuinely open AND `point` falls inside it (or frame is not yet known).
     public nonisolated static func isPointInsideOpenSettingsPopover(_ point: CGPoint, padding: CGFloat = 12) -> Bool {
         guard visibilityLock.withLock({ $0 }) else { return false }
@@ -558,7 +558,7 @@ public final class AppState: ObservableObject {
         pendingPillTarget = StatusPillController.knownTarget(inCommand: command) ?? ""
     }
     /// Optional known target for the pill's verb ("YouTube" in "Opening YouTube"). Only ever an app
-    /// or site name Mollus resolved itself, never transcript or on-screen text.
+    /// or site name Mindsurf resolved itself, never transcript or on-screen text.
     @Published public var liveStatusTarget: String = ""
     /// Brief (~1 s) emerald stroke flash on the status pill acknowledging a live steering note.
     @Published public var steeringNotedFlash: Bool = false
@@ -625,9 +625,9 @@ public final class AppState: ObservableObject {
     @Published public var availableUpdateTag: String? = nil
 
     // Persisted preferences (non-secret)
-    @Published var codexEnabled = UserDefaults.standard.bool(forKey: "mollus.codex.consent") {
+    @Published var codexEnabled = UserDefaults.standard.bool(forKey: "mindsurf.codex.consent") {
         didSet {
-            UserDefaults.standard.set(codexEnabled, forKey: "mollus.codex.consent")
+            UserDefaults.standard.set(codexEnabled, forKey: "mindsurf.codex.consent")
             if !codexEnabled { CodexPlanner.shared.disconnect() }
         }
     }
@@ -642,7 +642,7 @@ public final class AppState: ObservableObject {
         didSet { UserDefaults.standard.set(reasoningEffort.rawValue, forKey: "jarvis.reasoningEffort") }
     }
     // Assistant name for prompts and legacy transcript utilities only.
-    public let wakeWord = "mollus"
+    public let wakeWord = "mindsurf"
     @Published public var enableChimes: Bool {
         didSet { UserDefaults.standard.set(enableChimes, forKey: "jarvis.enableChimes") }
     }
@@ -1070,11 +1070,11 @@ public final class AppState: ObservableObject {
         UserDefaults.standard.removeObject(forKey: Self.monthlyUsageKey)
     }
 
-    private static let logWriteQueue = DispatchQueue(label: "app.mollus.mac.eventlog", qos: .utility)
+    private static let logWriteQueue = DispatchQueue(label: "app.mindsurf.mac.eventlog", qos: .utility)
 
     private nonisolated static func writeLogSnapshotToDisk(_ snapshot: String) {
         let fm = FileManager.default
-        let logDir = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Mollus", isDirectory: true)
+        let logDir = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Mindsurf", isDirectory: true)
         try? fm.createDirectory(at: logDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: logDir.path)
 
@@ -1135,7 +1135,7 @@ public final class AppState: ObservableObject {
         }
     }
 
-    /// Clears the in-memory activity log and truncates `~/Library/Logs/Mollus/events.log`.
+    /// Clears the in-memory activity log and truncates `~/Library/Logs/Mindsurf/events.log`.
     public func clearLogs() {
         logFlushTask?.cancel()
         logFlushTask = nil
@@ -1278,7 +1278,7 @@ public final class AppState: ObservableObject {
         }
     }
 
-    /// Keyless, zero-permission offline visual tour showcasing Mollus's orb, cursor arc, hand-drawn overlay, and reply card.
+    /// Keyless, zero-permission offline visual tour showcasing Mindsurf's orb, cursor arc, hand-drawn overlay, and reply card.
     public func playOfflineDemoTour() {
         guard phase == .sleeping, pendingConfirmation == nil else { return }
         demoTourTask?.cancel()
@@ -1377,7 +1377,7 @@ public final class AppState: ObservableObject {
             self.phase = .sleeping
             self.liveStatusText = ""
             self.showReply(
-                "Offline Demo\nMollus listens **100% locally**, draws right over your screen, and pauses this card while you hover to copy or scroll. Add an API key (or local Ollama) whenever you're ready!",
+                "Offline Demo\nMindsurf listens **100% locally**, draws right over your screen, and pauses this card while you hover to copy or scroll. Add an API key (or local Ollama) whenever you're ready!",
                 autoHideAfter: 6.0,
                 speak: false,
                 anchor: boxCenter
@@ -1454,7 +1454,7 @@ public final class AppState: ObservableObject {
             // With no spoken voice, VoiceOver users still need to hear the reply.
             AccessibilityAnnouncer.announce(spokenText, highPriority: isErrorReply)
         }
-        // While Mollus's own question is on screen, a one-word answer is an answer, not noise.
+        // While Mindsurf's own question is on screen, a one-word answer is an answer, not noise.
         if invitesAnswer, !isErrorReply {
             ShortAnswerWindow.open(forSeconds: max(seconds ?? 20.0, 12.0))
         } else {
@@ -1534,7 +1534,7 @@ public final class AppState: ObservableObject {
         if drawings.isEmpty { drawingsOwnerPID = nil }
     }
 
-    /// Auto-clears on-screen annotations when the app they were drawn on quits or loses focus (ignoring Mollus itself).
+    /// Auto-clears on-screen annotations when the app they were drawn on quits or loses focus (ignoring Mindsurf itself).
     public func handleWorkspaceAppChanged(
         activePID: pid_t? = nil,
         terminatedPID: pid_t? = nil,

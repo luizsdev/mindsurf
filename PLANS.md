@@ -21,4 +21,4 @@ Assumptions based on the request and both repos
 
 ## Local verification
 
-The native render and comparison are in docs/controls.png and docs/controls-review.md. Reproducible checks and limits are in docs/performance.md. An initial test copy stays at build/Mollus.app. Subsequent builds use separate output directories so testers can keep using an earlier copy. The standalone CLT test path runs Swift Testing. Full XCTest coverage requires Xcode.
+The native render and comparison are in docs/controls.png and docs/controls-review.md. Reproducible checks and limits are in docs/performance.md. An initial test copy stays at build/Mindsurf.app. Subsequent builds use separate output directories so testers can keep using an earlier copy. The standalone CLT test path runs Swift Testing. Full XCTest coverage requires Xcode.

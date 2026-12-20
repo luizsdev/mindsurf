@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "Mollus",
+    name: "Mindsurf",
     platforms: [
         .macOS(.v14)
     ],
     products: [
-        .executable(name: "Mollus", targets: ["Jarvis"]),
+        .executable(name: "Mindsurf", targets: ["Jarvis"]),
         .library(name: "JarvisCore", targets: ["JarvisCore"])
     ],
     dependencies: [
@@ -50,6 +50,6 @@ let package = Package(
             path: "Sources/JarvisEntry"
         ),
         .testTarget(name: "JarvisTests", dependencies: ["JarvisCore"]),
-        .testTarget(name: "MollusTests", dependencies: ["JarvisCore"])
+        .testTarget(name: "MindsurfTests", dependencies: ["JarvisCore"])
     ]
 )

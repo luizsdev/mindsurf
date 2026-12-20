@@ -2,32 +2,32 @@ import Foundation
 import os
 
 // Pure, testable turn-taking decisions for the voice loop: who is being addressed, when an
-// utterance has ended, and whether a short reply answers Mollus's own question. Nothing in this
+// utterance has ended, and whether a short reply answers Mindsurf's own question. Nothing in this
 // file touches audio, the main actor or the network, so the regression harness can replay
 // transcripts through it faster than real time.
 
 // MARK: - Dormant wake: direct address only
 
-/// Result of looking for a wake word in a transcript while Mollus is dormant.
+/// Result of looking for a wake word in a transcript while Mindsurf is dormant.
 public enum DormantWakeDecision: Equatable, Sendable {
-    /// No wake word, or only mentions of it ("the Mollus team", "I told Mollus").
+    /// No wake word, or only mentions of it ("the Mindsurf team", "I told Mindsurf").
     case none
-    /// The speaker addressed Mollus. `command` is what followed (empty for a bare wake).
+    /// The speaker addressed Mindsurf. `command` is what followed (empty for a bare wake).
     case direct(command: String)
-    /// The wake word ended the transcript with one unexplained word before it ("a mollus").
+    /// The wake word ended the transcript with one unexplained word before it ("a mindsurf").
     /// Wake only if no further words arrive within `ambiguousBareWakeDelayMs`.
     case ambiguousBare
 }
 
 public extension WakeAndSTTManager {
 
-    /// Decides whether a dormant transcript addresses Mollus directly.
+    /// Decides whether a dormant transcript addresses Mindsurf directly.
     ///
     /// A wake word counts as an address when it opens the utterance (after optional lead-ins such
     /// as "hey" or "okay so"), follows a sentence boundary, or is followed by a command cue
-    /// ("Mollus open ...", "Mollus, can you ..."). A wake word that sits mid-sentence with no
-    /// command after it, or right after a determiner, copula or title ("the Mollus team",
-    /// "this is Mollus", "Detective Mollus"), is a mention and never wakes.
+    /// ("Mindsurf open ...", "Mindsurf, can you ..."). A wake word that sits mid-sentence with no
+    /// command after it, or right after a determiner, copula or title ("the Mindsurf team",
+    /// "this is Mindsurf", "Detective Mindsurf"), is a mention and never wakes.
     nonisolated static func classifyDormantWake(
         in transcript: String,
         wakeWord: String,
@@ -90,14 +90,14 @@ public extension WakeAndSTTManager {
             let prev = preceding[preceding.count - 1]
             let prevIsMentionMarker = lexicon.nonAddressPrecedingWords.contains(prev) || lexicon.titleWords.contains(prev)
             if prevIsMentionMarker {
-                // "a mollus open youtube": a small recognizer can hear "hey" as "a". Only that one
+                // "a mindsurf open youtube": a small recognizer can hear "hey" as "a". Only that one
                 // leading slot is forgiven, and only with a command or a bare wake after it.
                 guard startIdx == 1, prev == "a" else { return .mention }
                 if commandCue { return .direct }
                 return hasFollowingWord ? .mention : .ambiguous
             }
 
-            // Some other word precedes the wake word mid-sentence ("see you at five mollus ...").
+            // Some other word precedes the wake word mid-sentence ("see you at five mindsurf ...").
             if commandCue { return .direct }
             if !hasFollowingWord && startIdx == 1 { return .ambiguous }
             return .mention
@@ -122,7 +122,7 @@ public extension WakeAndSTTManager {
     }
 
     /// The part of a wake phrase worth biasing the recognizer toward while dormant: the name,
-    /// without a leading greeting ("hey mollus" biases "mollus" only, so "hey" is not over-heard).
+    /// without a leading greeting ("hey mindsurf" biases "mindsurf" only, so "hey" is not over-heard).
     nonisolated static func wakeBiasPhrase(
         for wakeWord: String,
         lexicon: VoiceLexicon.Resolved = VoiceLexicon.active
@@ -140,7 +140,7 @@ public extension WakeAndSTTManager {
 
 // MARK: - Endpointing
 
-/// How long Mollus waits in silence before treating an utterance as finished.
+/// How long Mindsurf waits in silence before treating an utterance as finished.
 public enum VoiceEndpointPolicy {
 
     public struct Context: Equatable, Sendable {
@@ -325,9 +325,9 @@ public enum VoiceEndpointPolicy {
     }
 }
 
-// MARK: - Short answers to Mollus's own questions
+// MARK: - Short answers to Mindsurf's own questions
 
-/// While a clarifying question from Mollus is on screen, one-word replies ("yes", "no", "okay",
+/// While a clarifying question from Mindsurf is on screen, one-word replies ("yes", "no", "okay",
 /// "the second one") are answers, not open-mic noise. The window is opened when such a reply is
 /// shown and closes when it is dismissed, answered or times out.
 public enum ShortAnswerWindow {
@@ -580,7 +580,7 @@ public enum OpenMicAddressee {
         return .unclear
     }
 
-    /// True when a live open-mic partial clearly reads as addressed to Mollus so the status pill
+    /// True when a live open-mic partial clearly reads as addressed to Mindsurf so the status pill
     /// can expand from the small mic icon into the glowing Listening orb right away, without
     /// falsely flashing on side conversation or video audio.
     public static func shouldShowListeningOrb(
@@ -677,7 +677,7 @@ public enum VoiceIntentClassifier {
         case dormant
         /// Open session, nothing running.
         case awake
-        /// Open session, one of Mollus's questions is on screen.
+        /// Open session, one of Mindsurf's questions is on screen.
         case awaitingAnswer
         /// A task is running.
         case working

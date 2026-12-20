@@ -145,7 +145,7 @@ public enum DiagnosticsReport {
 
     /// Log prefixes whose remainder is something the user said, typed, or was told.
     private static let spokenPrefixes: [String] = [
-        "User:", "Mollus:", "Mollus (hidden):", "Jarvis:", "Jarvis (hidden):", "Steer:", "STT", "Live dictated", "Live scrolled",
+        "User:", "Mindsurf:", "Mindsurf (hidden):", "Jarvis:", "Jarvis (hidden):", "Steer:", "STT", "Live dictated", "Live scrolled",
         "Mid-task triage", "Speculative"
     ]
 
@@ -182,7 +182,7 @@ public enum DiagnosticsReport {
         public var timings: [VoiceTurnTiming]
         public var lastError: String?
         public var recentLog: [String]
-        /// Process memory at the moment of copying, plus what Mollus was doing then.
+        /// Process memory at the moment of copying, plus what Mindsurf was doing then.
         public var memory: [(String, String)]
 
         public init(
@@ -213,7 +213,7 @@ public enum DiagnosticsReport {
     /// Renders a snapshot as plain text (pure, so the redaction is testable).
     public static func render(_ snapshot: Snapshot, logLineLimit: Int = 40, timingLimit: Int = 10) -> String {
         var out: [String] = []
-        out.append("Mollus diagnostics")
+        out.append("Mindsurf diagnostics")
         out.append("Version: \(snapshot.appVersion) (\(snapshot.build))")
         out.append("macOS: \(snapshot.osVersion)")
         out.append("")

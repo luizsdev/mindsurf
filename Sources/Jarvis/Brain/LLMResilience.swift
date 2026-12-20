@@ -427,7 +427,7 @@ public enum LLMErrorClassifier {
         case .missingKey:
             return LLMErrorPresentation(
                 kind: kind,
-                message: "No API key saved. Add one in Mollus's settings.",
+                message: "No API key saved. Add one in Mindsurf's settings.",
                 actionLabel: "Add Key",
                 action: .openSettings
             )
@@ -462,21 +462,21 @@ public enum LLMErrorClassifier {
         case .rateLimited:
             return LLMErrorPresentation(
                 kind: kind,
-                message: "\(name) is rate limiting your key. Mollus already retried, so wait a few seconds and try again.",
+                message: "\(name) is rate limiting your key. Mindsurf already retried, so wait a few seconds and try again.",
                 actionLabel: retryLabel,
                 action: .retry
             )
         case .overloaded:
             return LLMErrorPresentation(
                 kind: kind,
-                message: "\(name) is overloaded right now. Mollus already retried, so try again in a moment.",
+                message: "\(name) is overloaded right now. Mindsurf already retried, so try again in a moment.",
                 actionLabel: retryLabel,
                 action: .retry
             )
         case .serverError:
             return LLMErrorPresentation(
                 kind: kind,
-                message: "\(name) had a server error. Mollus already retried, so try again in a moment.",
+                message: "\(name) had a server error. Mindsurf already retried, so try again in a moment.",
                 actionLabel: retryLabel,
                 action: .retry
             )
@@ -497,7 +497,7 @@ public enum LLMErrorClassifier {
         case .network:
             return LLMErrorPresentation(
                 kind: kind,
-                message: "Mollus could not reach \(name). Check your connection and try again.",
+                message: "Mindsurf could not reach \(name). Check your connection and try again.",
                 actionLabel: retryLabel,
                 action: .retry
             )
@@ -541,7 +541,7 @@ public enum LLMErrorClassifier {
         case .invalidOutput:
             return LLMErrorPresentation(
                 kind: kind,
-                message: "The model sent a reply Mollus could not read. Try again.",
+                message: "The model sent a reply Mindsurf could not read. Try again.",
                 actionLabel: retryLabel,
                 action: .retry
             )

@@ -53,7 +53,7 @@ public final class InputInjector: @unchecked Sendable {
         var carbonAbortHotkeyActive: Bool = false
         var lastNotchTriggerAt: CFAbsoluteTime = 0
         var lastAbortTriggerAt: CFAbsoluteTime = 0
-        /// When Mollus last posted a synthetic key event (the confirm hotkey ignores presses near it).
+        /// When Mindsurf last posted a synthetic key event (the confirm hotkey ignores presses near it).
         var lastSyntheticKeyAt: CFAbsoluteTime = 0
         var tapCreationFailed: Bool = false
     }
@@ -215,7 +215,7 @@ public final class InputInjector: @unchecked Sendable {
     private static let carbonAbortHotKeyID: UInt32 = 2
     private static let carbonConfirmHotKeyID: UInt32 = 3
     private static let carbonCancelHotKeyID: UInt32 = 4
-    /// A real key press this soon after one of Mollus's own synthetic key events is ignored by the
+    /// A real key press this soon after one of Mindsurf's own synthetic key events is ignored by the
     /// confirm hotkey, so the agent can never approve its own action.
     static let syntheticKeyGuardSeconds: Double = 0.5
 
@@ -237,7 +237,7 @@ public final class InputInjector: @unchecked Sendable {
     public static let cancelConfirmHotKeySpec: (keyCode: UInt32, modifiers: UInt32) = (UInt32(kVK_Escape), UInt32(controlKey | optionKey))
 
     /// Pure guard for the keyboard confirm: the card must have been up long enough to read, and
-    /// the press must not follow one of Mollus's own key events.
+    /// the press must not follow one of Mindsurf's own key events.
     public static func shouldAcceptConfirmHotkey(
         now: CFAbsoluteTime,
         lastSyntheticKeyAt: CFAbsoluteTime,
@@ -248,7 +248,7 @@ public final class InputInjector: @unchecked Sendable {
         return true
     }
 
-    /// Time of Mollus's last synthetic key event (0 if none yet).
+    /// Time of Mindsurf's last synthetic key event (0 if none yet).
     public var lastSyntheticKeyEventAt: CFAbsoluteTime {
         tapState.withLock { $0.lastSyntheticKeyAt }
     }

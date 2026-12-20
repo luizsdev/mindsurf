@@ -399,10 +399,10 @@ struct OnboardingRootView: View {
         VStack(spacing: 0) {
             Spacer()
 
-            MollusCloud(size: 96)
+            MindsurfCloud(size: 96)
                 .padding(.bottom, 24)
 
-            Text("Meet Mollus")
+            Text("Meet Mindsurf")
                 .font(.system(size: 27, weight: .semibold))
                 .tracking(-0.5)
                 .foregroundStyle(p.textPrimary)
@@ -498,7 +498,7 @@ struct OnboardingRootView: View {
             }
         case .replied:
             VStack(alignment: .leading, spacing: 3) {
-                Text("Mollus")
+                Text("Mindsurf")
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(p.textSecondary)
                 Text("Opened Notes. You can keep talking while Live is on.")
@@ -595,7 +595,7 @@ struct OnboardingRootView: View {
                     // With three fields the page is full, so an error takes the hint's place.
                     if keyError == nil {
                         Text(isGemini
-                             ? "Experimental. Gemini uses 0-1000 click coordinates automatically. Mollus is tuned best for Claude Haiku 5.5."
+                             ? "Experimental. Gemini uses 0-1000 click coordinates automatically. Mindsurf is tuned best for Claude Haiku 5.5."
                              : "Experimental. Ollama, LM Studio and MLX need no key. Smaller local models miss clicks more often than Haiku 5.5.")
                             .font(.system(size: 11.5))
                             .foregroundStyle(p.textTertiary)
@@ -676,7 +676,7 @@ struct OnboardingRootView: View {
                 Image(systemName: "lock.fill")
                     .font(.system(size: 10.5))
                     .foregroundStyle(p.textTertiary)
-                Text(provider == .codex ? "Codex manages your sign-in. Mollus never copies your login." : "Stored in macOS Keychain. Sent only to your chosen provider.")
+                Text(provider == .codex ? "Codex manages your sign-in. Mindsurf never copies your login." : "Stored in macOS Keychain. Sent only to your chosen provider.")
                     .font(.system(size: 11))
                     .foregroundStyle(p.textTertiary)
             }
@@ -697,9 +697,9 @@ struct OnboardingRootView: View {
 
     private var cloudKeyDetails: (String, String) {
         switch provider {
-        case .anthropic: return ("sk-ant-api03-...", "Recommended. Mollus is tuned for Claude Haiku 5.5.")
-        case .openAI: return ("sk-proj-...", "Uses GPT-6 Luna. Mollus is tuned best for Claude Haiku 5.5.")
-        case .openRouter: return ("sk-or-v1-...", "Uses \(appState.openRouterModelID). Change models from the Mollus menu.")
+        case .anthropic: return ("sk-ant-api03-...", "Recommended. Mindsurf is tuned for Claude Haiku 5.5.")
+        case .openAI: return ("sk-proj-...", "Uses GPT-6 Luna. Mindsurf is tuned best for Claude Haiku 5.5.")
+        case .openRouter: return ("sk-or-v1-...", "Uses \(appState.openRouterModelID). Change models from the Mindsurf menu.")
         case .codex, .local: return ("", "")
         }
     }
@@ -802,7 +802,7 @@ struct OnboardingRootView: View {
         VStack(alignment: .leading, spacing: 0) {
             stepHeader(
                 title: "Allow permissions",
-                subtitle: "Choose what Mollus can access on this Mac."
+                subtitle: "Choose what Mindsurf can access on this Mac."
             )
             .padding(.top, 22)
 
@@ -1121,7 +1121,7 @@ struct OnboardingRootView: View {
         }
     }
 
-    /// "Hey Mollus" is harder to trigger by accident than the name alone.
+    /// "Hey Mindsurf" is harder to trigger by accident than the name alone.
     /// Voice ID and echo cancellation are Beta and stay off unless chosen here or in Settings.
     private var optionalVoiceSafetySection: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -1203,7 +1203,7 @@ struct OnboardingRootView: View {
                 Text("Launch at login")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(p.textPrimary)
-                Text(launchAtLoginNote ?? "Keep Mollus ready in your menu bar")
+                Text(launchAtLoginNote ?? "Keep Mindsurf ready in your menu bar")
                     .font(.system(size: 11.5))
                     .foregroundStyle(launchAtLoginNote == nil ? p.textSecondary : Color.orange)
                     .lineLimit(2)
@@ -1294,7 +1294,7 @@ struct OnboardingRootView: View {
             launchAtLoginNote = nil
         } catch {
             launchAtLogin = (SMAppService.mainApp.status == .enabled)
-            launchAtLoginNote = "Requires running Mollus.app (enable in System Settings > Login Items)."
+            launchAtLoginNote = "Requires running Mindsurf.app (enable in System Settings > Login Items)."
         }
     }
 
@@ -1302,7 +1302,7 @@ struct OnboardingRootView: View {
 
     private var doneStep: some View {
         VStack(spacing: 0) {
-            MollusCloud(size: 62)
+            MindsurfCloud(size: 62)
                 .padding(.top, 10)
                 .padding(.bottom, 12)
 
@@ -1311,7 +1311,7 @@ struct OnboardingRootView: View {
                 .tracking(-0.4)
                 .foregroundStyle(p.textPrimary)
 
-            Text("Find Mollus in the menu bar whenever you need it.")
+            Text("Find Mindsurf in the menu bar whenever you need it.")
                 .font(.system(size: 13))
                 .foregroundStyle(p.textSecondary)
                 .multilineTextAlignment(.center)
@@ -1340,7 +1340,7 @@ struct OnboardingRootView: View {
                 )
                 tipRow(
                     icon: "stop.circle",
-                    headline: "To stop Mollus",
+                    headline: "To stop Mindsurf",
                     detail: "Press Esc twice, say \"stop\", or click the square on the pill"
                 )
             }
@@ -1349,7 +1349,7 @@ struct OnboardingRootView: View {
             Spacer(minLength: 8)
 
             Button(action: onClose) {
-                Text("Start Using Mollus")
+                Text("Start Using Mindsurf")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(p.primaryFg)
                     .frame(maxWidth: .infinity)

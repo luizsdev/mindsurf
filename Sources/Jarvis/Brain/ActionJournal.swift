@@ -193,7 +193,7 @@ public final class ActionJournal {
 
 // MARK: - C17c: Opt-In Local Personal Memory (`memory.md`)
 
-/// Zero-overhead opt-in local personal memory file at `~/Library/Application Support/Mollus/memory.md`:
+/// Zero-overhead opt-in local personal memory file at `~/Library/Application Support/Mindsurf/memory.md`:
 /// - Empty or absent file = 0 prompt tokens injected!
 /// - Every appended bullet is strictly passed through `PrivacyRedactor.redactText(...)`
 /// - Written atomically with `0600` permissions (owner-only).
@@ -210,7 +210,7 @@ public final class JarvisMemoryStore: @unchecked Sendable {
             let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
                 ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
             self.fileURL = appSupport
-                .appendingPathComponent("Mollus", isDirectory: true)
+                .appendingPathComponent("Mindsurf", isDirectory: true)
                 .appendingPathComponent("memory.md")
         }
     }
@@ -364,7 +364,7 @@ public struct VoiceShortcut: Equatable, Sendable {
     }
 }
 
-/// Zero-overhead opt-in local voice shortcut store at `~/Library/Application Support/Mollus/shortcuts.md`:
+/// Zero-overhead opt-in local voice shortcut store at `~/Library/Application Support/Mindsurf/shortcuts.md`:
 /// - Line format: `- morning setup => open Slack; open Calendar; tile left`
 /// - `mtime`/inode/size-keyed in-memory cache so an absent file = 0 file reads & 0 RAM
 /// - Every saved trigger/action is passed through `PrivacyRedactor.redactText(...)`
@@ -394,7 +394,7 @@ public final class JarvisShortcutStore: @unchecked Sendable {
         "stop", "abort", "halt", "cancel", "confirm",
         "sleep", "go to sleep", "stop listening",
         "undo", "undo that", "undo all of that",
-        "jarvis", "mollus"
+        "jarvis", "mindsurf"
     ]
 
     public init(fileURL: URL? = nil) {
@@ -404,7 +404,7 @@ public final class JarvisShortcutStore: @unchecked Sendable {
             let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
                 ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
             self.fileURL = appSupport
-                .appendingPathComponent("Mollus", isDirectory: true)
+                .appendingPathComponent("Mindsurf", isDirectory: true)
                 .appendingPathComponent("shortcuts.md")
         }
     }
@@ -420,7 +420,7 @@ public final class JarvisShortcutStore: @unchecked Sendable {
             .joined(separator: " ")
     }
 
-    public static func isReservedTrigger(_ trigger: String, wakeWord: String = "mollus") -> Bool {
+    public static func isReservedTrigger(_ trigger: String, wakeWord: String = "mindsurf") -> Bool {
         let norm = normalizeTrigger(trigger)
         if norm.isEmpty { return true }
         if reservedTriggers.contains(norm) { return true }
@@ -727,7 +727,7 @@ public final class JarvisShortcutStore: @unchecked Sendable {
     }
 
     @discardableResult
-    public func save(trigger: String, action: String, wakeWord: String = "mollus") -> VoiceShortcut? {
+    public func save(trigger: String, action: String, wakeWord: String = "mindsurf") -> VoiceShortcut? {
         let cleanTrigger = Self.sanitizeSingleLine(trigger)
             .replacingOccurrences(of: "=>", with: "")
             .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,!?;:\"'")))

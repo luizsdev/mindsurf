@@ -3,8 +3,8 @@ import Foundation
 enum OpenRouterCatalog {
     static let baseURL = "https://openrouter.ai/api/v1"
     static let defaultModel = "anthropic/claude-haiku-5.5"
-    static let appTitle = "Mollus"
-    static let appReferer = "https://mollus.invalid"
+    static let appTitle = "Mindsurf"
+    static let appReferer = "https://mindsurf.invalid"
 
     static func usesAnthropicMessagesAPI(modelID: String) -> Bool {
         modelID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("anthropic/")

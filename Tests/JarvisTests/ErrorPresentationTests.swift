@@ -38,7 +38,7 @@ final class ErrorPresentationTests: XCTestCase {
         XCTAssertEqual(ErrorPresenter.present(rawReply: "API error: something unexpected", provider: .anthropic)?.kind, .generic)
 
         let missing = ErrorPresenter.present(
-            rawReply: "No API key saved. Click Mollus in the menu bar to add Anthropic or OpenAI.",
+            rawReply: "No API key saved. Click Mindsurf in the menu bar to add Anthropic or OpenAI.",
             provider: .anthropic
         )
         XCTAssertEqual(missing?.kind, .missingKey)
@@ -77,12 +77,12 @@ final class ErrorPresentationTests: XCTestCase {
         state.noteHeardCommand("Put it on 1080p")
 
         state.showReply(
-            "The model sent a reply Mollus could not read. Try again.",
+            "The model sent a reply Mindsurf could not read. Try again.",
             autoHideAfter: nil,
             speak: false,
             isError: true
         )
-        XCTAssertEqual(state.replyText, "The model sent a reply Mollus could not read. Try again.")
+        XCTAssertEqual(state.replyText, "The model sent a reply Mindsurf could not read. Try again.")
         XCTAssertFalse(state.replyText?.contains("Heard:") ?? true)
 
         state.showReply(
@@ -127,11 +127,11 @@ final class ErrorPresentationTests: XCTestCase {
     }
 
     func testVoiceOverPhaseAnnouncements() {
-        XCTAssertEqual(AccessibilityAnnouncer.phaseAnnouncement(from: .sleeping, to: .listening), "Mollus is listening")
-        XCTAssertEqual(AccessibilityAnnouncer.phaseAnnouncement(from: .listening, to: .thinking), "Mollus is thinking")
-        XCTAssertEqual(AccessibilityAnnouncer.phaseAnnouncement(from: .thinking, to: .acting), "Mollus is working")
-        XCTAssertEqual(AccessibilityAnnouncer.phaseAnnouncement(from: .acting, to: .sleeping), "Mollus is done")
-        XCTAssertEqual(AccessibilityAnnouncer.phaseAnnouncement(from: .thinking, to: .error), "Mollus hit a problem")
+        XCTAssertEqual(AccessibilityAnnouncer.phaseAnnouncement(from: .sleeping, to: .listening), "Mindsurf is listening")
+        XCTAssertEqual(AccessibilityAnnouncer.phaseAnnouncement(from: .listening, to: .thinking), "Mindsurf is thinking")
+        XCTAssertEqual(AccessibilityAnnouncer.phaseAnnouncement(from: .thinking, to: .acting), "Mindsurf is working")
+        XCTAssertEqual(AccessibilityAnnouncer.phaseAnnouncement(from: .acting, to: .sleeping), "Mindsurf is done")
+        XCTAssertEqual(AccessibilityAnnouncer.phaseAnnouncement(from: .thinking, to: .error), "Mindsurf hit a problem")
         // Multi-step tasks alternate between thinking and acting: that must not chatter.
         XCTAssertNil(AccessibilityAnnouncer.phaseAnnouncement(from: .acting, to: .thinking))
         XCTAssertNil(AccessibilityAnnouncer.phaseAnnouncement(from: .acting, to: .acting))
@@ -168,8 +168,8 @@ final class ErrorPresentationTests: XCTestCase {
         XCTAssertEqual(req.httpMethod, "GET")
         XCTAssertEqual(req.url?.absoluteString, "https://openrouter.ai/api/v1/key")
         XCTAssertEqual(req.value(forHTTPHeaderField: "Authorization"), "Bearer sk-or-v1-test")
-        XCTAssertEqual(req.value(forHTTPHeaderField: "X-Title"), "Mollus")
-        XCTAssertEqual(req.value(forHTTPHeaderField: "HTTP-Referer"), "https://mollus.invalid")
+        XCTAssertEqual(req.value(forHTTPHeaderField: "X-Title"), "Mindsurf")
+        XCTAssertEqual(req.value(forHTTPHeaderField: "HTTP-Referer"), "https://mindsurf.invalid")
         XCTAssertNil(APIKeyValidator.makeRequest(provider: .openRouter, key: "   "))
 
         XCTAssertEqual(APIKeyValidator.interpret(statusCode: 200, body: "{}", provider: .openRouter), .valid)

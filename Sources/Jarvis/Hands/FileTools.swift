@@ -37,16 +37,16 @@ public enum FileTools {
 
     // MARK: - Path safety
 
-    /// Path fragments that mark credential stores, keys and Mollus's own settings.
+    /// Path fragments that mark credential stores, keys and Mindsurf's own settings.
     private static let blockedPathFragments: [String] = [
         "/.ssh/", "/.aws/", "/.gnupg/", "/.kube/", "/.docker/", "/.azure/", "/.config/gcloud/",
         "/.config/gh/", "/.zsh_history", "/.bash_history", "/.pypirc", "/.cargo/credentials",
         "/library/keychains/", "/library/cookies/", "/library/application support/google/chrome/",
         "/library/application support/bravesoftware/", "/library/application support/firefox/",
         "/library/application support/arc/", "/library/application support/microsoft edge/",
-        "/library/application support/mollus/", "/library/application support/benson/", "/library/application support/jarvis/",
+        "/library/application support/mindsurf/", "/library/application support/benson/", "/library/application support/jarvis/",
         "/library/group containers/",
-        "/library/preferences/app.mollus.mac", "/library/preferences/com.kenveroworks.benson",
+        "/library/preferences/app.mindsurf.mac", "/library/preferences/com.kenveroworks.benson",
         "/library/preferences/com.jarvis.desktop", "/library/mail/", "/library/messages/",
         "/library/safari/", "/library/containers/com.apple.mail/", "/.password-store/"
     ]

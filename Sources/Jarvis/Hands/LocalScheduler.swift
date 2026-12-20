@@ -21,7 +21,7 @@ public struct ScheduledItem: Sendable, Equatable, Identifiable {
 /// Local time-based triggers: several can be pending at once, they cost no tokens while waiting, and a command
 /// that fires runs as untrusted origin (the same path as a screen watcher's follow-up), so it is confirmed like
 /// anything else that did not come straight from the user. Pending items live in memory only: they are lost
-/// when Mollus quits.
+/// when Mindsurf quits.
 @MainActor
 public final class LocalScheduler {
     public static let shared = LocalScheduler()

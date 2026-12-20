@@ -2,7 +2,7 @@ import Foundation
 import Darwin
 import os
 
-/// Freefall's local app-server design, using Mollus's plan schema. The child can
+/// Freefall's local app-server design, using Mindsurf's plan schema. The child can
 /// propose one batch. Only the existing orchestrator may act on that proposal.
 enum CodexFailure: LocalizedError {
     case unavailable, signIn, isolation, timeout, protocolError, failed
@@ -115,7 +115,7 @@ private final class CodexTransport {
     init() throws {
         guard let binary = CodexPolicy.executable else { throw CodexFailure.unavailable }
         cli = binary
-        directory = FileManager.default.temporaryDirectory.appendingPathComponent("Mollus-\(UUID().uuidString)")
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("Mindsurf-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
     }
@@ -174,7 +174,7 @@ private final class CodexTransport {
         let fd = input.fileHandleForWriting.fileDescriptor
         _ = fcntl(fd, F_SETNOSIGPIPE, 1)
         _ = fcntl(fd, F_SETFL, O_NONBLOCK)
-        _ = try request("initialize", ["clientInfo": ["name": "mollus", "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.5"],
+        _ = try request("initialize", ["clientInfo": ["name": "mindsurf", "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.5"],
                                       "capabilities": ["experimentalApi": true]], limit)
         try send(["method": "initialized"], limit)
         let response = try request("account/read", ["refreshToken": false], limit)
@@ -242,11 +242,11 @@ private final class CodexTransport {
     }
 
     func startThread(instructions: String, limit: CodexDeadline) throws -> String {
-        let tool: RPC = ["name": "execute_batch", "description": "Return exactly one proposed batch to Mollus for safety checks and execution.",
+        let tool: RPC = ["name": "execute_batch", "description": "Return exactly one proposed batch to Mindsurf for safety checks and execution.",
                          "inputSchema": JarvisPrompts.executeBatchJSONSchema]
         let params: RPC = ["baseInstructions": instructions, "ephemeral": true, "sandbox": "read-only",
                            "approvalPolicy": "never", "cwd": directory.path, "dynamicTools": [tool],
-                           "config": ["web_search": "disabled"], "serviceName": "mollus"]
+                           "config": ["web_search": "disabled"], "serviceName": "mindsurf"]
         let result = try request("thread/start", params, limit)
         guard let thread = result["thread"] as? RPC, let id = thread["id"] as? String, !id.isEmpty else {
             throw CodexFailure.protocolError
@@ -304,7 +304,7 @@ private final class CodexTransport {
 
 final class CodexPlanner: JarvisLLMClient, @unchecked Sendable {
     static let shared = CodexPlanner()
-    private let queue = DispatchQueue(label: "app.mollus.mac.codex", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "app.mindsurf.mac.codex", qos: .userInitiated)
     // All access is confined to queue, including cancellation teardown.
     private var transport: CodexTransport?
 

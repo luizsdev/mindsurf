@@ -82,7 +82,7 @@ public final class CustomOpenAIClient: JarvisLLMClient, @unchecked Sendable {
 
     /// Which server Settings' "Detect Models" should probe. A blank Base URL, or the untouched
     /// default (OpenRouter, which has its own tab and model picker), falls back to Ollama so one
-    /// click still finds a local Ollama. `isFallback` means the user did not point Mollus at this
+    /// click still finds a local Ollama. `isFallback` means the user did not point Mindsurf at this
     /// server, so the saved key must not be sent to it.
     public static func modelDetectionTarget(configuredBaseURL: String?) -> (baseURL: String, isFallback: Bool) {
         let trimmed = (configuredBaseURL ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -95,7 +95,7 @@ public final class CustomOpenAIClient: JarvisLLMClient, @unchecked Sendable {
     }
 
     /// Guidance for a 401/403 from a local endpoint, where the usual cause is a server started with
-    /// an API key (oMLX `--api-key`, LM Studio, llama.cpp) and no matching key saved in Mollus.
+    /// an API key (oMLX `--api-key`, LM Studio, llama.cpp) and no matching key saved in Mindsurf.
     /// Cloud endpoints get no hint: their own error body already says what is wrong, and their key
     /// may live on a different Settings tab.
     public static func authenticationFailureHint(status: Int, isLocal: Bool) -> String? {

@@ -3,7 +3,7 @@ import Foundation
 import XCTest
 @testable import JarvisCore
 
-/// Pins the rule that keeps Mollus's agent cursor from being left on screen: every move arms a hide
+/// Pins the rule that keeps Mindsurf's agent cursor from being left on screen: every move arms a hide
 /// timer, a later move re-arms it, and `hideAgentCursor()` clears the point at once.
 final class AgentCursorHideTests: XCTestCase {
 

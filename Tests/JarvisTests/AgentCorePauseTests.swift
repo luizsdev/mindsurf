@@ -7,9 +7,9 @@ final class AgentCorePauseTests: XCTestCase {
 
     func testContinueStyleCommandsResume() {
         for phrase in ["continue", "Continue.", "resume", "keep going", "go ahead", "carry on", "proceed",
-                       "ok continue", "okay, keep going please", "Mollus, continue", "yes go on",
+                       "ok continue", "okay, keep going please", "Mindsurf, continue", "yes go on",
                        "continue where you left off", "you can continue now"] {
-            XCTAssertTrue(PausePolicy.isResumeCommand(phrase, wakeWord: "mollus"), phrase)
+            XCTAssertTrue(PausePolicy.isResumeCommand(phrase, wakeWord: "mindsurf"), phrase)
         }
         // A custom wake word is stripped the same way.
         XCTAssertTrue(PausePolicy.isResumeCommand("Friday, resume", wakeWord: "Friday"))
@@ -29,7 +29,7 @@ final class AgentCorePauseTests: XCTestCase {
         for phrase in ["continue to the next page and export it", "open Spotify", "stop", "wait",
                        "resume the download in Safari and then quit", "what are you doing", "",
                        "continue reading the second article", "go ahead and delete it"] {
-            XCTAssertFalse(PausePolicy.isResumeCommand(phrase, wakeWord: "mollus"), phrase)
+            XCTAssertFalse(PausePolicy.isResumeCommand(phrase, wakeWord: "mindsurf"), phrase)
         }
     }
 

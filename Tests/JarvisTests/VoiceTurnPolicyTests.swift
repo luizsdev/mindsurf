@@ -13,19 +13,19 @@ final class VoiceTurnPolicyTests: XCTestCase {
 
     func testDormantWakeIgnoresNounMentions() {
         let mentions = [
-            "the Mollus team",
-            "the Mollus",
-            "I told Mollus yesterday",
-            "this is Mollus",
-            "a guy called Mollus",
-            "Detective Mollus, open up",
-            "Captain Mollus said so",
-            "we should ask Mollus about that later",
-            "my friend Mollus"
+            "the Mindsurf team",
+            "the Mindsurf",
+            "I told Mindsurf yesterday",
+            "this is Mindsurf",
+            "a guy called Mindsurf",
+            "Detective Mindsurf, open up",
+            "Captain Mindsurf said so",
+            "we should ask Mindsurf about that later",
+            "my friend Mindsurf"
         ]
         for text in mentions {
             XCTAssertEqual(
-                WakeAndSTTManager.classifyDormantWake(in: text, wakeWord: "mollus", lexicon: english),
+                WakeAndSTTManager.classifyDormantWake(in: text, wakeWord: "mindsurf", lexicon: english),
                 .none,
                 "\"\(text)\" is a mention, not an address"
             )
@@ -34,19 +34,19 @@ final class VoiceTurnPolicyTests: XCTestCase {
 
     func testDormantWakeAcceptsDirectAddress() {
         let cases: [(String, String)] = [
-            ("Mollus", ""),
-            ("Mollus open YouTube", "open YouTube"),
-            ("Mollus, what time is it", "what time is it"),
-            ("hey Mollus, scroll down", "scroll down"),
-            ("okay Mollus open my mail", "open my mail"),
-            ("um Mollus", ""),
-            ("Thanks. Mollus, close the tab", "close the tab"),
-            ("see you at five Mollus open YouTube", "open YouTube"),
-            ("alright so Mollus could you pause that", "could you pause that")
+            ("Mindsurf", ""),
+            ("Mindsurf open YouTube", "open YouTube"),
+            ("Mindsurf, what time is it", "what time is it"),
+            ("hey Mindsurf, scroll down", "scroll down"),
+            ("okay Mindsurf open my mail", "open my mail"),
+            ("um Mindsurf", ""),
+            ("Thanks. Mindsurf, close the tab", "close the tab"),
+            ("see you at five Mindsurf open YouTube", "open YouTube"),
+            ("alright so Mindsurf could you pause that", "could you pause that")
         ]
         for (text, command) in cases {
             XCTAssertEqual(
-                WakeAndSTTManager.classifyDormantWake(in: text, wakeWord: "mollus", lexicon: english),
+                WakeAndSTTManager.classifyDormantWake(in: text, wakeWord: "mindsurf", lexicon: english),
                 .direct(command: command),
                 "\"\(text)\""
             )
@@ -55,46 +55,46 @@ final class VoiceTurnPolicyTests: XCTestCase {
 
     func testAmbiguousBareWakeIsDeferredNotFired() {
         // "hey" misheard as "a": wake only if nothing follows.
-        XCTAssertEqual(WakeAndSTTManager.classifyDormantWake(in: "a Mollus", wakeWord: "mollus", lexicon: english), .ambiguousBare)
+        XCTAssertEqual(WakeAndSTTManager.classifyDormantWake(in: "a Mindsurf", wakeWord: "mindsurf", lexicon: english), .ambiguousBare)
         // Once more words arrive it resolves one way or the other.
-        XCTAssertEqual(WakeAndSTTManager.classifyDormantWake(in: "a Mollus burner", wakeWord: "mollus", lexicon: english), .none)
+        XCTAssertEqual(WakeAndSTTManager.classifyDormantWake(in: "a Mindsurf burner", wakeWord: "mindsurf", lexicon: english), .none)
         XCTAssertEqual(
-            WakeAndSTTManager.classifyDormantWake(in: "a Mollus open Safari", wakeWord: "mollus", lexicon: english),
+            WakeAndSTTManager.classifyDormantWake(in: "a Mindsurf open Safari", wakeWord: "mindsurf", lexicon: english),
             .direct(command: "open Safari")
         )
         // One stray word before a bare wake is also deferred; a title never is.
-        XCTAssertEqual(WakeAndSTTManager.classifyDormantWake(in: "it Mollus", wakeWord: "mollus", lexicon: english), .ambiguousBare)
-        XCTAssertEqual(WakeAndSTTManager.classifyDormantWake(in: "Detective Mollus", wakeWord: "mollus", lexicon: english), .none)
+        XCTAssertEqual(WakeAndSTTManager.classifyDormantWake(in: "it Mindsurf", wakeWord: "mindsurf", lexicon: english), .ambiguousBare)
+        XCTAssertEqual(WakeAndSTTManager.classifyDormantWake(in: "Detective Mindsurf", wakeWord: "mindsurf", lexicon: english), .none)
     }
 
-    func testHeyMollusWakePhrase() {
+    func testHeyMindsurfWakePhrase() {
         XCTAssertEqual(
-            WakeAndSTTManager.classifyDormantWake(in: "hey Mollus open Notes", wakeWord: "hey mollus", lexicon: english),
+            WakeAndSTTManager.classifyDormantWake(in: "hey Mindsurf open Notes", wakeWord: "hey mindsurf", lexicon: english),
             .direct(command: "open Notes")
         )
         XCTAssertEqual(
-            WakeAndSTTManager.classifyDormantWake(in: "Hay Molus, open Notes", wakeWord: "hey mollus", lexicon: english),
+            WakeAndSTTManager.classifyDormantWake(in: "Hay Molus, open Notes", wakeWord: "hey mindsurf", lexicon: english),
             .direct(command: "open Notes"),
             "Common spellings of both words still match"
         )
         // With the two-word phrase selected, the bare name no longer wakes.
-        XCTAssertEqual(WakeAndSTTManager.classifyDormantWake(in: "Mollus open Notes", wakeWord: "hey mollus", lexicon: english), .none)
-        XCTAssertEqual(WakeAndSTTManager.classifyDormantWake(in: "I said hey to Mollus", wakeWord: "hey mollus", lexicon: english), .none)
+        XCTAssertEqual(WakeAndSTTManager.classifyDormantWake(in: "Mindsurf open Notes", wakeWord: "hey mindsurf", lexicon: english), .none)
+        XCTAssertEqual(WakeAndSTTManager.classifyDormantWake(in: "I said hey to Mindsurf", wakeWord: "hey mindsurf", lexicon: english), .none)
 
         // Leading wake phrase strips cleanly for stop and sleep parsing.
-        XCTAssertEqual(WakeAndSTTManager.stripLeadingWakeWord(in: "hey mollus stop", wakeWord: "hey mollus"), "stop")
-        XCTAssertTrue(WakeAndSTTManager.isExplicitStopIntent("hey mollus stop", wakeWord: "hey mollus"))
-        XCTAssertTrue(WakeAndSTTManager.isDirectSleepCommand("hey mollus go to sleep", wakeWord: "hey mollus"))
+        XCTAssertEqual(WakeAndSTTManager.stripLeadingWakeWord(in: "hey mindsurf stop", wakeWord: "hey mindsurf"), "stop")
+        XCTAssertTrue(WakeAndSTTManager.isExplicitStopIntent("hey mindsurf stop", wakeWord: "hey mindsurf"))
+        XCTAssertTrue(WakeAndSTTManager.isDirectSleepCommand("hey mindsurf go to sleep", wakeWord: "hey mindsurf"))
         // The recognizer is biased toward the name only, not the greeting.
-        XCTAssertEqual(WakeAndSTTManager.wakeBiasPhrase(for: "hey mollus", lexicon: english), "mollus")
-        XCTAssertEqual(WakeAndSTTManager.wakeBiasPhrase(for: "Mollus", lexicon: english), "Mollus")
+        XCTAssertEqual(WakeAndSTTManager.wakeBiasPhrase(for: "hey mindsurf", lexicon: english), "mindsurf")
+        XCTAssertEqual(WakeAndSTTManager.wakeBiasPhrase(for: "Mindsurf", lexicon: english), "Mindsurf")
     }
 
     func testExistingWakeExtractionStillWorks() {
         // The non-dormant extraction keeps its behavior, including the legacy fallback.
-        XCTAssertEqual(WakeAndSTTManager.extractAfterWakeWord(in: "Mollus, open X", wakeWord: "mollus"), "open X")
-        XCTAssertNil(WakeAndSTTManager.extractAfterWakeWord(in: "the Mollus team", wakeWord: "mollus", requireDirectAddress: true))
-        XCTAssertNotNil(WakeAndSTTManager.extractAfterWakeWord(in: "the Mollus team", wakeWord: "mollus"))
+        XCTAssertEqual(WakeAndSTTManager.extractAfterWakeWord(in: "Mindsurf, open X", wakeWord: "mindsurf"), "open X")
+        XCTAssertNil(WakeAndSTTManager.extractAfterWakeWord(in: "the Mindsurf team", wakeWord: "mindsurf", requireDirectAddress: true))
+        XCTAssertNotNil(WakeAndSTTManager.extractAfterWakeWord(in: "the Mindsurf team", wakeWord: "mindsurf"))
     }
 
     // MARK: - Endpointing (voice Bugs 4 and 10)
@@ -146,15 +146,15 @@ final class VoiceTurnPolicyTests: XCTestCase {
         for answer in ["yes", "no", "okay", "ok", "yeah", "nope", "sure", "the second one", "yes please"] {
             XCTAssertTrue(ShortAnswerWindow.isShortAnswer(answer, lexicon: english), answer)
             XCTAssertFalse(
-                WakeAndSTTManager.isTrivialOpenSessionNoise(answer, wakeWord: "mollus", allowShortAnswers: true),
+                WakeAndSTTManager.isTrivialOpenSessionNoise(answer, wakeWord: "mindsurf", allowShortAnswers: true),
                 "\(answer) answers a question"
             )
         }
         for noise in ["yes", "no", "okay", "um", "uh"] {
-            XCTAssertTrue(WakeAndSTTManager.isTrivialOpenSessionNoise(noise, wakeWord: "mollus", allowShortAnswers: false), noise)
+            XCTAssertTrue(WakeAndSTTManager.isTrivialOpenSessionNoise(noise, wakeWord: "mindsurf", allowShortAnswers: false), noise)
         }
         // Fillers stay noise even while a question is showing.
-        XCTAssertTrue(WakeAndSTTManager.isTrivialOpenSessionNoise("um", wakeWord: "mollus", allowShortAnswers: true))
+        XCTAssertTrue(WakeAndSTTManager.isTrivialOpenSessionNoise("um", wakeWord: "mindsurf", allowShortAnswers: true))
         XCTAssertFalse(ShortAnswerWindow.isShortAnswer("um", lexicon: english))
         XCTAssertFalse(ShortAnswerWindow.isShortAnswer("yes I think we should leave now", lexicon: english))
     }
@@ -318,7 +318,7 @@ final class VoiceTurnPolicyTests: XCTestCase {
     }
 
     func testStageTimingsPersistAsOwnerOnlyJSONLines() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mollus-timings-\(UUID().uuidString)")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mindsurf-timings-\(UUID().uuidString)")
         let url = dir.appendingPathComponent("stage-timings.jsonl")
         defer { try? FileManager.default.removeItem(at: dir) }
         let recorder = StageTimingRecorder(persistURL: url)
@@ -521,11 +521,11 @@ final class VoiceTurnPolicyTests: XCTestCase {
     // MARK: - Shortcuts (voice Bug 7)
 
     func testShortcutFuzzyMatchingIsConservative() throws {
-        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("mollus-shortcuts-\(UUID().uuidString).md")
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("mindsurf-shortcuts-\(UUID().uuidString).md")
         defer { try? FileManager.default.removeItem(at: tempURL) }
         let store = JarvisShortcutStore(fileURL: tempURL)
-        XCTAssertNotNil(store.save(trigger: "morning setup", action: "open Slack; open Calendar", wakeWord: "mollus"))
-        XCTAssertNotNil(store.save(trigger: "focus mode", action: "close Slack", wakeWord: "mollus"))
+        XCTAssertNotNil(store.save(trigger: "morning setup", action: "open Slack; open Calendar", wakeWord: "mindsurf"))
+        XCTAssertNotNil(store.save(trigger: "focus mode", action: "close Slack", wakeWord: "mindsurf"))
 
         // Exact still wins.
         XCTAssertEqual(store.lookup(command: "morning setup")?.action, "open Slack; open Calendar")
@@ -544,7 +544,7 @@ final class VoiceTurnPolicyTests: XCTestCase {
         XCTAssertNil(store.lookup(command: "morning setup please open mail"))
 
         // Two shortcuts that both fit: no guess.
-        XCTAssertNotNil(store.save(trigger: "morning set up", action: "open Music", wakeWord: "mollus"))
+        XCTAssertNotNil(store.save(trigger: "morning set up", action: "open Music", wakeWord: "mindsurf"))
         XCTAssertNil(store.lookup(command: "morning set-up"))
         XCTAssertEqual(store.lookup(command: "morning setup")?.action, "open Slack; open Calendar", "Exact matches are unaffected")
         XCTAssertEqual(store.lookup(command: "morning set up")?.action, "open Music")

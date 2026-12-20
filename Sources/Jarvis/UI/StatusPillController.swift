@@ -88,7 +88,7 @@ public final class StatusPillController {
             let live = liveStatusText.trimmingCharacters(in: .whitespacesAndNewlines)
             guard allowedActingLabels.contains(live) else { return "Working" }
             // Verb plus a known app or site ("Opening YouTube"). The target only ever comes from
-            // Mollus's own table of apps and sites, never from the transcript or the screen.
+            // Mindsurf's own table of apps and sites, never from the transcript or the screen.
             if live == "Opening", let target = sanitizedPillTarget(liveStatusTarget) {
                 return "Opening \(target)"
             }
@@ -195,7 +195,7 @@ public final class StatusPillController {
             || isGuideActive
     }
 
-    /// The open-mic window used to be invisible: for up to a minute after each command Mollus
+    /// The open-mic window used to be invisible: for up to a minute after each command Mindsurf
     /// accepts follow-ups without the wake word. A small dimmed orb with a countdown shows it,
     /// and a click ends it.
     public nonisolated static func showsOpenMicIndicator(
@@ -663,48 +663,59 @@ private struct DarkGlassPillBackdrop: NSViewRepresentable {
     }
 }
 
-struct MollusCloud: View {
+struct MindsurfCloud: View {
     let size: CGFloat
     var lift: CGFloat = 0
     var body: some View {
         ZStack {
+            // The back arc passes behind the left lobe. Its tangent meets the
+            // front ribbon at the turn so neither edge jumps during a voice pulse.
+            Path { p in
+                func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * size, y: y * size) }
+                p.move(to: pt(0.38, 0.21))
+                p.addCurve(to: pt(-0.048, 0.57), control1: pt(0.17, 0.22), control2: pt(-0.048, 0.37))
+                p.addLine(to: pt(0.013, 0.57))
+                p.addCurve(to: pt(0.38, 0.21), control1: pt(0.013, 0.42), control2: pt(0.19, 0.24))
+                p.closeSubpath()
+            }
+            .fill(LinearGradient(colors: [Color(red: 0.06, green: 0.52, blue: 0.37),
+                                          Color(red: 0.14, green: 0.75, blue: 0.55)],
+                                 startPoint: UnitPoint(x: 0, y: 0.27), endPoint: UnitPoint(x: 0, y: 0.55)))
+            .frame(width: size, height: size * 0.84)
+            .offset(x: size * 0.019 * lift, y: -size * 0.027 * lift)
             Capsule().fill(LinearGradient(colors: [.mint, Color(red: 0.02, green: 0.55, blue: 0.39)], startPoint: .top, endPoint: .bottom))
                 .frame(width: size * 0.91, height: size * 0.39).offset(y: size * 0.11)
             puff(0.47, -0.25, 0.06 - lift * 0.07)
             puff(0.62, -0.02, -0.065 - lift * 0.11)
             puff(0.49, 0.24, 0.04 + lift * 0.035)
-            // A tapered slipstream cradles the pointer. Keep the same vector
-            // geometry at menu bar size and in the full-resolution Finder icon.
-            Path { path in
-                func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: size*x, y: size*y) }
-                path.move(to: point(0.005, 0.758))
-                path.addCurve(to: point(0.69, 0.395), control1: point(0.22, 0.81), control2: point(0.54, 0.56))
-                path.addCurve(to: point(0.005, 0.758), control1: point(0.54, 0.69), control2: point(0.20, 0.93))
-            }
-            .fill(LinearGradient(colors: [.mint, .white], startPoint: .leading, endPoint: .trailing))
-            .frame(width: size, height: size * 0.84)
-            .offset(x: -lift * size * 0.04, y: lift * size * 0.025)
-            pointer
-                .fill(LinearGradient(colors: [.white, Color(red: 0.83, green: 1, blue: 0.95)], startPoint: .top, endPoint: .bottom))
-                .overlay(pointer.stroke(Color(red: 0.01, green: 0.21, blue: 0.18),
-                                        style: StrokeStyle(lineWidth: size * 0.043, lineJoin: .round)))
-                .shadow(color: .black.opacity(0.26), radius: size * 0.017, y: size * 0.021)
+            // One translucent ribbon cut into the lit face of the cloud.
+            // The two curves converge at a point, so the tail has no separate shaft.
+            current
+                .fill(LinearGradient(stops: [
+                    .init(color: Color(red: 0.14, green: 0.75, blue: 0.55), location: 0.18),
+                    .init(color: Color(red: 0.44, green: 1, blue: 0.77).opacity(0.81), location: 0.43),
+                    .init(color: Color(red: 0.76, green: 1, blue: 0.87).opacity(0.96), location: 1)
+                ], startPoint: UnitPoint(x: 0, y: 0.68), endPoint: UnitPoint(x: 0.8, y: 0.29)))
+                .shadow(color: Color(red: 0.01, green: 0.41, blue: 0.24).opacity(0.42),
+                        radius: size * 0.027, y: size * 0.018)
                 .frame(width: size, height: size * 0.84)
-                .scaleEffect(0.84, anchor: UnitPoint(x: 0.92, y: 0.30))
-                .offset(x: size * 0.048 * lift, y: -size * 0.06 * lift)
+                .offset(x: size * 0.019 * lift, y: -size * 0.027 * lift)
         }.frame(width: size, height: size * 0.84).accessibilityHidden(true)
     }
 
-    private var pointer: Path {
+    private var current: Path {
         Path { path in
             func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: size*x, y: size*y) }
-            path.move(to: point(0.88, 0.075))
-            path.addLine(to: point(0.32, 0.34))
-            path.addLine(to: point(0.525, 0.39))
-            path.addLine(to: point(0.335, 0.58))
-            path.addLine(to: point(0.435, 0.68))
-            path.addLine(to: point(0.625, 0.48))
-            path.addLine(to: point(0.69, 0.68))
+            path.move(to: point(0.013, 0.568))
+            path.addCurve(to: point(0.566, 0.443), control1: point(0.013, 0.773), control2: point(0.388, 0.672))
+            path.addQuadCurve(to: point(0.445, 0.404), control: point(0.492, 0.43))
+            path.addQuadCurve(to: point(0.451, 0.38), control: point(0.423, 0.391))
+            path.addQuadCurve(to: point(0.765, 0.262), control: point(0.62, 0.335))
+            path.addQuadCurve(to: point(0.79, 0.28), control: point(0.797, 0.244))
+            path.addQuadCurve(to: point(0.703, 0.576), control: point(0.764, 0.424))
+            path.addQuadCurve(to: point(0.676, 0.575), control: point(0.688, 0.605))
+            path.addLine(to: point(0.632, 0.493))
+            path.addCurve(to: point(-0.048, 0.568), control1: point(0.409, 0.81), control2: point(-0.048, 0.877))
             path.closeSubpath()
         }
     }
@@ -727,7 +738,7 @@ private struct VoiceCloud: View {
     var body: some View {
         let working = phase == .thinking || phase == .acting
         let level = reduced ? 0 : (phase == .listening ? min(1, CGFloat(meter.level) * 2) : 0)
-        MollusCloud(size: size, lift: working && drift ? 0.82 : level)
+        MindsurfCloud(size: size, lift: working && drift ? 0.82 : level)
             .rotationEffect(.degrees(working && drift ? -7 : 0))
             .animation(reduced ? nil : .easeOut(duration: 0.105), value: level)
             .task(id: working && !reduced) {
@@ -866,7 +877,7 @@ struct SkydiveStatusWidgetView: View {
         )
     }
 
-    /// Hover text for the pill: what Mollus heard, when that is recent, else the steering hint.
+    /// Hover text for the pill: what Mindsurf heard, when that is recent, else the steering hint.
     private var pillHoverText: String {
         if isErrorState {
             return appState.lastErrorSummary ?? "Something went wrong. Click for details."
@@ -875,7 +886,7 @@ struct SkydiveStatusWidgetView: View {
             return "Heard: \"\(heard)\""
         }
         if appState.phase == .thinking || appState.phase == .acting {
-            return "Click to steer Mollus. Drag to move the pill."
+            return "Click to steer Mindsurf. Drag to move the pill."
         }
         return "Drag to move the pill to the left, center or right"
     }
@@ -998,7 +1009,7 @@ struct SkydiveStatusWidgetView: View {
             )
             .help(compact ? "End Live" : pillHoverText)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("Mollus status: \(label)")
+            .accessibilityLabel("Mindsurf status: \(label)")
 
             if compact {
                 Button { WakeAndSTTManager.shared.toggleLiveMode() } label: {
@@ -1048,8 +1059,8 @@ struct SkydiveStatusWidgetView: View {
             }
             .buttonStyle(.plain)
             .onHover { hovering in isHoveringStop = hovering }
-            .accessibilityLabel(isRecActive ? "Stop screen recording" : "Stop Mollus immediately")
-            .help(isRecActive ? "Stop screen recording" : "Stop Mollus immediately")
+            .accessibilityLabel(isRecActive ? "Stop screen recording" : "Stop Mindsurf immediately")
+            .help(isRecActive ? "Stop screen recording" : "Stop Mindsurf immediately")
             }
         }
         }
@@ -1100,7 +1111,7 @@ struct SkydiveStatusWidgetView: View {
         .padding(.vertical, 6)
         .background {
             if #available(macOS 26.0, *) {
-                MollusGlass.darkBackdrop(in: Capsule())
+                MindsurfGlass.darkBackdrop(in: Capsule())
             } else {
                 ZStack {
                     DarkGlassPillBackdrop(cornerRadius: 18, isActive: visibility.isVisible)
@@ -1135,14 +1146,14 @@ struct SkydiveStatusWidgetView: View {
             .padding(.vertical, 7)
             .background {
                 if #available(macOS 26.0, *) {
-                    MollusGlass.darkBackdrop(in: Capsule())
+                    MindsurfGlass.darkBackdrop(in: Capsule())
                 } else {
                     Capsule()
                         .fill(.ultraThinMaterial)
                         .environment(\.colorScheme, .dark)
                         .overlay(
                             Capsule()
-                                .fill(MollusGlass.darkTint.opacity(MollusGlass.legacyScrimOpacity))
+                                .fill(MindsurfGlass.darkTint.opacity(MindsurfGlass.legacyScrimOpacity))
                         )
                         .overlay(
                             Capsule()
@@ -1166,7 +1177,7 @@ struct SkydiveStatusWidgetView: View {
         .onHover { hovering in
             appState.setUndoHoverPaused(hovering)
         }
-        .help("Rewind Mollus's last reversible actions")
+        .help("Rewind Mindsurf's last reversible actions")
         .accessibilityLabel(appState.lastTaskUndoSummary.isEmpty ? "Undo last task" : "Undo: \(appState.lastTaskUndoSummary)")
     }
 
@@ -1255,10 +1266,10 @@ struct SkydiveStatusWidgetView: View {
         .accessibilityAddTraits(.isModal)
         .accessibilityLabel("Confirmation required. \(pending.summary)")
         .onAppear {
-            Self.postVoiceOverAnnouncement("Mollus needs confirmation: \(pending.summary)")
+            Self.postVoiceOverAnnouncement("Mindsurf needs confirmation: \(pending.summary)")
         }
         .onChange(of: pending.summary) { _, newValue in
-            Self.postVoiceOverAnnouncement("Mollus needs confirmation: \(newValue)")
+            Self.postVoiceOverAnnouncement("Mindsurf needs confirmation: \(newValue)")
         }
     }
 
@@ -1408,7 +1419,7 @@ struct SkydiveStatusWidgetView: View {
     @ViewBuilder
     private func confirmCardBackground() -> some View {
         if #available(macOS 26.0, *) {
-            MollusGlass.darkBackdrop(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            MindsurfGlass.darkBackdrop(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         } else {
             ZStack {
                 DarkGlassPillBackdrop(cornerRadius: 20, isActive: visibility.isVisible)

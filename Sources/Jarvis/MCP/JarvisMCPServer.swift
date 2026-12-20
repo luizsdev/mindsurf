@@ -4,11 +4,11 @@ import Darwin
 import Foundation
 
 /// Zero-dependency native Swift MCP (Model Context Protocol, 2024-11-05) stdio server.
-/// Launch via `Mollus.app/Contents/MacOS/Mollus --mcp` from Claude Code, Cursor, Codex, or Antigravity
+/// Launch via `Mindsurf.app/Contents/MacOS/Mindsurf --mcp` from Claude Code, Cursor, Codex, or Antigravity
 /// to give any coding agent safe, Privacy-Shield-protected native macOS eyes & hands.
 public enum JarvisMCPServer {
     public static let protocolVersion = "2024-11-05"
-    public static let serverName = "mollus-macos"
+    public static let serverName = "mindsurf-macos"
     /// Used when the binary runs outside the app bundle (for example `swift run`), where there is no Info.plist.
     public static let fallbackServerVersion = "0.1.5"
     /// The app's own version, so MCP clients always see the release they are talking to.
@@ -45,7 +45,7 @@ public enum JarvisMCPServer {
         let keepAliveTimer = Timer(timeInterval: 3600, repeats: true) { _ in }
         RunLoop.current.add(keepAliveTimer, forMode: .default)
         defer { keepAliveTimer.invalidate() }
-        let queue = DispatchQueue(label: "app.mollus.mac.mcp.stdio", qos: .userInitiated)
+        let queue = DispatchQueue(label: "app.mindsurf.mac.mcp.stdio", qos: .userInitiated)
         queue.async {
             processStdio(input: FileHandle.standardInput, output: FileHandle.standardOutput)
             done.setTrue()
@@ -166,12 +166,12 @@ public enum JarvisMCPServer {
         }
     }
 
-    /// Generate a ready-to-paste MCP server JSON config pointing to this signed Mollus binary.
+    /// Generate a ready-to-paste MCP server JSON config pointing to this signed Mindsurf binary.
     public static func mcpConfigSnippet(executablePath: String? = Bundle.main.executablePath) -> String {
-        let path = executablePath ?? "/Applications/Mollus.app/Contents/MacOS/Mollus"
+        let path = executablePath ?? "/Applications/Mindsurf.app/Contents/MacOS/Mindsurf"
         let obj: [String: Any] = [
             "mcpServers": [
-                "mollus": [
+                "mindsurf": [
                     "command": path,
                     "args": ["--mcp"]
                 ]
@@ -245,13 +245,13 @@ public enum JarvisMCPServer {
 
     /// Tools that change the screen and can return the desktop context afterwards.
     static let observableToolNames: Set<String> = [
-        "mollus_click", "mollus_type", "mollus_hotkey", "mollus_scroll", "mollus_open_app", "mollus_open_url"
+        "mindsurf_click", "mindsurf_type", "mindsurf_hotkey", "mindsurf_scroll", "mindsurf_open_app", "mindsurf_open_url"
     ]
 
     static let observeSettleNanoseconds: UInt64 = 350_000_000
 
     static func canonicalToolName(_ name: String) -> String {
-        name.hasPrefix("jarvis_") ? "mollus_" + name.dropFirst("jarvis_".count) : name
+        name.hasPrefix("jarvis_") ? "mindsurf_" + name.dropFirst("jarvis_".count) : name
     }
 
     /// True when the call asked for an observation, the tool is one that acts, and the action did not fail.
@@ -312,11 +312,11 @@ public enum JarvisMCPServer {
         let prefs = privacySettings()
 
         switch name {
-        case "mollus_desktop_context", "jarvis_desktop_context":
+        case "mindsurf_desktop_context", "jarvis_desktop_context":
             let maxEl = min(max((args["max_elements"] as? NSNumber)?.intValue ?? 60, 5), 120)
             return textContent(desktopContextText(maxElements: maxEl))
 
-        case "mollus_screenshot", "jarvis_screenshot":
+        case "mindsurf_screenshot", "jarvis_screenshot":
             let cropWindow = (args["active_window_only"] as? Bool) ?? false
             let frontApp = NSWorkspace.shared.frontmostApplication
             let frontPID = frontApp?.processIdentifier ?? 0
@@ -360,7 +360,7 @@ public enum JarvisMCPServer {
                 return textContent("Screenshot failed: \(error.localizedDescription)", isError: true)
             }
 
-        case "mollus_click", "jarvis_click":
+        case "mindsurf_click", "jarvis_click":
             let bg = (args["background"] as? Bool) ?? prefs.defaultBackground
             let rightClick = (args["right_click"] as? Bool) ?? false
             let doubleClick = (args["double_click"] as? Bool) ?? false
@@ -392,7 +392,7 @@ public enum JarvisMCPServer {
                     webTainted: true,
                     privacyShieldEnabled: prefs.enabled
                 ) {
-                    return textContent("Blocked by Mollus SafetyGate: \(risk.reason)", isError: true)
+                    return textContent("Blocked by Mindsurf SafetyGate: \(risk.reason)", isError: true)
                 }
                 if let hit, !hit.title.isEmpty, hit.title.caseInsensitiveCompare(nodeTitle) != .orderedSame {
                     if let hitRisk = SafetyGate.evaluateRisk(
@@ -406,7 +406,7 @@ public enum JarvisMCPServer {
                         webTainted: true,
                         privacyShieldEnabled: prefs.enabled
                     ) {
-                        return textContent("Blocked by Mollus SafetyGate: \(hitRisk.reason)", isError: true)
+                        return textContent("Blocked by Mindsurf SafetyGate: \(hitRisk.reason)", isError: true)
                     }
                 }
                 let res = AccessibilityEngine.shared.press(
@@ -433,7 +433,7 @@ public enum JarvisMCPServer {
                     webTainted: true,
                     privacyShieldEnabled: prefs.enabled
                 ) {
-                    return textContent("Blocked by Mollus SafetyGate: \(risk.reason)", isError: true)
+                    return textContent("Blocked by Mindsurf SafetyGate: \(risk.reason)", isError: true)
                 }
                 let cursor = InputInjector.shared.currentMouseLocation()
                 var hitPoint: CGPoint? = nil
@@ -454,7 +454,7 @@ public enum JarvisMCPServer {
                             userExcludedApps: prefs.excludedApps
                         ))
                     if frontBlocked {
-                        return textContent("Blocked by Mollus SafetyGate: target app is protected by Privacy Shield", isError: true)
+                        return textContent("Blocked by Mindsurf SafetyGate: target app is protected by Privacy Shield", isError: true)
                     }
                     let windowHint = AccessibilityEngine.shared.focusedWindowHint(for: frontPID)
                     let secureRects = AccessibilityEngine.shared.captureSecureFieldRects(
@@ -497,7 +497,7 @@ public enum JarvisMCPServer {
                         webTainted: true,
                         privacyShieldEnabled: prefs.enabled
                     ) {
-                        return textContent("Blocked by Mollus SafetyGate: \(ocrRisk.reason)", isError: true)
+                        return textContent("Blocked by Mindsurf SafetyGate: \(ocrRisk.reason)", isError: true)
                     }
                 }
                 return performSafeClick(at: pt, background: bg, clickCount: doubleClick ? 2 : 1, rightButton: rightClick, prefs: prefs)
@@ -518,7 +518,7 @@ public enum JarvisMCPServer {
 
             return textContent("Provide `ax_id`, `text`, or numeric `x` and `y`", isError: true)
 
-        case "mollus_type", "jarvis_type":
+        case "mindsurf_type", "jarvis_type":
             guard let text = args["text"] as? String, !text.isEmpty else {
                 return textContent("Missing `text`", isError: true)
             }
@@ -539,12 +539,12 @@ public enum JarvisMCPServer {
                 webTainted: true,
                 privacyShieldEnabled: prefs.enabled
             ) {
-                return textContent("Blocked by Mollus SafetyGate: \(risk.reason)", isError: true)
+                return textContent("Blocked by Mindsurf SafetyGate: \(risk.reason)", isError: true)
             }
             InputInjector.shared.typeText(text)
             return textContent("Typed \(text.count) chars")
 
-        case "mollus_hotkey", "jarvis_hotkey":
+        case "mindsurf_hotkey", "jarvis_hotkey":
             let keys = (args["keys"] as? [String]) ?? (args["key"] as? String).map { [$0] } ?? []
             guard !keys.isEmpty else { return textContent("Missing `keys` or `key`", isError: true) }
             let front = NSWorkspace.shared.frontmostApplication
@@ -561,12 +561,12 @@ public enum JarvisMCPServer {
                 webTainted: true,
                 privacyShieldEnabled: prefs.enabled
             ) {
-                return textContent("Blocked by Mollus SafetyGate: \(risk.reason)", isError: true)
+                return textContent("Blocked by Mindsurf SafetyGate: \(risk.reason)", isError: true)
             }
             let ok = InputInjector.shared.pressHotkey(keys)
             return textContent(ok ? "Pressed \(keys.joined(separator: "+"))" : "Unknown key in \(keys)", isError: !ok)
 
-        case "mollus_scroll", "jarvis_scroll":
+        case "mindsurf_scroll", "jarvis_scroll":
             let (dx, dy) = scrollDeltas(from: args)
             let pt: CGPoint? = {
                 guard let x = (args["x"] as? NSNumber)?.doubleValue,
@@ -590,7 +590,7 @@ public enum JarvisMCPServer {
             InputInjector.shared.scroll(deltaY: dy, deltaX: dx, at: pt)
             return textContent("Scrolled (dx=\(dx), dy=\(dy))")
 
-        case "mollus_open_app", "jarvis_open_app":
+        case "mindsurf_open_app", "jarvis_open_app":
             guard let app = args["app"] as? String, !app.isEmpty else {
                 return textContent("Missing `app`", isError: true)
             }
@@ -605,7 +605,7 @@ public enum JarvisMCPServer {
                 webTainted: true,
                 privacyShieldEnabled: prefs.enabled
             ) {
-                return textContent("Blocked by Mollus SafetyGate: \(risk.reason)", isError: true)
+                return textContent("Blocked by Mindsurf SafetyGate: \(risk.reason)", isError: true)
             }
             let r = await SystemToolsEngine.shared.openApp(
                 app,
@@ -614,7 +614,7 @@ public enum JarvisMCPServer {
             )
             return textContent(r.output, isError: !r.ok)
 
-        case "mollus_open_url", "jarvis_open_url":
+        case "mindsurf_open_url", "jarvis_open_url":
             guard let url = args["url"] as? String, !url.isEmpty else {
                 return textContent("Missing `url`", isError: true)
             }
@@ -643,7 +643,7 @@ public enum JarvisMCPServer {
                 privacyShieldEnabled: prefs.enabled,
                 outbound: SafetyOutboundContext(confirmSends: false, guardUnrequestedLinks: false)
             ) {
-                return textContent("Blocked by Mollus SafetyGate: \(risk.reason)", isError: true)
+                return textContent("Blocked by Mindsurf SafetyGate: \(risk.reason)", isError: true)
             }
             let bg = (args["background"] as? Bool) ?? prefs.defaultBackground
             let r = await SystemToolsEngine.shared.openURL(
@@ -653,7 +653,7 @@ public enum JarvisMCPServer {
             )
             return textContent(r.output, isError: !r.ok)
 
-        case "mollus_web_search", "jarvis_web_search":
+        case "mindsurf_web_search", "jarvis_web_search":
             guard let query = args["query"] as? String, !query.isEmpty else {
                 return textContent("Missing `query`", isError: true)
             }
@@ -664,7 +664,7 @@ public enum JarvisMCPServer {
             let out = prefs.enabled ? PrivacyRedactor.redactText(r.output) : r.output
             return textContent(out, isError: !r.ok)
 
-        case "mollus_fetch_url", "jarvis_fetch_url":
+        case "mindsurf_fetch_url", "jarvis_fetch_url":
             guard let url = args["url"] as? String, !url.isEmpty else {
                 return textContent("Missing `url`", isError: true)
             }
@@ -725,7 +725,7 @@ public enum JarvisMCPServer {
             webTainted: true,
             privacyShieldEnabled: prefs.enabled
         ) {
-            return textContent("Blocked by Mollus SafetyGate: \(risk.reason)", isError: true)
+            return textContent("Blocked by Mindsurf SafetyGate: \(risk.reason)", isError: true)
         }
 
         if background && !rightButton && clickCount == 1 {
@@ -769,7 +769,7 @@ public enum JarvisMCPServer {
     private static var baseToolDefinitions: [[String: Any]] {
         [
             [
-                "name": "mollus_desktop_context",
+                "name": "mindsurf_desktop_context",
                 "description": "Read the frontmost macOS window metadata, live cursor position, and Privacy-Shield-redacted Accessibility tree.",
                 "inputSchema": [
                     "type": "object",
@@ -779,7 +779,7 @@ public enum JarvisMCPServer {
                 ]
             ],
             [
-                "name": "mollus_screenshot",
+                "name": "mindsurf_screenshot",
                 "description": "Capture the active display (or focused window) as a Privacy-Shield-redacted JPEG image.",
                 "inputSchema": [
                     "type": "object",
@@ -789,7 +789,7 @@ public enum JarvisMCPServer {
                 ]
             ],
             [
-                "name": "mollus_click",
+                "name": "mindsurf_click",
                 "description": "Safely click a macOS UI element by Accessibility `ax_id`, visible `text` (OCR + Jev icon grounding), or global logical `(x, y)` coordinates. Supports `background: true` to avoid hijacking the user's cursor.",
                 "inputSchema": [
                     "type": "object",
@@ -805,7 +805,7 @@ public enum JarvisMCPServer {
                 ]
             ],
             [
-                "name": "mollus_type",
+                "name": "mindsurf_type",
                 "description": "Type text into the currently focused field (automatically blocked in macOS password fields).",
                 "inputSchema": [
                     "type": "object",
@@ -816,7 +816,7 @@ public enum JarvisMCPServer {
                 ]
             ],
             [
-                "name": "mollus_hotkey",
+                "name": "mindsurf_hotkey",
                 "description": "Press a keyboard shortcut or key (e.g. `keys: [\"cmd\", \"c\"]` or `key: \"return\"`).",
                 "inputSchema": [
                     "type": "object",
@@ -827,7 +827,7 @@ public enum JarvisMCPServer {
                 ]
             ],
             [
-                "name": "mollus_scroll",
+                "name": "mindsurf_scroll",
                 "description": "Scroll vertically or horizontally at an optional `(x, y)` point.",
                 "inputSchema": [
                     "type": "object",
@@ -840,7 +840,7 @@ public enum JarvisMCPServer {
                 ]
             ],
             [
-                "name": "mollus_open_app",
+                "name": "mindsurf_open_app",
                 "description": "Launch an installed macOS app from Applications (blocks hidden privacy apps).",
                 "inputSchema": [
                     "type": "object",
@@ -851,7 +851,7 @@ public enum JarvisMCPServer {
                 ]
             ],
             [
-                "name": "mollus_open_url",
+                "name": "mindsurf_open_url",
                 "description": "Open a public HTTP(S) URL in the default browser, reusing an existing tab on the same domain.",
                 "inputSchema": [
                     "type": "object",
@@ -863,7 +863,7 @@ public enum JarvisMCPServer {
                 ]
             ],
             [
-                "name": "mollus_web_search",
+                "name": "mindsurf_web_search",
                 "description": "Run a free DuckDuckGo web search without opening browser tabs.",
                 "inputSchema": [
                     "type": "object",
@@ -874,7 +874,7 @@ public enum JarvisMCPServer {
                 ]
             ],
             [
-                "name": "mollus_fetch_url",
+                "name": "mindsurf_fetch_url",
                 "description": "Fetch readable text from a public HTTP(S) webpage (SSRF & DNS hardened).",
                 "inputSchema": [
                     "type": "object",

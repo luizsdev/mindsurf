@@ -183,7 +183,7 @@ final class Tier3ExtrasTests: XCTestCase {
         let msg3 = ConversationMessage(role: .user, text: "Now save it")
 
         let payload = LLMRequestPayload(
-            systemPrompt: "You are Mollus.",
+            systemPrompt: "You are Mindsurf.",
             messages: [msg1],
             tier: .vision,
             modelID: "gpt-6.1-terra",
@@ -213,23 +213,23 @@ final class Tier3ExtrasTests: XCTestCase {
         client.useFastMode = true
         let fastBody = client.buildRequestBody(payload)
         XCTAssertEqual(fastBody["service_tier"] as? String, "fast")
-        let prewarmFast = client.buildWebSocketPrewarmEvent(modelID: "gpt-6-luna", systemPrompt: "You are Mollus.")
+        let prewarmFast = client.buildWebSocketPrewarmEvent(modelID: "gpt-6-luna", systemPrompt: "You are Mindsurf.")
         XCTAssertEqual(prewarmFast["service_tier"] as? String, "fast")
         client.useFastMode = false
 
         // WebSocket prewarm event (`generate: false`)
-        let prewarm = client.buildWebSocketPrewarmEvent(modelID: "gpt-6-luna", systemPrompt: "You are Mollus.")
+        let prewarm = client.buildWebSocketPrewarmEvent(modelID: "gpt-6-luna", systemPrompt: "You are Mindsurf.")
         XCTAssertEqual(prewarm["type"] as? String, "response.create")
         XCTAssertEqual(prewarm["generate"] as? Bool, false)
         XCTAssertEqual(prewarm["model"] as? String, "gpt-6-luna")
-        XCTAssertEqual(prewarm["instructions"] as? String, "You are Mollus.")
+        XCTAssertEqual(prewarm["instructions"] as? String, "You are Mindsurf.")
         XCTAssertEqual(prewarm["store"] as? Bool, false)
         XCTAssertNotNil(prewarm["tools"])
         XCTAssertNil(prewarm["service_tier"])
 
         // WebSocket response.create: full input when no previousResponseID
         let multiPayload = LLMRequestPayload(
-            systemPrompt: "You are Mollus.",
+            systemPrompt: "You are Mindsurf.",
             messages: [msg1, msg2, msg3],
             tier: .vision,
             modelID: "gpt-6-luna",

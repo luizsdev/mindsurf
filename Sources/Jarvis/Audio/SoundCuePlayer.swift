@@ -14,7 +14,7 @@ public final class SoundCuePlayer {
         case noted
         case sleep
         case tick
-        /// Something failed and Mollus stopped (bad key, provider error, mic unavailable).
+        /// Something failed and Mindsurf stopped (bad key, provider error, mic unavailable).
         case error
         /// The open-mic window closed on its own; the wake word is needed again.
         case sessionClosed

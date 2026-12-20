@@ -1,4 +1,4 @@
-Mollus for macOS
+Mindsurf for macOS
 
 Based on Benson, Copyright (c) 2026 Kenvero, MIT.
 https://github.com/kenveroworks/benson/tree/9d8bb4eaaa78f5383149c2489ba1525a64429029

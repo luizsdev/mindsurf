@@ -346,7 +346,7 @@ public final class AnthropicClient: JarvisLLMClient, @unchecked Sendable {
                 }
                 throw LLMClientError.httpError(400, errText)
             } catch let pausedError as ServerSearchPausedError {
-                // A long server-side search paused the turn before the plan was written. Mollus keeps no
+                // A long server-side search paused the turn before the plan was written. Mindsurf keeps no
                 // provider content blocks to resume from, so the turn is redone once without the server tool
                 // (the plan can still search through the local action). Nothing has been executed yet.
                 guard Self.usesServerWebSearch(payload, options: options), !tried.contains("paused") else {

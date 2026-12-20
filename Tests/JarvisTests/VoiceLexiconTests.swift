@@ -11,10 +11,10 @@ final class VoiceLexiconTests: XCTestCase {
     }
 
     /// Regenerates `Resources/Shared/voice-lexicon.json` from the built-in data when
-    /// `MOLLUS_REGENERATE_SHARED_DATA=1`, so the file is only ever written deliberately.
+    /// `MINDSURF_REGENERATE_SHARED_DATA=1`, so the file is only ever written deliberately.
     func testRegenerateSharedLexiconWhenRequested() throws {
-        guard ProcessInfo.processInfo.environment["MOLLUS_REGENERATE_SHARED_DATA"] == "1" else {
-            throw XCTSkip("Set MOLLUS_REGENERATE_SHARED_DATA=1 to rewrite Resources/Shared/voice-lexicon.json")
+        guard ProcessInfo.processInfo.environment["MINDSURF_REGENERATE_SHARED_DATA"] == "1" else {
+            throw XCTSkip("Set MINDSURF_REGENERATE_SHARED_DATA=1 to rewrite Resources/Shared/voice-lexicon.json")
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -99,19 +99,19 @@ final class VoiceLexiconTests: XCTestCase {
         defer { VoiceLexicon.overrideActiveForTesting(previous) }
         VoiceLexicon.overrideActiveForTesting(VoiceLexicon.Resolved(.builtIn, preferredLanguages: ["fr-FR"]))
 
-        XCTAssertTrue(WakeAndSTTManager.isExplicitStopIntent("arrête", wakeWord: "mollus"))
-        XCTAssertTrue(WakeAndSTTManager.isExplicitStopIntent("stop", wakeWord: "mollus"))
-        XCTAssertEqual(VoiceIntentClassifier.classify("vas-y", context: .confirming, wakeWord: "mollus").intent, .confirm)
-        XCTAssertEqual(VoiceIntentClassifier.classify("annule", context: .confirming, wakeWord: "mollus").intent, .deny)
+        XCTAssertTrue(WakeAndSTTManager.isExplicitStopIntent("arrête", wakeWord: "mindsurf"))
+        XCTAssertTrue(WakeAndSTTManager.isExplicitStopIntent("stop", wakeWord: "mindsurf"))
+        XCTAssertEqual(VoiceIntentClassifier.classify("vas-y", context: .confirming, wakeWord: "mindsurf").intent, .confirm)
+        XCTAssertEqual(VoiceIntentClassifier.classify("annule", context: .confirming, wakeWord: "mindsurf").intent, .deny)
 
         VoiceLexicon.overrideActiveForTesting(VoiceLexicon.Resolved(.builtIn, preferredLanguages: ["en-US"]))
-        XCTAssertFalse(WakeAndSTTManager.isExplicitStopIntent("arrête", wakeWord: "mollus"), "Inactive packs must not match")
+        XCTAssertFalse(WakeAndSTTManager.isExplicitStopIntent("arrête", wakeWord: "mindsurf"), "Inactive packs must not match")
     }
 
     func testWakeConstantsMatchTheEngine() {
         XCTAssertEqual(Float(VoiceLexicon.builtIn.wake.dormantLogitBias), EarlybirdStream.dormantWakeLogitBias, accuracy: 0.0001)
-        XCTAssertEqual(VoiceLexicon.builtIn.wake.defaultWakeWord, "mollus")
-        XCTAssertTrue(VoiceLexicon.builtIn.wake.selectablePhrases.contains("hey mollus"))
+        XCTAssertEqual(VoiceLexicon.builtIn.wake.defaultWakeWord, "mindsurf")
+        XCTAssertTrue(VoiceLexicon.builtIn.wake.selectablePhrases.contains("hey mindsurf"))
     }
 
     // MARK: - Golden vectors

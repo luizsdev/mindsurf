@@ -220,7 +220,7 @@ public final class SystemAudioLoopback: @unchecked Sendable {
 
     private let ringLock = OSAllocatedUnfairLock(initialState: RingState())
     private let lifecycleLock = NSLock()
-    private let callbackQueue = DispatchQueue(label: "app.mollus.mac.systemaudio.loopback", qos: .userInteractive)
+    private let callbackQueue = DispatchQueue(label: "app.mindsurf.mac.systemaudio.loopback", qos: .userInteractive)
 
     private var tapID: AudioObjectID = AudioObjectID(kAudioObjectUnknown)
     private var aggregateDeviceID: AudioObjectID = AudioObjectID(kAudioObjectUnknown)
@@ -346,9 +346,9 @@ public final class SystemAudioLoopback: @unchecked Sendable {
         let alreadyRunning = lifecycleLock.withLock { running }
         if alreadyRunning { return true }
 
-        // Capture full stereo speaker mix (including Mollus's own TTS when playing so AEC can cancel it).
+        // Capture full stereo speaker mix (including Mindsurf's own TTS when playing so AEC can cancel it).
         let tapDesc = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
-        tapDesc.name = "Mollus System Audio Loopback"
+        tapDesc.name = "Mindsurf System Audio Loopback"
         tapDesc.uuid = UUID()
         tapDesc.isPrivate = true
         tapDesc.muteBehavior = .unmuted
@@ -390,8 +390,8 @@ public final class SystemAudioLoopback: @unchecked Sendable {
 
         let tapUID = tapDesc.uuid.uuidString
         let tapOnlyDict: [String: Any] = [
-            kAudioAggregateDeviceNameKey: "Mollus Loopback Aggregate",
-            kAudioAggregateDeviceUIDKey: "app.mollus.mac.loopback.\(UUID().uuidString)",
+            kAudioAggregateDeviceNameKey: "Mindsurf Loopback Aggregate",
+            kAudioAggregateDeviceUIDKey: "app.mindsurf.mac.loopback.\(UUID().uuidString)",
             kAudioAggregateDeviceIsPrivateKey: true,
             kAudioAggregateDeviceIsStackedKey: false,
             kAudioAggregateDeviceTapAutoStartKey: true,

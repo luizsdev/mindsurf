@@ -1,6 +1,6 @@
 import Foundation
 
-/// Version parsing retained for future signed Mollus releases. No background network checks.
+/// Version parsing retained for future signed Mindsurf releases. No background network checks.
 public enum UpdateChecker: Sendable {
     /// How often a running app looks for a newer release.
     public static let checkInterval: TimeInterval = 24 * 60 * 60
