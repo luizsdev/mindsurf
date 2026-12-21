@@ -7,14 +7,15 @@
     <img src="https://img.shields.io/badge/release-v0.1.5--40-2563eb?style=flat-square" alt="Release v0.1.5-40" />
     <img src="https://img.shields.io/badge/platform-macOS%2014%2B%20%7C%20Apple%20Silicon-2563eb?style=flat-square" alt="Platform macOS 14+ Apple Silicon" />
     <img src="https://img.shields.io/badge/Swift-6.2-f05138?style=flat-square" alt="Swift 6.2" />
-    <img src="https://img.shields.io/badge/local%20router-Qwen3--VL%204B-16a34a?style=flat-square" alt="Local Router Qwen3-VL 4B" />
+    <img src="https://img.shields.io/badge/local%20routing-~100%20ms-16a34a?style=flat-square" alt="Local routing ~100 ms" />
+    <img src="https://img.shields.io/badge/models-Local%20%2B%20Cloud%20AI-2563eb?style=flat-square" alt="Local + Cloud AI" />
     <img src="https://img.shields.io/badge/license-MIT-4b5563?style=flat-square" alt="License MIT" />
   </p>
 
   <h3><strong>An open-source macOS alternative to OpenAI Skydive — possibly the fastest one out there.</strong></h3>
   <p>
-    ~107 ms local routing with Qwen3-VL 4B, on-device speech recognition, pre-click verification, and numbered overlays —<br />
-    with seamless escalation to Claude, OpenAI, Gemini, OpenRouter, or your ChatGPT plan when tasks get complex.
+    ~100 ms local routing, on-device speech recognition, pre-click verification, and numbered overlays —<br />
+    built for both fast local models and cloud AI (Claude, OpenAI, Gemini, OpenRouter, or your ChatGPT plan).
   </p>
 
   <br />
