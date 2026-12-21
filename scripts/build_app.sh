@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="Mindsurf"
 SWIFT_EXEC_NAME="Mindsurf"
-OUTPUT_DIR="${MINDSURF_OUTPUT_DIR:-$ROOT_DIR/build/0.1.5}"
+OUTPUT_DIR="${MINDSURF_OUTPUT_DIR:-$ROOT_DIR/build/0.2.0}"
 mkdir -p "$OUTPUT_DIR"
 APP_DIR="$OUTPUT_DIR/$APP_NAME.app"
 if [[ -e "$APP_DIR" ]]; then
@@ -20,7 +20,7 @@ if [[ -z "${RAW_VERSION}" && "${GITHUB_REF_NAME:-}" == v[0-9]* ]]; then
   RAW_VERSION="${GITHUB_REF_NAME#v}"
 fi
 BUNDLE_SHORT_VERSION="${RAW_VERSION#v}"
-BUNDLE_SHORT_VERSION="${BUNDLE_SHORT_VERSION:-0.1.5}"
+BUNDLE_SHORT_VERSION="${BUNDLE_SHORT_VERSION:-0.2.0}"
 BUNDLE_VERSION="${2:-${MINDSURF_BUILD_NUMBER:-${GITHUB_RUN_NUMBER:-8}}}"
 
 echo "Building ${APP_NAME} ${BUNDLE_SHORT_VERSION} (${BUNDLE_VERSION}) (release, Apple Silicon)..."

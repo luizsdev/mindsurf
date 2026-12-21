@@ -4,7 +4,7 @@
   <br /><br />
 
   <p>
-    <img src="https://img.shields.io/badge/release-v0.1.5--41-2563eb?style=flat-square" alt="Release v0.1.5-41" />
+    <img src="https://img.shields.io/badge/release-v0.2.0-2563eb?style=flat-square" alt="Release v0.2.0" />
     <img src="https://img.shields.io/badge/platform-macOS%2014%2B%20%7C%20Apple%20Silicon-2563eb?style=flat-square" alt="Platform macOS 14+ Apple Silicon" />
     <img src="https://img.shields.io/badge/Swift-6.2-f05138?style=flat-square" alt="Swift 6.2" />
     <img src="https://img.shields.io/badge/local%20routing-~100%20ms-16a34a?style=flat-square" alt="Local routing ~100 ms" />
@@ -12,10 +12,10 @@
     <img src="https://img.shields.io/badge/license-MIT-4b5563?style=flat-square" alt="License MIT" />
   </p>
 
-  <h3><strong>An open-source macOS alternative to OpenAI Skydive — possibly the fastest one out there.</strong></h3>
+  <h3><strong>Open-source macOS alternative to OpenAI Skydive. Possibly the fastest one out there.</strong></h3>
   <p>
-    ~100 ms local routing, on-device speech recognition, pre-click verification, and numbered overlays —<br />
-    built for both fast local models and cloud AI (Claude, OpenAI, Gemini, OpenRouter, or your ChatGPT plan).
+    ~100 ms local routing, on-device speech recognition, pre-click verification, and numbered overlays.<br />
+    Built for both fast local models and cloud AI (Claude, OpenAI, Gemini, OpenRouter, or your ChatGPT plan).
   </p>
 </div>
 
@@ -96,13 +96,13 @@ Requires **Apple Silicon**, **macOS 14+**, **Swift 6.2+**, and **macOS SDK 26+**
 ./scripts/swiftpm.sh test
 
 # Build a release app bundle in a fresh directory
-MINDSURF_OUTPUT_DIR="$PWD/build/0.1.5-41" MINDSURF_SIGN_IDENTITY=- MINDSURF_BUILD_NUMBER=41 ./scripts/build_app.sh
+MINDSURF_OUTPUT_DIR="$PWD/build/0.2.0" MINDSURF_SIGN_IDENTITY=- ./scripts/build_app.sh
 
 # Measure Live endpointing & Parakeet latency
 ./scripts/bench_live.sh
 
 # Optional: install to ~/Applications/Mindsurf.app preserving your local signing identity
-./scripts/install_local.sh build/0.1.5-41/Mindsurf.app
+./scripts/install_local.sh build/0.2.0/Mindsurf.app
 ```
 
 > Local builds keep your permissions stable when signed with the same certificate. Using full Xcode runs the inherited XCTest suite alongside the Swift Testing checks.
