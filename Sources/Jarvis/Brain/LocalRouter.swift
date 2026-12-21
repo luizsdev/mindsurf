@@ -34,6 +34,16 @@ public enum LocalRouter {
         }
         let req = LiveSpeech.request(trimmed)
         if req.isEmpty || bareAmbiguous.contains(req) { return false }
+        let words = req.split(separator: " ")
+        if words.count > 12 {
+            let openers: Set<String> = [
+                "open", "close", "quit", "hide", "show", "go", "switch", "click", "press", "tap", "type",
+                "search", "find", "scroll", "move", "put", "maximize", "minimize", "turn", "set", "play", "pause",
+                "abre", "abrir", "fecha", "fechar", "esconde", "mostra", "vai", "ir", "muda", "clica", "clicar",
+                "digita", "pesquisa", "busca", "rola", "coloca", "maximiza", "minimiza", "what", "quanto", "qual"
+            ]
+            guard let first = words.first.map(String.init), openers.contains(first) else { return false }
+        }
         return true
     }
 
@@ -94,7 +104,7 @@ public enum LocalRouter {
     static func prompt(command: String, app: String, controls: [Swooplet.Control]) -> String {
         let safeApp = sanitize(app, maxChars: 60)
         let safeCmd = sanitize(command, maxChars: 200)
-        let limited = controls.prefix(50)
+        let limited = controls.prefix(20)
         let list = limited.isEmpty
             ? "none"
             : limited.map { String(format: "%03d ", $0.number) + $0.kind + " " + $0.label }.joined(separator: "\n")

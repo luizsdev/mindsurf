@@ -344,7 +344,7 @@ final class SwoopletEngine: ObservableObject {
         let reply = await complete(
             LocalRouter.prompt(command: command, app: app, controls: controls),
             tokens: 48,
-            timeout: 2.0,
+            timeout: 1.2,
             stop: ["<|im_end|>"]
         )
         if reply == nil, !Task.isCancelled {

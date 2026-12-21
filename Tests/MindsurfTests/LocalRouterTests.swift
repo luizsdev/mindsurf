@@ -18,7 +18,8 @@ extension MindsurfTests {
         for ok in ["Open Word, no, Excel", "Coloca essa janela na esquerda", "Quanto é 15% de 89?", "I need to do some sums", "Click Settings"] {
             #expect(LocalRouter.accepts(ok), "\(ok)")
         }
-        for skip in ["", "wait", "stop", "ok", "What is on my screen?", "Summarize this page", "Open A\nthen B"] {
+        for skip in ["", "wait", "stop", "ok", "What is on my screen?", "Summarize this page", "Open A\nthen B",
+                     "This week, we launched Scot Eye, a new way of using the computer. Stop."] {
             #expect(!LocalRouter.accepts(skip), "\(skip)")
         }
     }

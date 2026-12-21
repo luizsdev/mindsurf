@@ -1764,6 +1764,26 @@ public struct SettingsView: View {
             }
         }
         Toggle("Subtle Sound Chimes", isOn: $appState.enableChimes)
+        HStack(spacing: 8) {
+            Toggle(isOn: $appState.useSileroVAD) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Smart Speech Detection")
+                    Text(sileroVADSubtitle)
+                        .font(MindsurfPanel.note)
+                        .foregroundStyle(MindsurfTheme.textSecondary)
+                }
+            }
+            if appState.useSileroVAD && !appState.isSileroVADInstalled {
+                if appState.isSileroVADDownloading {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Button("Download (~2 MB)") {
+                        SileroVADController.shared.downloadAndLoad()
+                    }
+                    .controlSize(.mini)
+                }
+            }
+        }
         Divider()
         advVoiceEngineSection
     }
