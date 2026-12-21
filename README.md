@@ -89,6 +89,14 @@ To enable the local router, place the GGUF weights in `~/Library/Application Sup
 
 ## Build & Install
 
+### Download (DMG)
+
+Download `Mindsurf-0.2.0-arm64.dmg` from the [latest release](https://github.com/luizsdev/mindsurf/releases/latest) and drag **Mindsurf** into **Applications**.
+
+> The prebuilt app is ad-hoc signed (not notarized). On first launch, macOS may block it. If so, run `xattr -cr /Applications/Mindsurf.app` or allow it under **System Settings → Privacy & Security → Open Anyway**.
+
+### Build from Source
+
 Requires **Apple Silicon**, **macOS 14+**, **Swift 6.2+**, and **macOS SDK 26+**. No Python runtime is required.
 
 ```zsh
