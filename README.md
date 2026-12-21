@@ -17,10 +17,6 @@
     ~100 ms local routing, on-device speech recognition, pre-click verification, and numbered overlays —<br />
     built for both fast local models and cloud AI (Claude, OpenAI, Gemini, OpenRouter, or your ChatGPT plan).
   </p>
-
-  <br />
-
-  <img src="docs/settings.png" alt="Mindsurf native macOS interface" width="420" />
 </div>
 
 ---
