@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/social-preview.png" alt="Mindsurf — Open-source macOS voice & desktop agent" width="760" />
+  <img src="docs/hero-banner.png" alt="Mindsurf — Open-source macOS voice & desktop agent" width="760" />
 
   <br /><br />
 
