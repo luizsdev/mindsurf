@@ -1,12 +1,12 @@
 """Writes the ad's music, made here from nothing, so there is nothing to license.
-It opens wide and quiet, climbs under the question, and lands when the first line is drawn.
-Usage: sound.py <out.wav> <spoken line.wav>"""
+It opens wide, climbs under the first request, and lands the moment the app acts.
+Usage: sound.py <out.wav>"""
 import sys, wave
 import numpy as np
 
-RATE, LENGTH = 48000, 25.5
-VOICE, DROP, END = 4.85, 7.95, 19.0          # as in main.swift
-BEAT = (END - DROP) / 24                      # 24 beats of drawing, about 130 a minute
+RATE, LENGTH = 48000, 25.4
+DROP, END = 4.263, 20.0                       # as in main.swift: "acted" and "finale"
+BEAT = (END - DROP) / 32                      # about 122 a minute
 n = int(RATE * LENGTH)
 pads, keys, drums, bass, air = (np.zeros((n, 2)) for _ in range(5))
 rng = np.random.default_rng(5)
@@ -47,24 +47,24 @@ def boom():
     t = time(3.2); return np.sin(2 * np.pi * (34 * t + 9 * (1 - np.exp(-t * 11)))) * np.exp(-t * 1.5) + low(rng.normal(size=len(t)), 260) * np.exp(-t * 2.6) * 1.4
 
 # D, B minor, G, A: big and open. Five beats' worth of lift, then home.
-chords = [[50, 57, 62, 66, 69], [47, 54, 62, 66, 71], [43, 55, 59, 62, 69], [45, 57, 61, 64, 69], [43, 55, 59, 62, 71], [45, 57, 61, 64, 73]]
-roots = [38, 35, 31, 33, 31, 33]
+chords = [[50, 57, 62, 66, 69], [47, 54, 62, 66, 71], [43, 55, 59, 62, 69], [45, 57, 61, 64, 69], [43, 55, 59, 62, 71], [45, 57, 61, 64, 73], [47, 54, 62, 66, 71], [45, 57, 61, 64, 69]]
+roots = [38, 35, 31, 33, 31, 33, 35, 33]
 
 # Opening: one wide chord, then a second one that leans forward under the question.
 add(pads, boom(), 0.0, 0.34)
-for p in chords[0]: add(pads, saw(p, 4.6, 900, 0.25, 1.4), 0.0, 0.075, (p % 5 - 2) / 3)
-for p in chords[2]: add(pads, saw(p, DROP - 3.4, 1300, 1.2, 0.5), 3.4, 0.070, (p % 5 - 2) / 3)
+for p in chords[0]: add(pads, saw(p, 2.6, 900, 0.25, 0.8), 0.0, 0.075, (p % 5 - 2) / 3)
+for p in chords[2]: add(pads, saw(p, DROP - 1.6, 1300, 0.6, 0.3), 1.6, 0.070, (p % 5 - 2) / 3)
 for i, p in enumerate((74, 78, 81, 86)): add(keys, pluck(p, 1.8), 0.35 + i * BEAT, 0.12, (-1) ** i * 0.4)
 # The climb: a heartbeat that doubles, and air rising into the drop.
 for k in range(4): add(drums, kick(), DROP - (4 - k) * BEAT, 0.30 + 0.07 * k)
-t = time(3.4); x = rng.normal(size=len(t)); sweep = np.zeros(len(t))
+t = time(2.2); x = rng.normal(size=len(t)); sweep = np.zeros(len(t))
 for c0, c1, cut in ((0, 0.4, 900), (0.3, 0.75, 2400), (0.6, 1.0, 7000)):
     u = t / t[-1]; sweep += low(x, cut) * np.clip((u - c0) / 0.2, 0, 1) * np.clip((c1 + 0.05 - u) / 0.1, 0, 1)
-add(air, sweep * (t / t[-1]) ** 2.2, DROP - 3.4, 0.26)
+add(air, sweep * (t / t[-1]) ** 2.2, DROP - 2.2, 0.24)
 
 # The drop: the drawing.
 add(pads, boom(), DROP, 0.62)
-for b in range(6):
+for b in range(8):
     at, chord, root = DROP + b * 4 * BEAT, chords[b], roots[b]
     for p in chord: add(pads, saw(p, 4 * BEAT + 0.25, 2600, 0.02, 0.25), at, 0.082, (p % 5 - 2) / 3)
     for e in range(8):
@@ -78,7 +78,7 @@ for b in range(6):
         if k % 2: add(drums, clap(), at + k * BEAT, 0.17)
         add(drums, hat(38), at + (k + 0.5) * BEAT, 0.13, 0.2)
         for q in (0.25, 0.75): add(drums, hat(80), at + (k + q) * BEAT, 0.05, -0.3)
-for k, p in ((0, 81), (3, 78), (4, 83), (7, 78), (8, 81), (11, 79), (12, 76), (14, 78), (16, 81), (18, 79), (20, 81), (22, 85)):
+for k, p in ((0, 81), (3, 78), (4, 83), (7, 78), (8, 81), (11, 79), (12, 76), (14, 78), (16, 81), (18, 79), (20, 81), (22, 85), (24, 86), (27, 85), (28, 83), (30, 85)):
     add(keys, pluck(p, 1.6), DROP + k * BEAT, 0.15, 0.1)
 
 # Home: one last landing, and it rings out under the name.
@@ -95,15 +95,9 @@ for delay, gain in ((0.031, 0.30), (0.067, 0.26), (0.113, 0.22), (0.171, 0.19), 
     d = int(delay * RATE); wet[d:] += low(hall, 4200)[:-d][:, ::-1] * gain
 music = (pads + bass) * pump[:, None] + keys + drums + air + wet * 0.8
 music *= (np.minimum(1, t / 0.03) * np.minimum(1, (LENGTH - t) / 1.2))[:, None]
-# Quiet before the drop and under the voice, full after it.
-music *= np.interp(t, [0, VOICE - 0.5, VOICE - 0.1, VOICE + 1.5, DROP - 0.06, DROP, LENGTH], [0.8, 0.8, 0.45, 0.5, 0.9, 1, 1])[:, None]
 music = np.tanh(music / np.abs(music).max() * 1.9)
 
-with wave.open(sys.argv[2]) as f:
-    rate, line = f.getframerate(), np.frombuffer(f.readframes(f.getnframes()), "<i2") / 32768
-line = np.interp(np.arange(int(len(line) * RATE / rate)) * rate / RATE, np.arange(len(line)), line)
-speech = np.zeros((n, 2)); add(speech, line / np.abs(line).max(), VOICE, 0.62)
-mix = music * 0.72 + speech
+mix = music
 mix *= 0.74 / np.abs(mix).max()
 with wave.open(sys.argv[1], "wb") as f:
     f.setnchannels(2); f.setsampwidth(2); f.setframerate(RATE)

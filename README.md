@@ -9,9 +9,8 @@
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-073CF2?style=for-the-badge&labelColor=091849" alt="MIT license" /></a>
   </p>
   <br />
-  <p><em>“Can you draw a cat?”</em></p>
-  <img src="docs/demo.webp" alt="Mindsurf hears the question and draws a cat in Excalidraw" width="780" />
-  <p><sub>Drawn by the app, at real speed. Thinking time is cut. <a href="https://github.com/luizsdev/mindsurf/releases/latest/download/mindsurf.mp4">Watch with sound</a></sub></p>
+  <img src="docs/demo.webp" alt="Four spoken requests: open Reddit, done in 0.46 seconds, go to the Mac apps subreddit, scroll down, and circle all the subreddit titles" width="820" />
+  <p><sub>Real recording. Waits are cut. <a href="https://luizsdev.github.io/mindsurf/">Watch the video</a></sub></p>
 </div>
 
 Say "open YouTube" and it is done **0.4 seconds** after you stop talking.\*
