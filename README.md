@@ -1,7 +1,8 @@
 <div align="center">
   <img src="docs/icon.png" alt="Mindsurf icon: a cloud with a ring of water" width="150" />
   <h1>Mindsurf</h1>
-  <p><strong>Talk to your Mac. It does the work.</strong></p>
+  <h3>Siri had 15 years. Try this instead.</h3>
+  <p>A voice agent that actually uses your Mac. Free, open source, native Swift.</p>
   <p>
     <a href="https://github.com/luizsdev/mindsurf/releases/latest"><img src="https://img.shields.io/github/v/release/luizsdev/mindsurf?style=for-the-badge&label=Download&color=073CF2&labelColor=091849" alt="Download the latest release" /></a>
     <img src="https://img.shields.io/badge/macOS-14%2B%20%C2%B7%20Apple%20Silicon-073CF2?style=for-the-badge&labelColor=091849" alt="macOS 14 or later, Apple Silicon" />
@@ -13,9 +14,26 @@
   <p><sub>Drawn by the app, at real speed. Thinking time is cut. <a href="https://github.com/luizsdev/mindsurf/releases/latest/download/mindsurf.mp4">Watch with sound</a></sub></p>
 </div>
 
-Mindsurf is a free, open-source voice assistant for macOS. Speech is recognized on your Mac. Simple commands run right away without an AI model. Everything else goes to a cloud model you choose, with your own API key or your ChatGPT plan.
+Say "open YouTube" and it is done **0.4 seconds** after you stop talking.\*
 
-It is an early project. It can misunderstand you or click the wrong thing, so keep an eye on it.
+It clicks. It types. It scrolls. It closes your tabs. It reads your screen and answers. It even draws, live, with your cursor.
+
+- **Fast.** Simple commands never touch the cloud. No AI model, no round trip, no waiting.
+- **No hour meter.** No subscription. Bring your own API key or your ChatGPT plan.
+- **Your voice stays home.** Speech is recognized on your Mac by default.
+- **Any brain.** Pick the model that does the thinking.
+- **Yours.** 100% Swift, no Electron, MIT licensed. Read it, fork it, break it.
+
+| | Mindsurf | OpenAI Skydive |
+| --- | --- | --- |
+| Price | Free. You pay your AI provider for what you use | From $100 a month (ChatGPT Pro) |
+| Time | No limit from us | About 5 hours a week on that plan, and listening counts |
+| macOS | 14 or later, Apple Silicon | 26 or later |
+| Source code | Open | Closed |
+
+<sub>\* One request on an M4 Pro, from the app's own log. Requests that need a model take longer: about 1.5 seconds to the first action with Claude Haiku. Skydive details as reported on December 21, 2026: [plans and hours](https://vanja.io/chatgpt-skydive/), [weekly limits](https://businessofgtm.com/articles/openai-skydive-weekly-hour-limits). We have not compared how well the two work.</sub>
+
+It is early. It will get things wrong sometimes, so keep an eye on it, and [tell us where it breaks](https://github.com/luizsdev/mindsurf/issues).
 
 ## What you can say
 
