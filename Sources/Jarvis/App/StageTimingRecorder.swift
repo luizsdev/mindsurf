@@ -1,6 +1,24 @@
 import Foundation
 import os
 
+/// One model request in numbers. Times are milliseconds after it was sent. Never any text.
+public struct ModelCallTiming: Codable, Equatable, Sendable {
+    public var headersMs: Int?
+    /// First piece of the plan, and first complete action in it.
+    public var firstInputMs: Int?
+    public var firstActionMs: Int?
+    public var totalMs: Int?
+    public var uncachedTokens: Int?
+    public var cachedTokens: Int?
+    public var cacheWriteTokens: Int?
+    public var outputTokens: Int?
+    public var uploadKB: Int?
+    public var image: Bool?
+    public var reusedConnection: Bool?
+    /// Sent during the speaker's pause, before the command was final.
+    public var draft: Bool?
+}
+
 /// One voice or typed turn, timed stage by stage. Every stage is milliseconds after the moment
 /// the user stopped speaking (or pressed Return for a typed command).
 public struct VoiceTurnTiming: Codable, Equatable, Sendable {
@@ -30,7 +48,26 @@ public struct VoiceTurnTiming: Codable, Equatable, Sendable {
     /// First action started executing.
     public var firstActionMs: Int?
     /// Task finished.
+    public var firstClickMs: Int?
+    public struct Attempt: Codable, Equatable, Sendable {
+        public let ms: Int
+        public let outcome: String
+    }
+    public var attempts: [Attempt]?
+    public var build: String?
+    public var clickCount: Int?
+    public var verifiedMs: Int?
     public var doneMs: Int?
+    /// Numeric spans only. They can overlap (e.g. streamed actions during a model call).
+    public var spans: [String: [Int]]?
+    public var omittedFrames: Int?
+    public var calls: [ModelCallTiming]?
+    /// What the user said about the previous turn that acted: "rejected" or "accepted". Never the words.
+    public var feedback: String?
+    /// The id of the turn that feedback is about.
+    public var feedbackFor: Int?
+    /// Which local intent the request matched, such as "post" or "tabsRight". Never the words.
+    public var intent: String?
 }
 
 /// Records per-stage timestamps for each turn (speech end, commit, STT done, first token, first
@@ -44,6 +81,24 @@ public final class StageTimingRecorder: @unchecked Sendable {
 
     public enum Stage: String, Sendable {
         case commit, sttDone, dispatch, firstToken, firstAction, done
+    }
+
+    var activeIsLive: Bool { state.withLock { $0.active?.source == "live" || $0.active?.source == "steer" } }
+    var activeIsSteering: Bool { state.withLock { $0.active?.source == "steer" } }
+
+    func endInterrupted(_ reason: Outcome) {
+        guard hasDispatchedTurn else { return }
+        outcome(reason)
+        finishTurn()
+    }
+
+    func beginSteering(wordCount: Int, speechEnd: Double, commit: Double) {
+        endInterrupted(.redirected)
+        let elapsed = max(0, now() - speechEnd)
+        beginTurn(source:"steer", wordCount:wordCount, silenceMsAlreadyElapsed:Int((elapsed * 1000).rounded()))
+        state.withLock { $0.active?.commitMs = Int((max(0, commit - speechEnd) * 1000).rounded()) }
+        mark(.sttDone)
+        mark(.dispatch)
     }
 
     public static let maxHistory = 50
@@ -84,6 +139,7 @@ public final class StageTimingRecorder: @unchecked Sendable {
                 source: source,
                 wordCount: max(0, wordCount)
             )
+            st.active?.build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
         }
     }
 
@@ -106,6 +162,123 @@ public final class StageTimingRecorder: @unchecked Sendable {
             if let wordCount { turn.wordCount = max(0, wordCount) }
             st.active = turn
         }
+    }
+
+    // AX timestamps are taken at call entry and committed only on success.
+    func recordClick(at uptime: Double? = nil) {
+        let t = uptime ?? now()
+        state.withLock { st in
+            guard var turn = st.active, let dispatch = turn.dispatchMs else { return }
+            let ms = Int(((t - st.activeStart) * 1000).rounded())
+            guard ms >= dispatch else { return }
+            turn.firstClickMs = min(ms, turn.firstClickMs ?? ms)
+            // An AX call can return after the mouse-down it produced. Its later
+            // completion cannot be the first action if input has already been sent.
+            if turn.source == "live" || turn.source == "steer" {
+                turn.firstActionMs = min(ms, turn.firstActionMs ?? ms)
+            }
+            turn.clickCount = (turn.clickCount ?? 0) + 1
+            var attempts = turn.attempts ?? []
+            if attempts.count >= 48 { attempts.removeFirst() }
+            attempts.append(.init(ms: ms, outcome: "sent"))
+            turn.attempts = attempts
+            st.active = turn
+        }
+    }
+
+    enum Outcome: String {
+        case redirected, expectedText, rejected, repeatBlocked, socialBlocked, destination, visualChange, unconfirmed, noProgress, selected, cancelled
+        /// The click arrived, but the page is not the kind the user asked for (e.g. not a single post).
+        case wrongKind
+        case mediaUnavailable, mediaVerified, mediaBlocked, alreadyAtTarget, clarification, localMismatch
+        /// The page address changed after a click with no known destination.
+        case pageChanged
+    }
+
+    func outcome(_ result: Outcome) {
+        let t = now()
+        state.withLock { st in
+            guard var turn = st.active, turn.dispatchMs != nil else { return }
+            var attempts = turn.attempts ?? []
+            if attempts.count >= 48 { attempts.removeFirst() }
+            attempts.append(.init(ms: Int(max(0,t - st.activeStart) * 1000), outcome: result.rawValue))
+            turn.attempts = attempts
+            st.active = turn
+        }
+    }
+
+    func recordArrival() {
+        let t = now()
+        state.withLock { st in
+            guard var turn = st.active, turn.firstClickMs != nil, turn.verifiedMs == nil else { return }
+            turn.verifiedMs = Int(((t - st.activeStart) * 1000).rounded())
+            st.active = turn
+        }
+    }
+
+    enum Work: String {
+        case ax, screenshot, planner, httpHeaders, action, verifyClick, settle, media
+    }
+
+    struct Span: Sendable {
+        let turnID: Int
+        let work: Work
+        let start: Double
+    }
+
+    func start(_ work: Work) -> Span? {
+        let stamp = now()
+        return state.withLock { st in
+            guard let turn = st.active, turn.dispatchMs != nil else { return nil }
+            return Span(turnID: turn.id, work: work, start: stamp)
+        }
+    }
+
+    func end(_ span: Span?) {
+        guard let span else { return }
+        let elapsed = max(0, Int(((now() - span.start) * 1000).rounded()))
+        state.withLock { st in
+            guard st.active?.id == span.turnID else { return }
+            if st.active?.spans == nil { st.active?.spans = [:] }
+            let key = span.work.rawValue
+            if (st.active?.spans?[key]?.count ?? 0) < 64 {
+                st.active?.spans?[key, default: []].append(elapsed)
+            }
+        }
+    }
+
+    var activeTurnID: Int? { state.withLock { $0.active?.id } }
+
+    /// `turnID` is the turn that was active when the request was made, so a late answer never lands on the next one.
+    func record(_ call: ModelCallTiming?, draft: Bool, turnID: Int?) {
+        guard var call, let turnID else { return }
+        call.draft = draft
+        state.withLock { [call] st in
+            guard var turn = st.active, turn.id == turnID, (turn.calls?.count ?? 0) < 64 else { return }
+            turn.calls = (turn.calls ?? []) + [call]
+            st.active = turn
+        }
+    }
+
+    func omittedFrame() {
+        state.withLock { st in
+            let total = (st.active?.omittedFrames ?? 0) + 1
+            st.active?.omittedFrames = total
+        }
+    }
+
+    /// Links the user's verdict to the last turn that clicked, if it ended within the last minute.
+    func noteFeedback(_ verdict: String) {
+        state.withLock { st in
+            guard st.active != nil, let last = st.history.last, (last.clickCount ?? 0) > 0,
+                  Date().timeIntervalSince(last.endedSpeakingAt) < 60 else { return }
+            st.active?.feedback = verdict
+            st.active?.feedbackFor = last.id
+        }
+    }
+
+    func noteIntent(_ name: String) {
+        state.withLock { $0.active?.intent = name }
     }
 
     /// Records what is answering the active turn. The last one wins, so a local step that passes a request on is replaced.
@@ -176,6 +349,8 @@ public final class StageTimingRecorder: @unchecked Sendable {
         }
         if let first = t.firstTokenMs { parts.append("first token \(format(first))") }
         if let action = t.firstActionMs { parts.append("first action \(format(action))") }
+        if let click = t.firstClickMs { parts.append("sent \(click) ms x\(t.clickCount ?? 1)") }
+        if let verified = t.verifiedMs { parts.append("verified \(verified) ms") }
         parts.append("done \(format(t.doneMs))")
         if let handler = t.handledBy { parts.append("handled by \(handler)" + (t.passedBy.map { " after \($0)" } ?? "")) }
         return "\(t.source) \(t.wordCount)w: " + parts.joined(separator: ", ")

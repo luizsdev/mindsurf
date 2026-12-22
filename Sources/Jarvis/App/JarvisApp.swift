@@ -28,11 +28,6 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
             .receive(on: RunLoop.main)
             .sink { [weak self] shown in self?.applyDockVisibility(shown) }
             .store(in: &cancellables)
-        state.$swoopletMode
-            .removeDuplicates()
-            .receive(on: RunLoop.main)
-            .sink { SwoopletEngine.shared.apply($0) }
-            .store(in: &cancellables)
         // Gemini Live is only ever connected while Live and its switch are both on.
         state.$geminiLive.combineLatest(state.$isLiveMode)
             .map { $0 && $1 }
@@ -527,8 +522,11 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
         }
         InputInjector.shared.onCursorGlideFrame = { pt in
             Task { @MainActor in
-                AppState.shared.moveAgentCursor(to: pt, clicked: false, autoHideAfter: 0.7)
+                AppState.shared.pointerStep(pt)
             }
+        }
+        InputInjector.shared.onCursorTrip = { pt, seconds in
+            Task { @MainActor in AppState.shared.pointerTrip(to: pt, seconds: seconds) }
         }
         InputInjector.shared.onPushToTalkDown = {
             Task { @MainActor in
@@ -980,7 +978,7 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
     /// Runs for every way of quitting: the panel, the menus, Cmd+Q and the Dock.
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         CodexPlanner.shared.disconnect()
-        SwoopletEngine.shared.stop()
+        CodexPlanner.terra.disconnect()
         memTimer?.cancel()
         memTimer = nil
         parakeetUnloadTask?.cancel()

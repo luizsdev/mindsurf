@@ -107,6 +107,8 @@ public struct CapturedFrame: Sendable {
     public let cursorInImage: CGPoint?
     /// Previous click point marked with a red crosshair on retry frames so the LLM can self-correct misses.
     public let retryMarkerInImage: CGPoint?
+    /// The app that was in front when this picture was made.
+    let frontPID: pid_t
 
     public init(
         jpegData: Data,
@@ -121,6 +123,7 @@ public struct CapturedFrame: Sendable {
         id: UUID = UUID()
     ) {
         self.id = id
+        self.frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
         self.jpegData = jpegData
         self.logicalBounds = logicalBounds
         self.encodedSize = encodedSize
@@ -2200,6 +2203,8 @@ public final class ScreenVisionEngine: @unchecked Sendable {
         maxWaitMs: UInt64 = 1500,
         idleSettleMs: UInt64 = 160
     ) async {
+        let metric = StageTimingRecorder.shared.start(.settle)
+        defer { StageTimingRecorder.shared.end(metric) }
         let targetPoint: CGPoint? = {
             if let wf = windowFrame, wf.width > 0, wf.height > 0 {
                 return CGPoint(x: wf.midX, y: wf.midY)

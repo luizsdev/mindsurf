@@ -328,6 +328,48 @@ public enum VoiceEndpointPolicy {
         return result(engine.fourPlusWordsMs)
     }
 
+    /// Applied only to live microphone pauses after a second decoder confirms the same
+    /// complete request, or to exact reversible shortcuts. No partial can dispatch here.
+    static func livePauseCap(_ text: String, refined: String?, probability: Float?) -> Int? {
+        guard probability.map({ $0 >= 0.72 }) ?? true, text.utf8.count <= 128,
+              !text.contains(where: \.isNewline) else { return nil }
+        let request = LiveSpeech.request(text)
+        if let refined, LiveSpeech.request(refined) != request { return nil }
+        switch request {
+        case "next tab", "previous tab", "zoom in", "zoom out", "reset zoom",
+             "volume up", "volume down", "brightness up", "brightness down",
+             "próxima aba", "proxima aba", "aba anterior": return 180
+        default: break
+        }
+        guard refined != nil else { return nil }
+        if let intent = TargetIntent.parse(text), !LiveSpeech.hasNegation(text) {
+            switch intent {
+            case .control, .qualified: return 210
+            case .post: break // wait for a possible title or ordinal correction
+            }
+        }
+        if completeLiveQuestion(text) { return 250 }
+        if LiveSpeech.portugueseLaunch(text) != nil { return 220 }
+        switch request {
+        case "open safari", "open google chrome", "open chrome", "open notes",
+             "open codex", "open chatgpt", "open visual studio code", "open app store":
+            return 220
+        case "find on this page", "go back a page", "go to the next tab", "switch to the previous tab",
+             "go to the previous tab", "switch to the next tab", "what time is it":
+            return 200
+        default: return nil
+        }
+    }
+
+    /// Offline replay of the stable Live gate. Does not include VAD or recognition time.
+    public static func stableLiveTarget(_ text: String, refined: String?, context: Context) -> Int {
+        let d = decision(for: text, context: context)
+        guard context.isLiveCommand, !d.isTrailing,
+              let cap = livePauseCap(text, refined: refined, probability: nil) else { return d.targetMs }
+        if cap == 210 && refined != nil { return min(d.targetMs, cap) }
+        return max(d.timing.minimum, min(d.targetMs, cap))
+    }
+
     /// Silence (after the last word) that ends the utterance.
     public static func targetSilenceMs(
         for partial: String,

@@ -9,7 +9,6 @@ struct MindsurfCloud: View {
 
     let size: CGFloat
     var parts = Part.allCases
-    @Environment(\.colorScheme) private var scheme
 
     /// Artwork pixels to points. The mark spans x 148 to 908 in the 1024 px artwork.
     func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
@@ -19,28 +18,27 @@ struct MindsurfCloud: View {
     var body: some View {
         // Thin ribbon edges disappear below about 48 pt, so small sizes get a hairline.
         let hairline: CGFloat = size < 48 ? 0.6 : 0
-        // The pale arrow needs a deeper blue on light surfaces.
-        let tip = scheme == .dark ? Color(hex: 0xE6F4FE) : Color(hex: 0x3E8EDD)
         ZStack {
             Color.clear
             ForEach(parts, id: \.self) { part in
                 switch part {
                 case .ring:
                     backRing
-                        .fill(Color(hex: 0x5FAAF0))
-                        .overlay(backRing.stroke(Color(hex: 0x5FAAF0), lineWidth: hairline))
-                case .base: body(x: 202, y: 426, width: 619, height: 300)
-                case .left: lobe(352, 576, 150)
-                case .middle: lobe(499, 490, 198)
-                case .right: lobe(665, 557, 156)
+                        .fill(Porcelain.blue)
+                        .overlay(backRing.stroke(Porcelain.blue, lineWidth: hairline))
+                case .base:
+                    if let art = size < 60 ? Porcelain.miniature : Porcelain.cloud {
+                        Image(nsImage:art).resizable().interpolation(.high)
+                            .frame(width:size*0.85,height:size*0.61)
+                            .position(pt(512,519))
+                    } else { body(x: 202, y: 426, width: 619, height: 300) }
+                case .left: if Porcelain.cloud == nil { lobe(352, 576, 150) }
+                case .middle: if Porcelain.cloud == nil { lobe(499, 490, 198) }
+                case .right: if Porcelain.cloud == nil { lobe(665, 557, 156) }
                 case .ribbon:
                     frontRibbon
-                        .fill(LinearGradient(stops: [
-                            .init(color: Color(hex: 0x3F8FE0), location: 0.05),
-                            .init(color: Color(hex: 0x7DBBF3), location: 0.5),
-                            .init(color: tip, location: 0.95)
-                        ], startPoint: .leading, endPoint: .trailing))
-                        .overlay(frontRibbon.stroke(tip, lineWidth: hairline * 0.6))
+                        .fill(Porcelain.blue)
+                        .overlay(frontRibbon.stroke(Color.white,lineWidth:max(0.4,size*0.007)))
                 }
             }
         }

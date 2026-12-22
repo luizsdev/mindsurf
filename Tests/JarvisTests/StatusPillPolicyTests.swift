@@ -133,44 +133,12 @@ final class StatusPillPolicyTests: XCTestCase {
         XCTAssertEqual(GuideModeController.endCue(completed: false, dismissedByUser: false), .abort, "A cancelled guide still sounds cancelled")
     }
 
-    func testErrorAndUserPauseTakePriorityOverUndoChipAndOpenMic() {
-        XCTAssertTrue(StatusPillController.showsUndoChipOnly(
-            phase: .sleeping,
-            canUndoLastTask: true,
-            hasPendingConfirmation: false,
-            isScreenRecording: false,
-            recordingCountdown: nil,
-            isGuideActive: false,
-            errorPillLabel: nil,
-            pausedByUserTakeover: false
-        ))
-        XCTAssertFalse(StatusPillController.showsUndoChipOnly(
-            phase: .sleeping,
-            canUndoLastTask: true,
-            hasPendingConfirmation: false,
-            isScreenRecording: false,
-            recordingCountdown: nil,
-            isGuideActive: false,
-            errorPillLabel: "Key rejected",
-            pausedByUserTakeover: false
-        ), "An error pill must never be masked by the undo chip")
-        XCTAssertFalse(StatusPillController.showsUndoChipOnly(
-            phase: .sleeping,
-            canUndoLastTask: true,
-            hasPendingConfirmation: false,
-            isScreenRecording: false,
-            recordingCountdown: nil,
-            isGuideActive: false,
-            errorPillLabel: nil,
-            pausedByUserTakeover: true
-        ), "A paused takeover state must never be masked by the undo chip")
-
+    func testErrorAndUserPauseTakePriorityOverOpenMic() {
         let errorBlocksOpenMic = StatusPillController.hasBlockingPillContent(
             phase: .sleeping,
             hasPendingConfirmation: false,
             isScreenRecording: false,
             recordingCountdown: nil,
-            canUndoLastTask: false,
             errorPillLabel: "Offline",
             pausedByUserTakeover: false,
             isGuideActive: false
@@ -189,7 +157,6 @@ final class StatusPillPolicyTests: XCTestCase {
             hasPendingConfirmation: false,
             isScreenRecording: false,
             recordingCountdown: nil,
-            canUndoLastTask: false,
             errorPillLabel: nil,
             pausedByUserTakeover: true,
             isGuideActive: false
@@ -208,7 +175,6 @@ final class StatusPillPolicyTests: XCTestCase {
             hasPendingConfirmation: false,
             isScreenRecording: false,
             recordingCountdown: nil,
-            canUndoLastTask: false,
             errorPillLabel: nil,
             pausedByUserTakeover: false,
             isGuideActive: false

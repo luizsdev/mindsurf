@@ -33,6 +33,11 @@ enum BrowserResearch {
         return words.contains("hide") || words.contains("dismiss")
     }
 
+    /// Live: only a step that names its choice may follow a right-click unseen. Guessed coordinates may not.
+    static func waitsForMenu(_ op: String, next: String?, live: Bool) -> Bool {
+        live && op == "right_click" && next != nil && next != "press"
+    }
+
     static func needsObservation(_ op: String, background: Bool, request: String) -> Bool {
         visibleTool(op, background: background) || needsMenu(op, request: request)
     }

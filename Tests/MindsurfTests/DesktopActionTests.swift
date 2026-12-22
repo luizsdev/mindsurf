@@ -5,25 +5,6 @@ import Testing
 @testable import JarvisCore
 
 extension MindsurfTests {
-    @Test func keepCurrentTabFromLiveSession() {
-        let rough = "Quoth all tabs but the one contrary, say not"
-        let refined = "Close all tabs but the one I'm currently sitting at."
-        let result = WakeAndSTTManager.selectBestRefinedTranscript(apple: rough, refined: refined, confidence: 0.10)
-        #expect(result.usedRefined && result.text == refined)
-        #expect(!WakeAndSTTManager.selectBestRefinedTranscript(apple: rough, refined: refined, confidence: 0.95).usedRefined)
-        #expect(!WakeAndSTTManager.selectBestRefinedTranscript(apple: "Don't close all tabs but this one", refined: refined, confidence: 0.10).usedRefined)
-        #expect(!OtherTabs.recoverable(local: rough, refined: "Close all tabs"))
-        for request in [refined, "Close other tabs", "Close all tabs except this one"] {
-            #expect(OtherTabs.requested(request))
-        }
-        for request in ["Close.", "Yeah.", "Close all tabs", "Do not close other tabs", "Close all tabs but Reddit", "Close other tabs and print"] {
-            #expect(!OtherTabs.requested(request))
-        }
-        #expect(OtherTabs.exactMenu("Tab > Close Other Tabs"))
-        #expect(!OtherTabs.exactMenu("File > Print"))
-        #expect(!OtherTabs.exactMenu("File > Close All Tabs"))
-        #expect(!OtherTabs.exactMenu("History > Tab > Close Other Tabs"))
-    }
 
     @Test func closeRespectsRequestAndFocus() {
         for text in ["Why did you close all of them?", "You can use Command W",

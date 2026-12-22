@@ -36,12 +36,26 @@ extension MindsurfTests {
         try png.write(to: URL(fileURLWithPath: path).appendingPathComponent("cloud.png"))
     }
 
+    @MainActor @Test func liveCloudHandlesInterruptedPhases() {
+        let motion = CloudMotion()
+        let phases: [CloudMotion.Mood] = [.voice(1), .working, .executing, .voice(0), .executing]
+        var pose = motion.step(to: 0, mood: .still)
+        for frame in 1...120 {
+            let next = motion.step(to: Double(frame) / 60, mood: phases[(frame / 3) % phases.count])
+            for (old, new) in zip(pose.lifts, next.lifts) {
+                #expect(abs(old - new) < 0.2)
+            }
+            #expect(next.orbit == 1)
+            pose = next
+        }
+    }
+
     @MainActor @Test func cloudMotionStaysSmoothAndSettles() {
         let motion = CloudMotion(entrance: true)
         #expect(motion.pose.orbit == 0)
         var now = 0.0
         var previous = motion.step(to: now, mood: .breathing)
-        let moods: [CloudMotion.Mood] = [.breathing, .voice(1), .voice(0), .working, .still]
+        let moods: [CloudMotion.Mood] = [.breathing, .voice(1), .voice(0), .working, .executing, .still]
         for mood in moods {
             for _ in 0..<150 {
                 now += 1.0 / 60

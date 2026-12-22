@@ -14,6 +14,17 @@ extension MindsurfTests {
             "done": true, "need_screenshot": false, "escalate_deep": false]
         let plan = try CodexPolicy.plan(from: response)
         #expect(plan.actions.count == 1)
+        response["escalate_deep"] = nil
+        let compact = try CodexPolicy.plan(from: response)
+        #expect(!compact.escalate_deep && compact.actions.count == 1)
+        for key in ["actions", "done", "need_screenshot", "ignore"] {
+            var invalid = response
+            invalid[key] = nil
+            #expect(throws: CodexFailure.self) { try CodexPolicy.plan(from: invalid) }
+        }
+        response["escalate_deep"] = "false"
+        #expect(throws: CodexFailure.self) { try CodexPolicy.plan(from: response) }
+        response["escalate_deep"] = false
         response["actions"] = Array(repeating: ["op": "press", "label": "OK"], count: 25)
         #expect(throws: CodexFailure.self) { try CodexPolicy.plan(from: response) }
         #expect(throws: CodexFailure.self) { try CodexPolicy.plan(from: [:]) }

@@ -73,7 +73,10 @@ enum CodexPolicy {
 
     static func plan(from arguments: Any?) throws -> ModelPlanResponse {
         guard let body = arguments as? [String: Any], body["ignore"] is Bool, body["done"] is Bool,
-              body["need_screenshot"] is Bool, body["escalate_deep"] is Bool,
+              body["need_screenshot"] is Bool,
+              // A missing depth hint has the same meaning as in ModelPlanResponse.
+              // Never infer actions, completion, ignore, or screenshot consent.
+              body["escalate_deep"] == nil || body["escalate_deep"] is Bool,
               let actions = body["actions"] as? [[String: Any]], actions.count <= 24 else {
             throw CodexFailure.protocolError
         }
@@ -148,8 +151,10 @@ private final class CodexTransport {
     private var retiring: String?
     private let directory: URL
     private let cli: URL
+    private let model: String?
 
-    init() throws {
+    init(model: String?) throws {
+        self.model = model
         guard let binary = CodexPolicy.executable else { throw CodexFailure.unavailable }
         cli = binary
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("Mindsurf-\(UUID().uuidString)")
@@ -282,6 +287,12 @@ private final class CodexTransport {
         }
     }
 
+    func modelIDs(_ limit: CodexDeadline) throws -> [String] {
+        let response = try request("model/list", ["limit": 100], limit)
+        guard let models = response["data"] as? [RPC] else { throw CodexFailure.protocolError }
+        return models.compactMap { $0["id"] as? String }
+    }
+
     func prepareThread(_ limit: CodexDeadline) throws {
         guard prepared == nil else { return }
         prepared = try startThread(instructions: JarvisPrompts.systemPrompt, limit: limit)
@@ -306,12 +317,14 @@ private final class CodexTransport {
     }
 
     private func startThread(instructions: String, limit: CodexDeadline) throws -> String {
-        let tool: RPC = ["name": "execute_batch", "description": "Return exactly one proposed batch to Mindsurf for safety checks and execution.",
+        let tool: RPC = ["name": "execute_batch", "description": "Propose exactly one batch. Always include actions, ignore, done, need_screenshot and escalate_deep, even when false. Never guess between duplicate labels. If a target is absent or ambiguous return no actions and ask a short question.",
                          "inputSchema": JarvisPrompts.executeBatchJSONSchema]
-        let params: RPC = ["baseInstructions": instructions, "ephemeral": true, "sandbox": "read-only",
+        var params: RPC = ["baseInstructions": instructions, "ephemeral": true, "sandbox": "read-only",
                            "approvalPolicy": "never", "cwd": directory.path, "dynamicTools": [tool],
                            "config": ["web_search": "disabled"], "serviceName": "mindsurf"]
+        if let model { params["model"] = model }
         let result = try request("thread/start", params, limit)
+        if let model, result["model"] as? String != model { throw CodexFailure.unavailable }
         guard let thread = result["thread"] as? RPC, let id = thread["id"] as? String, !id.isEmpty else {
             throw CodexFailure.protocolError
         }
@@ -370,6 +383,15 @@ private final class CodexTransport {
 
 final class CodexPlanner: JarvisLLMClient, @unchecked Sendable {
     static let shared = CodexPlanner()
+    static let terraID = "gpt-6.1-terra"
+    static let terra = CodexPlanner(model:terraID)
+    static func forLive(_ live: Bool, useTerra: Bool) -> CodexPlanner {
+        live && useTerra ? terra : shared
+    }
+    var displayID: String { model ?? "Codex" }
+    // One isolated transport and warm thread per model. No CLI or profile edits.
+    private let model: String?
+    init(model: String? = nil) { self.model = model }
     private let queue = DispatchQueue(label: "app.mindsurf.mac.codex", qos: .userInitiated)
     // All access is confined to queue, including cancellation teardown.
     private var transport: CodexTransport?
@@ -382,7 +404,7 @@ final class CodexPlanner: JarvisLLMClient, @unchecked Sendable {
                     do {
                         try limit.check()
                         if transport?.process.isRunning != true {
-                            let fresh = try CodexTransport()
+                            let fresh = try CodexTransport(model:model)
                             try fresh.connect(limit)
                             transport = fresh
                         }
@@ -401,6 +423,10 @@ final class CodexPlanner: JarvisLLMClient, @unchecked Sendable {
                 }
             }
         } onCancel: { limit.cancelled.withLock { $0 = true } }
+    }
+
+    func availableModels() async throws -> [String] {
+        try await perform { try $0.modelIDs($1) }
     }
 
     func warm(prepareTurn: Bool = false) async throws {
@@ -431,7 +457,7 @@ final class CodexPlanner: JarvisLLMClient, @unchecked Sendable {
         let plan = try await perform { try $0.plan(payload, $1) }
         try Task.checkCancellation()
         return LLMResponseResult(plan: plan, latencyMs: Int((ProcessInfo.processInfo.systemUptime - start) * 1000),
-                                 modelUsed: "Codex")
+                                 modelUsed: displayID)
     }
 
     func executePlanStreaming(_ payload: LLMRequestPayload,

@@ -99,11 +99,17 @@ struct VisiblePageStamp: Equatable, Sendable {
 }
 
 
-/// A bulk close has one allowed operation. It never becomes a loop of shortcuts.
+/// Complete requests that end in a word which usually means more is coming. Only for deciding when to stop listening.
 enum OtherTabs {
     static func requested(_ text: String) -> Bool {
         guard !text.contains(where: \.isNewline), !LiveSpeech.hasNegation(text) else { return false }
-        let body = LiveSpeech.request(text)
+        let words = LiveSpeech.words(text).drop(while: { ["um","uh","hey","okay","ok"].contains($0) })
+        let body = LiveSpeech.request(words.joined(separator: " "))
+        if ["clean all the tabs just leave me with one", "clean all tabs just leave me with one",
+            "close all the tabs just leave me with one", "close all tabs just leave me with one",
+            "close all but this tab", "close everything except this tab", "keep only this tab",
+            "leave only this tab open", "feche as outras abas", "deixa só essa aba aberta",
+            "fechar todas as outras abas"].contains(body) { return true }
         if ["close other tabs", "close the other tabs", "close all other tabs", "close all the other tabs"].contains(body) { return true }
         for prefix in ["close all tabs but ", "close all tabs except ", "close all the tabs except ", "close all the tabs but "]
             where body.hasPrefix(prefix) {
@@ -124,11 +130,5 @@ enum OtherTabs {
               LiveSpeech.request(refined).hasPrefix("close all tabs but the one i'm currently sitting "),
               requested(refined) else { return false }
         return true
-    }
-
-    static func exactMenu(_ path: String) -> Bool {
-        ["tab > close other tabs", "tabs > close other tabs", "file > close other tabs",
-         "window > close other tabs", "aba > fechar outras abas", "aba > fechar as outras abas",
-         "abas > fechar outras abas", "arquivo > fechar outras abas"].contains(path.lowercased())
     }
 }

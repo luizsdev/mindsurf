@@ -5,7 +5,7 @@ import Foundation
 // MARK: - C11b: Multi-Step Rewind (ActionJournal)
 
 /// Tracks reversible side effects executed during a task so the user can say
-/// `"undo all of that"` / `"rewind that"` or tap the brief `↩ Undo` chip on completion.
+/// `"undo all of that"` / `"rewind that"`.
 @MainActor
 public final class ActionJournal {
     public static let shared = ActionJournal()
@@ -131,7 +131,6 @@ public final class ActionJournal {
             return "Nothing recent to undo."
         }
         lastCompletedTask = nil
-        AppState.shared.canUndoLastTask = false
 
         var undoneParts: [String] = []
         var priorBundleToRestore: String? = nil

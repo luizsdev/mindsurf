@@ -100,6 +100,15 @@ enum FollowUp {
         return verb + " " + next.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
     }
 
+    /// The two halves of a sentence cut by a pause. Judged by timing alone: the words are for the model to read.
+    static func resumed(_ previous: String, _ next: String, after seconds: TimeInterval) -> String? {
+        let tail = words(next)
+        guard !tail.isEmpty, tail.count <= 14, words(previous).count + tail.count <= 60, seconds >= 0,
+              seconds - 0.35 * Double(tail.count) <= 2.5, !startsNewJob(next) else { return nil }
+        return previous.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,…")))
+            + " " + next.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// Drops the "and" or "then" that ties a second sentence to the one before it.
     static func continuation(_ text: String) -> String {
         var rest = Substring(text.trimmingCharacters(in: .whitespaces))

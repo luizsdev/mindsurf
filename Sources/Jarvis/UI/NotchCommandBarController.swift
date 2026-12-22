@@ -274,7 +274,7 @@ public final class NotchCommandBarController: NSObject, NSWindowDelegate {
             NSApp.activate(ignoringOtherApps: true)
             p.makeKeyAndOrderFront(nil)
             presentTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 16_000_000)
+                await Task.yield()
                 guard !Task.isCancelled, let self, self.toggleToken == token, self.isTargetVisible else { return }
                 self.presentTask = nil
                 self.viewModel.isExpanded = true
@@ -328,7 +328,7 @@ public final class NotchCommandBarController: NSObject, NSWindowDelegate {
         p.ignoresMouseEvents = true
         viewModel.isExpanded = false
         hideTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 140_000_000)
+            try? await Task.sleep(nanoseconds: 100_000_000)
             guard !Task.isCancelled, let self, self.toggleToken == token else { return }
             self.hideTask = nil
             p.orderOut(nil)
@@ -522,22 +522,16 @@ struct NotchCommandBarView: View {
                 .onTapGesture { onDismiss() }
         }
         .task(id: viewModel.focusTrigger) {
-            try? await Task.sleep(nanoseconds: 35_000_000)
+            await Task.yield()
+            guard !Task.isCancelled, viewModel.focusTrigger > 0 else { return }
             isFieldFocused = true
         }
-        .scaleEffect(
-            x: viewModel.isExpanded ? 1.0 : 0.90,
-            y: viewModel.isExpanded ? 1.0 : 0.72,
-            anchor: .top
-        )
         .opacity(viewModel.isExpanded ? 1.0 : 0.0)
-        .offset(y: viewModel.isExpanded ? 0 : -10)
+        .offset(y: viewModel.isExpanded || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : -4)
         .animation(
             NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
                 ? nil
-                : (viewModel.isExpanded
-                   ? .spring(response: 0.34, dampingFraction: 0.82)
-                   : .easeOut(duration: 0.14)),
+                : (viewModel.isExpanded ? MindsurfMotion.liveIn : MindsurfMotion.liveOut),
             value: viewModel.isExpanded
         )
         .onExitCommand {

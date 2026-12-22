@@ -84,6 +84,26 @@ public enum TargetResolver {
         return 0
     }
 
+    /// "Archive" and "Archive chat" agree. "Archive" and "Archived" are different controls.
+    static func namesAgree(_ label: String, _ candidate: String?) -> Bool {
+        guard let candidate else { return false }
+        let want = normalizedText(label), have = normalizedText(candidate)
+        return !want.isEmpty && (want == have || containsWholeWords(want, in: have)
+            || (have.count >= 3 && containsWholeWords(have, in: want)))
+    }
+
+    /// Pages often expose one thing twice, as a card and as the title inside it. Keep the smaller one.
+    static func withoutTwins(_ nodes: [AXNodeSnapshot]) -> [AXNodeSnapshot] {
+        func box(_ n: AXNodeSnapshot) -> CGRect { CGRect(x: n.x, y: n.y, width: n.w, height: n.h) }
+        return nodes.enumerated().filter { i, node in
+            !nodes.enumerated().contains { j, other in
+                guard i != j, normalizedText(node.title) == normalizedText(other.title), box(node).insetBy(dx: -2, dy: -2).contains(box(other)) else { return false }
+                let mine = node.w * node.h, theirs = other.w * other.h
+                return theirs < mine || (theirs == mine && j < i)
+            }
+        }.map(\.element)
+    }
+
     private static func roleMatches(_ wanted: String, node: AXNodeSnapshot) -> Bool {
         let want = normalizedRole(wanted)
         guard !want.isEmpty else { return true }

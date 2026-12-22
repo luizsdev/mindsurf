@@ -5,7 +5,7 @@ import SwiftUI
 
 /// Non-activating floating panel that accepts clicks ONLY on the compact Skydive-style
 /// "Working [■]" pill (never steals keyboard focus from the user's active app).
-private final class StatusPillPanel: NSPanel {
+private final class StatusPillPanel: OverlayPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
@@ -22,12 +22,11 @@ final class StatusPillVisibilityState: ObservableObject {
     @Published var isPresented: Bool = false
 }
 
-/// Skydive-inspired top-center floating status widget:
-/// - Luminous organic blue glass orb with directional cursor emblem inside
-/// - C16a: Frosted dark single-line narrating pill ("Listening", "Opening YouTube", "Clicking Export", "Recording in 5…") + white circular `[■]` stop button
+/// Top-center floating status widget:
+/// - The logo's cloud and ribbon (`SurfMark`), whose shape says listening or working
+/// - A small label beneath it, only when there is something to read or the pointer is over it
 /// - C10: Interactive Guide Mode `Step k/N` + `Next` / `Done` buttons
 /// - C11a: Confirm popover with `reason`, `commandPreview`, `Confirm`, `Allow this session`, and `Cancel`
-/// - C11b: Brief 4s `↩ Undo` chip on completion when reversible steps ran
 /// - C13: Clickable Background Browser Mini-PiP preview tucked cleanly beneath the pill
 /// - C17a: Live Stealth on Screen Share (`panel.sharingType = .none / .readOnly`)
 @MainActor
@@ -147,36 +146,13 @@ public final class StatusPillController {
         return nil
     }
 
-    /// True when the compact undo chip should own the pill instead of the full orb and status bar.
-    /// An active error, user pause, confirmation, recording or guide always takes priority.
-    public nonisolated static func showsUndoChipOnly(
-        phase: JarvisPhase,
-        canUndoLastTask: Bool,
-        hasPendingConfirmation: Bool,
-        isScreenRecording: Bool,
-        recordingCountdown: Int?,
-        isGuideActive: Bool,
-        errorPillLabel: String?,
-        pausedByUserTakeover: Bool
-    ) -> Bool {
-        canUndoLastTask
-            && phase == .sleeping
-            && !hasPendingConfirmation
-            && !isScreenRecording
-            && (recordingCountdown ?? 0) == 0
-            && !isGuideActive
-            && errorPillLabel == nil
-            && !pausedByUserTakeover
-    }
-
-    /// True when any higher-priority pill content (active phase, error, user pause, confirm, undo,
+    /// True when any higher-priority pill content (active phase, error, user pause, confirm,
     /// recording or guide) should take the pill instead of the open-mic indicator.
     public nonisolated static func hasBlockingPillContent(
         phase: JarvisPhase,
         hasPendingConfirmation: Bool,
         isScreenRecording: Bool,
         recordingCountdown: Int?,
-        canUndoLastTask: Bool,
         errorPillLabel: String?,
         pausedByUserTakeover: Bool,
         isGuideActive: Bool
@@ -189,7 +165,6 @@ public final class StatusPillController {
             || hasPendingConfirmation
             || isScreenRecording
             || (recordingCountdown ?? 0) > 0
-            || canUndoLastTask
             || errorPillLabel != nil
             || pausedByUserTakeover
             || isGuideActive
@@ -244,7 +219,7 @@ public final class StatusPillController {
     public func start(appState: AppState) {
         cancellables.removeAll()
         appState.$phase
-            .combineLatest(appState.$pendingConfirmation, appState.$canUndoLastTask, appState.$backgroundPiPThumbnail)
+            .combineLatest(appState.$pendingConfirmation, appState.$backgroundPiPThumbnail)
             .combineLatest(appState.$isScreenRecording, appState.$screenRecordingCountdown)
             .combineLatest(GuideModeController.shared.$activeSteps)
             .receive(on: RunLoop.main)
@@ -390,14 +365,13 @@ public final class StatusPillController {
         AccessibilityEngine.setConfirmationCardVisible(false)
     }
 
-    /// Everything that shows the full pill (or the undo chip, guide bar or confirm card).
+    /// Everything that shows the full pill (or the guide bar or confirm card).
     private func hasPillContent(appState: AppState) -> Bool {
         Self.hasBlockingPillContent(
             phase: appState.phase,
             hasPendingConfirmation: appState.pendingConfirmation != nil,
             isScreenRecording: appState.isScreenRecording,
             recordingCountdown: appState.screenRecordingCountdown,
-            canUndoLastTask: appState.canUndoLastTask,
             errorPillLabel: appState.errorPillLabel,
             pausedByUserTakeover: appState.pausedByUserTakeover,
             isGuideActive: GuideModeController.shared.isActive
@@ -428,19 +402,9 @@ public final class StatusPillController {
         if GuideModeController.shared.isActive {
             return 146
         }
-        let isUndoChipOnly = Self.showsUndoChipOnly(
-            phase: appState.phase,
-            canUndoLastTask: appState.canUndoLastTask,
-            hasPendingConfirmation: appState.pendingConfirmation != nil,
-            isScreenRecording: appState.isScreenRecording,
-            recordingCountdown: appState.screenRecordingCountdown,
-            isGuideActive: GuideModeController.shared.isActive,
-            errorPillLabel: appState.errorPillLabel,
-            pausedByUserTakeover: appState.pausedByUserTakeover
-        )
-        // Keep the orb and label inside the same bounds through both directions.
-        if appState.isLiveMode { return 104 }
-        if isUndoChipOnly || isOpenMicIndicatorOnly(appState: appState) {
+        // Keep the mark and its label inside the same bounds through both directions.
+        if appState.isLiveMode { return 126 }
+        if isOpenMicIndicatorOnly(appState: appState) {
             return 74
         }
         return 128
@@ -491,7 +455,7 @@ public final class StatusPillController {
             visibilityToken &+= 1
             let token = visibilityToken
             // Smooth 220 ms hide debounce prevents brief phase handoffs from blinking the status pill off mid-task,
-            // followed by a 160 ms fade-out before releasing the window.
+            // followed by a 100 ms fade-out before releasing the window.
             hideDebounceTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 220_000_000)
                 guard !Task.isCancelled, let self, self.visibilityToken == token else { return }
@@ -502,7 +466,7 @@ public final class StatusPillController {
                 let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
                 self.visibilityState.isPresented = false
                 if !reduceMotion {
-                    try? await Task.sleep(nanoseconds: 160_000_000)
+                    try? await Task.sleep(nanoseconds: 100_000_000)
                     guard !Task.isCancelled, self.visibilityToken == token else { return }
                     guard !self.isActiveState(appState: appState) else {
                         self.hideDebounceTask = nil
@@ -574,7 +538,7 @@ public final class StatusPillController {
                 }
                 existing.orderFrontRegardless()
                 presentTask = Task { @MainActor [weak self] in
-                    try? await Task.sleep(nanoseconds: 16_000_000)
+                    await Task.yield()
                     guard !Task.isCancelled, let self, self.visibilityToken == token, self.visibilityState.isVisible else { return }
                     self.presentTask = nil
                     self.visibilityState.isPresented = true
@@ -663,113 +627,16 @@ private struct DarkGlassPillBackdrop: NSViewRepresentable {
     }
 }
 
-private struct VoiceCloud: View {
-    @ObservedObject private var meter = VoiceMeterState.shared
-    let phase: JarvisPhase
-    let size: CGFloat
-    var body: some View {
-        let mood: CloudMotion.Mood = switch phase {
-        case .thinking, .acting: .working
-        case .listening: .voice(min(1, CGFloat(meter.level) * 2))
-        default: .still
-        }
-        LivingCloud(size: size, mood: mood)
-    }
-}
-
-/// 1.5 pt bottom hairline progress bar that pauses cleanly at 0% CPU when hovered or hidden.
-private struct DrainingHairlineBar: View {
-    let startedAt: Date?
-    let duration: Double
-    let isPaused: Bool
-    let color: Color
-
-    @State private var frozenFraction: CGFloat? = nil
-
-    private func fraction(at now: Date) -> CGFloat {
-        guard let startedAt, duration > 0 else { return 0 }
-        let elapsed = now.timeIntervalSince(startedAt)
-        let rem = 1.0 - (elapsed / duration)
-        return CGFloat(min(1.0, max(0.0, rem)))
-    }
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: isPaused || startedAt == nil)) { context in
-            let f = isPaused ? (frozenFraction ?? fraction(at: context.date)) : fraction(at: context.date)
-            GeometryReader { geo in
-                Rectangle()
-                    .fill(color)
-                    .frame(width: geo.size.width * f, height: 1.5)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-        .frame(height: 1.5)
-        .allowsHitTesting(false)
-        .onChange(of: isPaused) { _, paused in
-            frozenFraction = paused ? fraction(at: Date()) : nil
-        }
-        .onChange(of: startedAt) { _, _ in
-            if isPaused {
-                frozenFraction = fraction(at: Date())
-            }
-        }
-    }
-}
-
-// MARK: - Skydive-Inspired Organic Orb + Narrating Dark Pill + Mini-PiP + Confirm + Undo
-
-/// Both halves follow the same interruptible spring. The badge recedes
-/// toward the orb while the full-size controls unfold below the notch.
-struct ListeningHandoff: AnimatableModifier {
-    nonisolated var progress: CGFloat
-    let compact: Bool
-
-    nonisolated var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    nonisolated var visibility: Double {
-        let t = Double(min(1, max(0, progress)))
-        return compact ? max(0, 4 * t - 3) : min(1, 1.45 * t)
-    }
-
-    func body(content: Content) -> some View {
-        let t = min(1, max(0, progress))
-        let scale = compact ? 0.76 + 0.24 * t : 0.69 + 0.31 * t
-        content
-            .compositingGroup()
-            .scaleEffect(scale, anchor: .top)
-            .offset(y: (compact ? 6 : -6) * (1 - t))
-            .opacity(visibility)
-    }
-
-    static func transition(compact: Bool) -> AnyTransition {
-        .modifier(active: Self(progress: 0, compact: compact),
-                  identity: Self(progress: 1, compact: compact))
-    }
-}
+// MARK: - Status mark + Mini-PiP + Confirm
 
 struct SkydiveStatusWidgetView: View {
     @ObservedObject var appState: AppState
     @ObservedObject var visibility: StatusPillVisibilityState
     @ObservedObject var guideController: GuideModeController
     @State private var isHoveringStop: Bool = false
+    @State private var isHovering: Bool = false
     @State private var confirmArmedAt: Date? = nil
     @State private var confirmReady: Bool = false
-
-    private var isUndoChipOnly: Bool {
-        StatusPillController.showsUndoChipOnly(
-            phase: appState.phase,
-            canUndoLastTask: appState.canUndoLastTask,
-            hasPendingConfirmation: appState.pendingConfirmation != nil,
-            isScreenRecording: appState.isScreenRecording,
-            recordingCountdown: appState.screenRecordingCountdown,
-            isGuideActive: guideController.isActive,
-            errorPillLabel: appState.errorPillLabel,
-            pausedByUserTakeover: appState.pausedByUserTakeover
-        )
-    }
 
     private var statusTitle: String {
         StatusPillController.resolvedStatusTitle(
@@ -795,7 +662,6 @@ struct SkydiveStatusWidgetView: View {
             hasPendingConfirmation: appState.pendingConfirmation != nil,
             isScreenRecording: appState.isScreenRecording,
             recordingCountdown: appState.screenRecordingCountdown,
-            canUndoLastTask: appState.canUndoLastTask,
             errorPillLabel: appState.errorPillLabel,
             pausedByUserTakeover: appState.pausedByUserTakeover,
             isGuideActive: guideController.isActive
@@ -833,29 +699,21 @@ struct SkydiveStatusWidgetView: View {
             phase: appState.phase, isSessionAwake: appState.isSessionAwake,
             isListeningEnabled: appState.isLiveMode,
             isPausedForLock: appState.isListeningPausedForLock, hasOtherPillContent: expanded)
-        let undo = isUndoChipOnly
         let animate = !reduceMotion && appState.pendingConfirmation == nil
         ZStack(alignment: .top) {
-            if undo {
-                undoChip
-                    .transition(ListeningHandoff.transition(compact: true))
-            } else if compact || expanded {
+            if compact || expanded {
                 content(compact: compact)
             }
         }
         // This panel stays presented between utterances. Animate only the change
         // of shape, without waiting on a timer or recreating the window.
-        .animation(animate ? MindsurfMotion.settle : nil, value: compact || undo)
+        .animation(animate ? MindsurfMotion.liveResize : nil, value: compact)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .opacity(visibility.isPresented ? 1.0 : 0.0)
-        .scaleEffect(visibility.isPresented ? 1.0 : 0.88, anchor: .top)
-        .offset(y: visibility.isPresented ? 0 : -12)
+        .scaleEffect(visibility.isPresented || reduceMotion ? 1.0 : 0.98, anchor: .top)
+        .offset(y: visibility.isPresented || reduceMotion ? 0 : -4)
         .animation(
-            reduceMotion
-                ? nil
-                : (visibility.isPresented
-                   ? .spring(response: 0.40, dampingFraction: 0.80)
-                   : .easeOut(duration: 0.16)),
+            reduceMotion ? nil : (visibility.isPresented ? MindsurfMotion.liveIn : MindsurfMotion.liveOut),
             value: visibility.isPresented
         )
         .task(id: appState.pendingConfirmation) {
@@ -894,116 +752,110 @@ struct SkydiveStatusWidgetView: View {
         }
     }
 
+    private var mood: SurfRibbon.Mood {
+        if appState.pausedByUserTakeover || isErrorState { return .still }
+        switch appState.phase {
+        case .listening: return .voice
+        case .thinking: return .thinking
+        case .acting: return .acting
+        case .sleeping where appState.isLiveMode && !appState.isScreenRecording: return .calm
+        default: return .still
+        }
+    }
+
     private func statusPill(compact: Bool) -> some View {
-        let isRecActive = appState.isScreenRecording || (appState.screenRecordingCountdown ?? 0) > 0
-        let canSteer = (appState.phase == .thinking || appState.phase == .acting)
+        let recording = appState.isScreenRecording || (appState.screenRecordingCountdown ?? 0) > 0
+        let working = appState.phase == .thinking || appState.phase == .acting
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let label = compact ? (appState.isOpenMicHeldForMedia ? "Live · Media" : "Live") : statusTitle
-        return HStack(spacing: 7) {
-            VoiceCloud(phase: appState.phase, size: compact ? 23 : 34)
-                .environment(\.colorScheme, .dark)
-            Rectangle().fill(Color.white.opacity(0.28)).frame(width: 1, height: compact ? 14 : 19)
-            HStack(spacing: 8) {
-                if isRecActive {
-                    Circle()
-                        .fill(Color(red: 1.0, green: 0.30, blue: 0.30))
-                        .frame(width: 7, height: 7)
-                }
-
-                MorphText(label)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(Color.white)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                if compact { WakeAndSTTManager.shared.toggleLiveMode() } else if isErrorState {
-                    PopoverMetricsState.shared.onRequestOpenSettingsPopover?()
-                } else if canSteer {
-                    NotchCommandBarController.shared.show()
-                }
-            }
-            // Drag along the top edge to park the pill left, center or right.
-            .gesture(
-                DragGesture(minimumDistance: 6)
-                    .onChanged { _ in StatusPillController.shared.continueDrag() }
-                    .onEnded { _ in StatusPillController.shared.finishDrag(appState: appState) }
-            )
-            .help(compact ? "End Live" : pillHoverText)
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("Mindsurf status: \(label)")
-
-            if compact {
-                Button { WakeAndSTTManager.shared.toggleLiveMode() } label: {
-                    Image(systemName: "mic.fill").foregroundStyle(MindsurfTheme.ice).frame(width: 19, height: 24)
-                }.buttonStyle(.plain).help("End Live").accessibilityLabel("End Live")
-            } else {
-            PauseResumeButton(appState: appState)
-
-            if isErrorState {
-                Button {
-                    appState.errorPillLabel = nil
-                    if appState.phase == .error {
-                        appState.phase = .sleeping
+        // The shape already says listening, thinking and working. Words are for what it cannot say.
+        let tells = !compact && (recording || isErrorState || appState.pausedByUserTakeover
+            || appState.steeringNotedFlash || label.hasPrefix("Opening "))
+        return VStack(spacing: 1) {
+            SurfMark(mood: mood)
+                .contentShape(Capsule().inset(by: compact ? 12 : 4).size(width: 170, height: SurfMark.stage.height)
+                    .offset(x: (SurfMark.stage.width - 170) / 2))
+                .onTapGesture {
+                    if compact { WakeAndSTTManager.shared.toggleLiveMode() } else if isErrorState {
+                        PopoverMetricsState.shared.onRequestOpenSettingsPopover?()
+                    } else if working {
+                        NotchCommandBarController.shared.show()
                     }
-                    StatusPillController.shared.syncNow(appState: appState)
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(Color.white.opacity(0.86))
-                        .frame(width: 19, height: 19)
-                        .background(Color.white.opacity(0.16), in: Circle())
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Dismiss error")
-                .help("Dismiss")
-            } else {
-            Button {
-                if isRecActive && !JarvisOrchestrator.shared.hasRunningTask {
-                    Task { await ScreenRecorderEngine.shared.stopRecording() }
-                } else {
-                    JarvisOrchestrator.shared.emergencyStop(reason: "Stopped via status pill.")
-                }
-            } label: {
-                ZStack {
-                    Circle()
-                        .fill(isHoveringStop ? Color.white : Color.white.opacity(0.94))
-                        .frame(width: 19, height: 19)
-                    RoundedRectangle(cornerRadius: 2.0, style: .continuous)
-                        .fill(Color(red: 0.08, green: 0.09, blue: 0.12))
-                        .frame(width: 7, height: 7)
-                }
-                // 28×28 hit target per HIG Accessibility (macOS default); visual stays 19 pt.
-                .frame(width: 28, height: 28)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .onHover { hovering in isHoveringStop = hovering }
-            .accessibilityLabel(isRecActive ? "Stop screen recording" : "Stop Mindsurf immediately")
-            .help(isRecActive ? "Stop screen recording" : "Stop Mindsurf immediately")
+                // Drag along the top edge to park the mark left, center or right.
+                .gesture(
+                    DragGesture(minimumDistance: 6)
+                        .onChanged { _ in StatusPillController.shared.continueDrag() }
+                        .onEnded { _ in StatusPillController.shared.finishDrag(appState: appState) }
+                )
+                .help(compact ? "End Live" : pillHoverText)
+                .accessibilityElement()
+                .accessibilityLabel("Mindsurf status: \(label)")
+                .accessibilityAction(named: compact ? "End Live" : "Stop") { compact ? endLive() : stop(recording) }
+            if tells || isHovering || reduceMotion {
+                caption(label, compact: compact, recording: recording, working: working)
+                    .transition(reduceMotion ? .identity : .offset(y: -8).combined(with: .opacity).combined(with: .scale(scale: 0.9, anchor: .top)))
             }
         }
+        .onHover { isHovering = $0 }
+        .animation(reduceMotion ? nil : MindsurfMotion.press, value: tells || isHovering)
+        .animation(reduceMotion ? nil : MindsurfMotion.liveResize, value: label)
+    }
+
+    private func endLive() { WakeAndSTTManager.shared.toggleLiveMode() }
+
+    private func stop(_ recording: Bool) {
+        if recording && !JarvisOrchestrator.shared.hasRunningTask {
+            Task { await ScreenRecorderEngine.shared.stopRecording() }
+        } else {
+            JarvisOrchestrator.shared.emergencyStop(reason: "Stopped via status pill.")
+        }
+    }
+
+    private func dismissError() {
+        appState.errorPillLabel = nil
+        if appState.phase == .error { appState.phase = .sleeping }
+        StatusPillController.shared.syncNow(appState: appState)
+    }
+
+    private func caption(_ label: String, compact: Bool, recording: Bool, working: Bool) -> some View {
+        HStack(spacing: 6) {
+            if recording { Circle().fill(Color(red: 1, green: 0.30, blue: 0.30)).frame(width: 8, height: 8) }
+            Text(label)
+                .contentTransition(.opacity)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(Porcelain.ink)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            if working && !appState.pausedByUserTakeover {
+                captionButton("pause.fill", "Pause Mindsurf") { JarvisOrchestrator.shared.pauseForUserTakeover() }
+            }
+            PauseResumeButton(appState: appState)
+            if isErrorState {
+                captionButton("xmark", "Dismiss error", action: dismissError)
+            } else {
+                captionButton("stop.fill", compact ? "End Live" : recording ? "Stop screen recording" : "Stop Mindsurf immediately",
+                              tint: isHoveringStop ? .red : Porcelain.blue) { compact ? endLive() : stop(recording) }
+                    .onHover { isHoveringStop = $0 }
+            }
         }
         .padding(.leading, 11)
-        .padding(.trailing, 8)
-        .frame(minWidth: compact ? 98 : 156, minHeight: compact ? 34 : 44)
-        .background {
-            if #available(macOS 26.0, *) {
-                MindsurfGlass.darkBackdrop(in: Capsule())
-            } else {
-                Capsule().fill(LinearGradient(colors: [MindsurfTheme.chromeTop, MindsurfTheme.chromeBottom],
-                                              startPoint: .top, endPoint: .bottom))
-            }
-        }
-        .overlay(Capsule().strokeBorder(appState.steeringNotedFlash ? MindsurfTheme.ice : Color.clear, lineWidth: 1))
-        .shadow(color: .black.opacity(0.10), radius: 6, y: 2)
-        .frame(maxWidth: appState.pausedByUserTakeover ? 336 : 270)
-        // The whole pill, so its glass grows with the label instead of snapping to it.
-        .animation(reduceMotion ? nil : MindsurfMotion.settle, value: label)
+        .padding(.trailing, 3)
+        .frame(height: 28)
+        .background(.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .strokeBorder(Porcelain.blue.opacity(appState.steeringNotedFlash ? 1 : 0.22), lineWidth: 1))
+        .shadow(color: Porcelain.ink.opacity(0.16), radius: 4, y: 2)
+        .frame(maxWidth: 300)
+    }
+
+    private func captionButton(_ icon: String, _ name: String, tint: Color = Porcelain.blue,
+                               action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 9.5, weight: .bold)).foregroundStyle(tint)
+                .frame(width: 22, height: 22).background(tint.opacity(0.10), in: Circle())
+                .frame(width: 26, height: 28).contentShape(Rectangle())
+        }.buttonStyle(.plain).help(name).accessibilityLabel(name)
     }
 
     private var guideModePill: some View {
@@ -1055,62 +907,6 @@ struct SkydiveStatusWidgetView: View {
             }
         }
         .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
-    }
-
-    private var undoChip: some View {
-        Button {
-            JarvisOrchestrator.shared.undoLastTask()
-        } label: {
-            HStack(spacing: 6) {
-                Text("↩ Undo")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(Color.white)
-                if !appState.lastTaskUndoSummary.isEmpty {
-                    Text("·")
-                        .foregroundStyle(Color.white.opacity(0.45))
-                    Text(appState.lastTaskUndoSummary)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.72))
-                        .lineLimit(1)
-                }
-            }
-            .padding(.horizontal, 13)
-            .padding(.vertical, 7)
-            .background {
-                if #available(macOS 26.0, *) {
-                    MindsurfGlass.darkBackdrop(in: Capsule())
-                } else {
-                    Capsule()
-                        .fill(.ultraThinMaterial)
-                        .environment(\.colorScheme, .dark)
-                        .overlay(
-                            Capsule()
-                                .fill(MindsurfGlass.darkTint.opacity(MindsurfGlass.legacyScrimOpacity))
-                        )
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.8)
-                        )
-                }
-            }
-            .overlay(alignment: .bottom) {
-                DrainingHairlineBar(
-                    startedAt: appState.undoChipStartedAt,
-                    duration: appState.undoChipDuration,
-                    isPaused: appState.isUndoHoverPaused || !visibility.isVisible,
-                    color: Color.white.opacity(0.55)
-                )
-            }
-            .clipShape(Capsule())
-            .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
-            .frame(maxWidth: 280)
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            appState.setUndoHoverPaused(hovering)
-        }
-        .help("Rewind Mindsurf's last reversible actions")
-        .accessibilityLabel(appState.lastTaskUndoSummary.isEmpty ? "Undo last task" : "Undo: \(appState.lastTaskUndoSummary)")
     }
 
     private func backgroundPiPCard(image: NSImage, title: String, tabID: String?) -> some View {
@@ -1379,40 +1175,6 @@ struct SkydiveStatusWidgetView: View {
                         lineWidth: 0.8
                     )
             }
-        }
-    }
-}
-
-private struct OrbPointerEmblem: View {
-    let isListening: Bool
-    var level: CGFloat = 0
-
-    var body: some View {
-        if isListening {
-            HStack(spacing: 2.0) {
-                ForEach(0..<3, id: \.self) { idx in
-                    let weight: CGFloat = (idx == 1) ? 1.0 : 0.65
-                    let baseH: CGFloat = (idx == 1) ? 6.0 : 4.0
-                    let h = min(13.0, baseH + level * 9.0 * weight)
-                    Capsule()
-                        .fill(Color(red: 0.08, green: 0.14, blue: 0.24))
-                        .frame(width: 2.3, height: h)
-                }
-            }
-            .animation(
-                NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .easeOut(duration: 0.08),
-                value: level
-            )
-        } else {
-            // Sleek tilted Skydive-style pointer triangle inside the luminous blue orb
-            Path { p in
-                p.move(to: CGPoint(x: 2.5, y: 1.8))
-                p.addLine(to: CGPoint(x: 13.4, y: 6.4))
-                p.addLine(to: CGPoint(x: 8.6, y: 8.5))
-                p.addLine(to: CGPoint(x: 6.2, y: 13.4))
-                p.closeSubpath()
-            }
-            .fill(Color(red: 0.08, green: 0.16, blue: 0.28))
         }
     }
 }

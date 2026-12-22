@@ -29,6 +29,16 @@ enum LiveSpeech {
     /// The whole request asks to end Live, including how "end Live" and "close Live" are often misheard.
     static func endsLive(_ text: String) -> Bool {
         guard text.utf8.count <= 80, !hasNegation(text) else { return false }
+        var spoken = words(text)[...]
+        // "No, you can close the session. Stop." False starts before it and a last "stop" change nothing.
+        while spoken.count > 1, spoken.last == "stop" { spoken = spoken.dropLast() }
+        if asksToEnd(spoken.joined(separator: " ")) { return true }
+        let falseStarts: Set<String> = ["no", "yeah", "yes", "you", "you're", "can", "could", "we", "let's", "go", "i", "think", "and", "well"]
+        while spoken.count > 1, let first = spoken.first, falseStarts.contains(first) { spoken = spoken.dropFirst() }
+        return asksToEnd(spoken.joined(separator: " "))
+    }
+
+    private static func asksToEnd(_ text: String) -> Bool {
         var rest = words(request(text))[...]
         while let first = rest.first, ["just", "now", "so", "then", "alright", "please", "uh", "um"].contains(first) { rest = rest.dropFirst() }
         for tail in [["for", "now"], ["right", "now"], ["for", "me"], ["now"], ["please"]] where rest.suffix(tail.count).elementsEqual(tail) {
@@ -106,6 +116,14 @@ enum LiveSpeech {
         var maximum = Int.max
 
         func adjusted(_ ms: Int) -> Int { max(minimum, min(ms, maximum)) }
+    }
+
+    /// A recognizer boundary can split a polite lead-in from the request. It cannot
+    /// authorize an action, reset progress or replace the active timing record.
+    static func emptyLeadIn(_ text: String) -> Bool {
+        let phrase = words(text).joined(separator: " ")
+        return ["can you", "could you", "would you", "can you please", "could you please", "would you please",
+                "well my", "um can you", "uh can you", "você pode", "voce pode", "será que você pode"].contains(phrase)
     }
 
     static func unfinished(_ request: String) -> Bool {
@@ -259,8 +277,28 @@ enum LiveSpeech {
 
     /// Whole spoken launch and recall requests only. Never rewrite dictated text, file
     /// paths, search terms, references to apps, or a longer sequence of steps.
+    /// Exact application names only. Never turn a path, URL or compound phrase into a launch.
+    static func portugueseLaunch(_ text: String) -> String? {
+        guard text.utf8.count <= 80, !text.contains(where: \.isNewline) else { return nil }
+        let phrase = text.lowercased().trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: ".!?")))
+        guard let verb = ["abra ", "abre ", "abrir "].first(where: phrase.hasPrefix) else { return nil }
+        var name = phrase.dropFirst(verb.count)
+        if name.hasPrefix("o ") || name.hasPrefix("a ") { name = name.dropFirst(2) }
+        switch name {
+        case "chrome", "google chrome": return "open Google Chrome"
+        case "safari": return "open Safari"
+        case "finder": return "open Finder"
+        case "notas", "notes": return "open Notes"
+        case "codex": return "open Codex"
+        case "chatgpt", "chat gpt": return "open ChatGPT"
+        case "vs code", "visual studio code": return "open Visual Studio Code"
+        default: return nil
+        }
+    }
+
     static func command(_ text: String) -> String {
         guard text.utf8.count <= 128, !text.contains(where: \.isNewline) else { return text }
+        if let launch = portugueseLaunch(text) { return launch }
         if let app = DesktopLaunch.parse(text, speech: true) { return "open \(app.rawValue)" }
         guard !text.contains(where: { "/\\;:".contains($0) }) else { return text }
         var phrase = request(text)

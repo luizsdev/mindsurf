@@ -4,17 +4,32 @@ import Testing
 @testable import JarvisCore
 
 extension MindsurfTests {
-    @Test @MainActor func testListeningHandoff() {
-        for compact in [true, false] {
-            var pose = ListeningHandoff(progress: 0, compact: compact)
-            for value in [0.0, 0.3, 0.7, 1.0, 0.7, 0.4, 0.0] {
-                pose.animatableData = CGFloat(value)
-                #expect(pose.progress == CGFloat(value))
-                #expect((0...1).contains(pose.visibility))
-                if value == 1 { #expect(pose.visibility == 1) }
-                if value == 0 || (compact && value < 0.66) { #expect(pose.visibility == 0) }
-            }
+    @Test func liveReplyFollowsPillAndProtectsTarget() {
+        let size = CGSize(width:300,height:60)
+        func dock(_ obstacle:CGRect?) -> CGPoint {
+            HUDCanvasView.unanchoredReplyCenter(avoidRectLocal:obstacle,cardSize:size,
+                screenSize:CGSize(width:1400,height:900),notchHeight:30,desiredTop:94,preferredX:195)
         }
+        #expect(dock(nil) == CGPoint(x:195,y:124))
+        let avoid = CGRect(x:80,y:115,width:120,height:35)
+        #expect(!avoid.contains(dock(avoid)))
+    }
+
+    @Test func waterStaysOnStageAndGlowsOnlyWhileWorking() {
+        let stage = CGRect(origin: .zero, size: SurfRibbon.canvas).insetBy(dx: 40, dy: 0)
+        var ribbon = SurfRibbon(.calm)
+        #expect(ribbon.isQuiet)
+        for (mood, level) in [(SurfRibbon.Mood.calm, 0.0), (.voice, 1.0), (.thinking, 0.4), (.acting, 0.0), (.voice, 0.6), (.calm, 0.0)] {
+            for frame in 0..<150 {
+                ribbon.advance(1 / 60, mood: mood, level: frame % 24 < 14 ? level : level * 0.2)
+                let shape = ribbon.shape()
+                #expect(stage.contains([shape.front, shape.back].filter { !$0.edge.isEmpty }.reduce(CGRect.null) { $0.union($1.edge.boundingBox) }))
+            }
+            let shape = ribbon.shape(), working = mood == .thinking || mood == .acting
+            #expect((shape.front.sparks.isEmpty && shape.back.sparks.isEmpty) != working)
+            #expect((shape.glow > 0.5) == working)
+        }
+        #expect(ribbon.isQuiet)
     }
 
     /// Render layout only. Avoid settings and setup lifecycle hooks that query devices and credentials.
@@ -41,6 +56,14 @@ extension MindsurfTests {
             PopoverMetricsState.shared.micLevel = 0
             PopoverMetricsState.shared.lastHeardPreview = ""
         }
+        let icon = MindsurfCloud(size: 700)
+            .frame(width:824,height:824)
+            .background(Porcelain.paper, in:RoundedRectangle(cornerRadius:184,style:.continuous))
+            .shadow(color:.black.opacity(0.15),radius:12,y:10)
+            .frame(width:1024,height:1024)
+        let renderer = ImageRenderer(content:icon)
+        let bitmap = NSBitmapImageRep(cgImage:try #require(renderer.cgImage))
+        try #require(bitmap.representation(using:.png,properties:[:])).write(to:folder.appendingPathComponent("Porcelain.png"))
         for step in 0...4 {
             let page = OnboardingRootView(appState: state, initialStep: step, onClose: {})
             try await render(page.setupContent, "step\(step)", 460, 536, popover: false)
@@ -84,13 +107,56 @@ extension MindsurfTests {
             Group {
                 if compact { widget.openMicIndicator } else { widget.expandedContent }
             }
-            .frame(width: 230, height: 76, alignment: .top)
+            .frame(width: 320, height: 104, alignment: .top)
             .padding(.top, 12)
         }
-        try await render(frame(true), "idle", 230, 88, popover: false)
-        try await render(frame(false), "listening", 230, 88, popover: false)
+        try await render(frame(true), "idle", 320, 116, popover: false)
+        try await render(frame(false), "listening", 320, 116, popover: false)
         state.phase = .acting
-        try await render(frame(false), "working", 230, 88, popover: false)
+        (state.liveStatusText, state.liveStatusTarget) = ("Opening", "YouTube")
+        defer { (state.liveStatusText, state.liveStatusTarget) = ("", "") }
+        try await render(frame(false), "working", 320, 116, popover: false)
+        state.phase = .listening
+        let shown = StatusPillVisibilityState()
+        shown.isPresented = true
+        let live = SkydiveStatusWidgetView(appState:state, visibility:shown, guideController:.shared)
+        try await stage.film(live.padding(.top,12), size:CGSize(width:340,height:116), popover:false,
+                             frames:78, every:0.04, to:folder, "orbit") { _ in
+            _ = Task { @MainActor in
+                try await Task.sleep(for:.milliseconds(320))
+                state.phase = .thinking
+                try await Task.sleep(for:.milliseconds(950))
+                state.phase = .acting
+                try await Task.sleep(for:.milliseconds(1160))
+                state.phase = .listening
+            }
+        }
+        let oldText = state.replyText
+        defer { state.replyText = oldText }
+        let card = HUDReplyPanelView(appState:state, maxCardWidth:350,maxCardHeight:360,
+            onHoverChanged:{ _ in },onSizeChanged:{ _ in })
+        let scene = ZStack(alignment:.top) {
+            LinearGradient(colors:[Color(hex:0xB2D0F4),Color(hex:0x7EA0C7)],startPoint:.topLeading,endPoint:.bottomTrailing)
+            live.padding(.top,20)
+            card.frame(height:64).padding(.top,112)
+        }
+        try await stage.film(scene,size:CGSize(width:430,height:200),popover:false,
+                             frames:120,every:0.04,to:folder,"scene") { _ in
+            _ = Task { @MainActor in
+                try await Task.sleep(for:.milliseconds(480))
+                state.phase = .thinking
+                try await Task.sleep(for:.milliseconds(800))
+                state.phase = .acting
+                try await Task.sleep(for:.milliseconds(1240))
+                state.phase = .listening
+                try await Task.sleep(for:.milliseconds(170))
+                state.replyText = "I opened the second post in this tab."
+                try await Task.sleep(for:.milliseconds(1580))
+                state.replyText = nil
+            }
+        }
+        let reply = TypewriterReplyCardView(fullText:"I opened the second post in this tab.",useLightSurface:true)
+        try await render(reply.padding(16), "replyCard", 380, 90, popover:false)
     }
 }
 
@@ -146,7 +212,7 @@ private final class GlassStage {
                 shots.append(try photograph(shown, onlyItsFrame: true))
             }
             for (index, shot) in shots.enumerated() {
-                try png(shot).write(to: folder.appendingPathComponent(name + String(format: "%02d.png", index)))
+                try png(shot).write(to: folder.appendingPathComponent(name + String(format: name == "scene" ? "%03d.png" : "%02d.png", index)))
             }
         }
     }
@@ -276,7 +342,7 @@ extension MindsurfTests {
         var panel = SettingsView(appState: state)
         panel.queriesSystem = false
         try await stage.film(panel, size: CGSize(width: 444, height: 600), popover: true, frames: 10, every: 0.05, to: folder, "tabs") {
-            click(CGPoint(x: 273, y: 78), in: $0)
+            click(CGPoint(x: 224, y: 562), in: $0)
         }
         try await stage.film(panel, size: CGSize(width: 444, height: 600), popover: true, frames: 10, every: 0.06, to: folder, "live") { _ in
             state.beginLiveSession()

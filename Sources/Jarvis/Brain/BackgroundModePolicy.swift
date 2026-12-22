@@ -8,7 +8,7 @@ import Foundation
 /// cursor is put back afterwards).
 public enum BackgroundModePolicy {
     public static let foregroundOnlyOps: Set<String> = [
-        "type_text", "replace_selection", "key", "hotkey", "drag", "double_click", "right_click", "hover"
+        "type_text", "replace_selection", "key", "hotkey", "drag", "stroke", "close_tabs", "double_click", "right_click", "hover"
     ]
 
     /// Result text that marks a click delivered with real input instead of a silent accessibility press.

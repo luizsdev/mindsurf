@@ -1,3 +1,4 @@
+import AppKit
 import Accelerate
 import Darwin
 import FluidAudio
@@ -247,6 +248,28 @@ public final class ParakeetLocalSTT {
         choiceLock.withLock { $0 = choice }
     }
 
+    /// Live can use a different model from the one chosen in Settings, because only Ultra accepts names.
+    private nonisolated static let liveNames = OSAllocatedUnfairLock<[String]?>(initialState: nil)
+
+    /// The model that hears the next clip: Ultra in Live when it is on disk, else the chosen one.
+    public nonisolated static var speechChoice: ParakeetModelChoice {
+        liveNames.withLock { $0 } != nil && isModelDownloaded(.multilingualUltra) ? .multilingualUltra : activeChoice
+    }
+
+    /// Loads the right model at once, so the first request after a switch does not wait for it.
+    func liveChanged(_ live: Bool) {
+        Self.liveNames.withLock { $0 = live ? Self.siteNames : nil }
+        guard Self.activeChoice != .multilingualUltra || live else { return }
+        if [.parakeet, .earlybird].contains(AppState.shared.sttMode) { warmLoadIfInstalled() }
+        guard live else { return }
+        Task.detached(priority: .utility) {
+            let names = Self.siteNames + SystemToolsEngine.addedAppNames()
+            Self.liveNames.withLock { if $0 != nil { $0 = names } }
+        }
+    }
+
+    private nonisolated static let siteNames = Set(WakeAndSTTManager.knownSites.values.map(\.1)).sorted()
+
     public nonisolated static func asrVersion(for choice: ParakeetModelChoice) -> AsrModelVersion {
         switch choice {
         case .englishV2: return .v2
@@ -255,7 +278,7 @@ public final class ParakeetLocalSTT {
     }
 
     public nonisolated static var modelVersion: AsrModelVersion {
-        asrVersion(for: activeChoice)
+        asrVersion(for: speechChoice)
     }
 
     /// Picks the best default Parakeet variant without forcing existing Ultra upgraders to re-download.
@@ -292,7 +315,7 @@ public final class ParakeetLocalSTT {
         AsrModels.defaultCacheDirectory(for: asrVersion(for: choice))
     }
 
-    public nonisolated static func isModelDownloaded(_ choice: ParakeetModelChoice = activeChoice) -> Bool {
+    public nonisolated static func isModelDownloaded(_ choice: ParakeetModelChoice = speechChoice) -> Bool {
         if let cached = downloadedCache.withLock({ $0[choice] }) {
             return cached
         }
@@ -519,7 +542,7 @@ public final class ParakeetLocalSTT {
         windowTitle: String? = nil,
         extraTerms: [String] = []
     ) async -> TranscriptionOutcome {
-        let choice = Self.activeChoice
+        let choice = Self.speechChoice
         guard Self.isModelDownloaded(choice), pcm16k.count >= 3_200 else {
             return .unavailable
         }
@@ -535,7 +558,8 @@ public final class ParakeetLocalSTT {
                 memorySnippet: memorySnippet,
                 frontmostApp: frontmostApp,
                 windowTitle: windowTitle,
-                extraTerms: extraTerms
+                extraTerms: extraTerms,
+                names: Self.liveNames.withLock { $0 } ?? []
             )
             vocabKey = vocab.map { term in
                 let aliasPart = (term.aliases ?? []).joined(separator: ",")
@@ -557,19 +581,19 @@ public final class ParakeetLocalSTT {
                 Self.setDownloadedCache(false, for: choice)
                 return .unavailable
             }
-            if Self.activeChoice == choice {
+            if Self.speechChoice == choice {
                 let loaded = await worker.isLoaded(version: version)
-                if Self.activeChoice == choice && AppState.shared.isParakeetLoadedInRAM != loaded {
+                if Self.speechChoice == choice && AppState.shared.isParakeetLoadedInRAM != loaded {
                     AppState.shared.isParakeetLoadedInRAM = loaded
                 }
             }
             let elapsed = start.duration(to: clock.now)
             let ms = Int(Double(elapsed.components.seconds) * 1000.0 + Double(elapsed.components.attoseconds) / 1e15)
-            let cleaned = CloudSTTClient.cleanCloudTranscript(
+            let cleaned = Self.closestNames(in: CloudSTTClient.cleanCloudTranscript(
                 raw,
                 wakeWord: wakeWord,
                 capturedViaWakeWord: capturedViaWakeWord
-            )
+            ), names: Self.liveNames.withLock { $0 } ?? [])
             let low = cleaned.lowercased().trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces))
             guard !low.isEmpty else {
                 return .emptySilence(latencyMs: ms)
@@ -607,6 +631,87 @@ public final class ParakeetLocalSTT {
             return (cleaned, ms)
         }
         return nil
+    }
+
+    /// A known app or site that sounds like the place in "go to ex-college", for the planner to weigh. Nothing is replaced.
+    nonisolated static func speechNote(for command: String, names: [String]? = nil) -> String? {
+        let names = names ?? liveNames.withLock { $0 } ?? []
+        let words = command.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "'" }.map(String.init)
+        guard !names.isEmpty, words.count <= 24 else { return nil }
+        let openers = [["go", "to"], ["goes", "to"], ["open", "up"], ["open"], ["launch"], ["abre"], ["abra"], ["abrir"], ["vai", "para"]]
+        var best: (name: String, heard: String, score: Double)?
+        for i in words.indices {
+            guard let opener = openers.first(where: { words[i...].starts(with: $0) }) else { continue }
+            var rest = words[(i + opener.count)...]
+            while let first = rest.first, ["the", "my", "o", "a"].contains(first) { rest = rest.dropFirst() }
+            for count in 1...3 where rest.count >= count {
+                let heard = rest.prefix(count).joined(separator: " "), said = sound(heard)
+                for name in names where name.filter(\.isLetter).count >= 7 {
+                    // Said exactly, so there is nothing to note.
+                    if rest.joined(separator: " ").hasPrefix(name.lowercased()) { return nil }
+                    let known = sound(name)
+                    guard known.count >= 5, said.count >= 4 else { continue }
+                    let score = Double(edits(known, said)) / Double(known.count)
+                    if score <= 0.34, score < best?.score ?? 1 { best = (name, heard, score) }
+                }
+            }
+        }
+        return best.map { "SPEECH NOTE: \"\($0.heard)\" sounds like \($0.name)." }
+    }
+
+    /// The consonants of a word as they sound, which survive a misheard vowel or a strong accent.
+    private nonisolated static func sound(_ text: String) -> String {
+        var out = ""
+        for letter in text.lowercased().folding(options: .diacriticInsensitive, locale: nil) {
+            let heard: String = switch letter {
+            case "x": "ks"
+            case "c", "k", "q": "k"
+            case "g", "j": "j"
+            case "d", "t": "t"
+            case "b", "p": "p"
+            case "f", "v": "f"
+            case "s", "z": "s"
+            case "l", "m", "n", "r": String(letter)
+            default: ""
+            }
+            for one in heard where out.last != one { out.append(one) }
+        }
+        return out
+    }
+
+    /// Finishes a long name the model nearly spelled ("Excalidra" for "Excalidraw").
+    /// Real words stay as heard, so "discard" never becomes "Discord".
+    static func closestNames(in text: String, names: [String]) -> String {
+        let names = names.filter { $0.count >= 7 && $0.allSatisfy(\.isLetter) }
+        guard !names.isEmpty else { return text }
+        return text.split(separator: " ", omittingEmptySubsequences: false).map { part in
+            let word = part.trimmingCharacters(in: .punctuationCharacters), low = word.lowercased()
+            guard low.count >= 6, low.allSatisfy(\.isLetter),
+                  let name = names.first(where: { name in
+                      let known = name.lowercased()
+                      return known != low && known.first == low.first && abs(known.count - low.count) <= 2
+                          && edits(known, low) <= known.count / 5
+                  }),
+                  NSSpellChecker.shared.checkSpelling(of: low, startingAt: 0, language: "en", wrap: false,
+                                                      inSpellDocumentWithTag: 0, wordCount: nil).location != NSNotFound
+            else { return String(part) }
+            return part.replacingOccurrences(of: word, with: name)
+        }.joined(separator: " ")
+    }
+
+    private nonisolated static func edits(_ a: String, _ b: String) -> Int {
+        let b = Array(b)
+        var row = Array(0...b.count)
+        for (i, x) in a.enumerated() {
+            var corner = row[0]
+            row[0] = i + 1
+            for j in b.indices {
+                let next = min(corner + (x == b[j] ? 0 : 1), row[j] + 1, row[j + 1] + 1)
+                corner = row[j + 1]
+                row[j + 1] = next
+            }
+        }
+        return row[b.count]
     }
 
     // MARK: - Curated Custom Vocabulary & Robust AGC Helpers (Tested)
@@ -704,11 +809,12 @@ public final class ParakeetLocalSTT {
         frontmostApp: String?,
         maxTerms: Int = 36,
         windowTitle: String? = nil,
-        extraTerms: [String] = []
+        extraTerms: [String] = [],
+        names: [String] = []
     ) -> [String] {
         var seen: Set<String> = []
         var out: [String] = []
-        let cap = max(1, min(maxTerms, 48))
+        let cap = max(1, min(maxTerms, 48)) + min(names.count, 120)
 
         func isSafeTerm(_ raw: String, allowShortWake: Bool = false) -> Bool {
             let trimmed = raw.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
@@ -763,7 +869,7 @@ public final class ParakeetLocalSTT {
             if out.count > before { addedFromWindow += 1 }
         }
 
-        for term in coreVocabularyTerms {
+        for term in coreVocabularyTerms + names {
             appendIfNew(term)
         }
         return out
@@ -775,7 +881,8 @@ public final class ParakeetLocalSTT {
         frontmostApp: String?,
         maxTerms: Int = 36,
         windowTitle: String? = nil,
-        extraTerms: [String] = []
+        extraTerms: [String] = [],
+        names: [String] = []
     ) -> [CustomVocabularyTerm] {
         let strings = extractVocabularyStrings(
             wakeWord: wakeWord,
@@ -783,7 +890,8 @@ public final class ParakeetLocalSTT {
             frontmostApp: frontmostApp,
             maxTerms: maxTerms,
             windowTitle: windowTitle,
-            extraTerms: extraTerms
+            extraTerms: extraTerms,
+            names: names
         )
         let wakeLower = wakeWord.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return strings.map { term in

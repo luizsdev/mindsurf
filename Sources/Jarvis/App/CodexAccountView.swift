@@ -44,6 +44,14 @@ struct CodexAccountView: View {
                     .disabled(checking)
                 }
             }
+            if state.codexEnabled {
+                MindsurfSegments("Live model", selection: $state.useTerraForLive,
+                                 options: [(false, "Account default"), (true, "GPT-6.1 Terra")])
+                    .disabled(checking || JarvisOrchestrator.shared.hasRunningTask)
+                Text("Applies to Live until you quit Mindsurf. Other requests use your Codex default.")
+                    .font(MindsurfPanel.note).foregroundStyle(MindsurfTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Text(status.isEmpty ? (state.codexEnabled ? "Enabled on this Mac" : "First time? Sign in to Codex with ChatGPT using “codex login” in Terminal.") : status)
                 .font(MindsurfPanel.note).foregroundStyle(MindsurfTheme.textSecondary)
                 .textSelection(.enabled)

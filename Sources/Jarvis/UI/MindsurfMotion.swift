@@ -3,6 +3,11 @@ import SwiftUI
 /// One family of springs, so everything in Mindsurf moves with the same weight.
 /// Callers pass nil instead when Reduce Motion is on.
 enum MindsurfMotion {
+    static let liveResize = Animation.easeOut(duration: 0.16)
+    static let liveLabel = Animation.easeOut(duration: 0.11)
+    static let liveIn = Animation.easeOut(duration: 0.14)
+    static let liveOut = Animation.easeOut(duration: 0.10)
+
     /// Pages, cards and anything that changes size.
     static let settle = Animation.spring(response: 0.42, dampingFraction: 0.86)
     /// Elements arriving on a setup screen.
@@ -34,7 +39,7 @@ enum MindsurfMotion {
 @MainActor
 final class CloudMotion {
     enum Mood: Equatable {
-        case still, breathing, voice(CGFloat), working
+        case still, breathing, voice(CGFloat), working, executing
     }
 
     struct Pose {
@@ -93,7 +98,8 @@ final class CloudMotion {
             case .still: target = 0
             case .breathing: target = breath
             case .voice(let level): target = breath * 0.5 + Double(level) * 1.05
-            case .working: target = 0.45 + 0.42 * sin(clock * 4.4 - wave * 1.15)
+            case .working: target = 0.38 + 0.28 * sin(clock * 3.6 - wave * 0.85)
+            case .executing: target = 0.56 + 0.36 * sin(clock * 5.8 - wave * 1.15)
             }
             lifts[i].step(toward: target, dt)
             if entrance, clock > wave * 0.09 { pops[i].step(toward: 1, dt) }
@@ -103,13 +109,13 @@ final class CloudMotion {
         switch mood {
         case .still: glint = max(1, glint)
         case .breathing, .voice: glint = glint >= 5 ? 0 : glint + dt / 1.5
-        case .working: glint = glint >= 1.3 ? 0 : glint + dt / 1.1
+        case .working, .executing: glint = glint >= 1.3 ? 0 : glint + dt / 1.1
         }
     }
 }
 
 /// A damped spring advanced by hand, because the target changes on every frame.
-private struct Spring1D {
+struct Spring1D {
     var value = 0.0
     var velocity = 0.0
     let stiffness: Double

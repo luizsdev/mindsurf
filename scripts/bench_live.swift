@@ -57,6 +57,7 @@ import JarvisCore
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: dir) }
         let ctx = VoiceEndpointPolicy.Context(usingEarlybird: true, isLiveSession: true)
+        var stableTargets = [Int]()
         var delays = [Int](), lags = [Int](), compute = [Int]()
         var mismatches = 0, compared = 0, oldGuesses = 0, newGuesses = 0
         var all = [Int](), selective = [Int](), heard = [Int]()
@@ -107,6 +108,8 @@ import JarvisCore
                     guard case let .text(transcript, ms) = outcome else { throw CocoaError(.fileReadUnknown) }
                     if pad == 180 {
                         early = normalize(transcript)
+                        stableTargets.append(VoiceEndpointPolicy.stableLiveTarget(
+                            partials.last!.text, refined: transcript, context: ctx))
                     } else {
                         compute.append(ms)
                         if early != normalize(transcript) {
@@ -119,6 +122,11 @@ import JarvisCore
         }
         report("Live policy, reference phrases", delays)
         report("Live policy, recognized phrases", heard)
+        if !stableTargets.isEmpty {
+            report("Stable Live policy, early refinement available", stableTargets)
+            print("Lower targets", zip(heard, stableTargets).filter { $0.0 > $0.1 }.count,
+                  "aggregate ms saved", heard.reduce(0, +) - stableTargets.reduce(0, +))
+        }
         report("Earlybird final words relative to speech end", lags)
         report("Earlybird all active guesses", all.map { $0 / 1000 })
         report("Earlybird navigation guesses only", selective.map { $0 / 1000 })

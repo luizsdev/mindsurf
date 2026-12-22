@@ -1,6 +1,13 @@
 import Foundation
 import Security
 
+/// Implemented by the bundled key helper (Helpers/MindsurfKeys), whose approval survives app updates.
+@objc(MindsurfKeyService) protocol MindsurfKeyService {
+    func read(_ account: String, quietly: Bool, reply: @escaping (OSStatus, Data?) -> Void)
+    func save(_ data: Data, account: String, reply: @escaping (OSStatus) -> Void)
+    func remove(_ account: String, reply: @escaping (OSStatus) -> Void)
+}
+
 /// Thread-safe macOS Keychain storage for BYOK API keys (never stored in plaintext on disk),
 /// with an in-memory read-through cache invalidated on `save`/`delete` to eliminate per-turn Keychain IPC overhead.
 public enum KeychainStore {
@@ -18,7 +25,40 @@ public enum KeychainStore {
     }
 
     private static let service = "app.mindsurf.mac.byok"
+
+    /// Nil in tests and in builds without the helper (ad-hoc or Developer ID), which use the Keychain directly.
+    private static let helperID: String? = {
+        let bundle = Bundle.main.bundleURL.appendingPathComponent("Contents/XPCServices/MindsurfKeys.xpc")
+        return Bundle(url: bundle)?.bundleIdentifier
+    }()
+
+    /// Runs one blocking call on the helper. Nil means it could not be reached, so the caller goes direct.
+    private static func viaHelper<T>(_ call: (MindsurfKeyService, @escaping (T) -> Void) -> Void) -> T? {
+        guard let helperID else { return nil }
+        let connection = NSXPCConnection(serviceName: helperID)
+        connection.remoteObjectInterface = NSXPCInterface(with: MindsurfKeyService.self)
+        connection.resume()
+        defer { connection.invalidate() }
+        var answer: T?
+        // Casting the proxy straight from `Any` to a private protocol crashed optimized builds.
+        let proxy = connection.synchronousRemoteObjectProxyWithErrorHandler { _ in } as AnyObject
+        if let helper = proxy as? MindsurfKeyService {
+            call(helper) { answer = $0 }
+        }
+        return answer
+    }
     private static let cache = CacheBox()
+    private static let access = NSLock()
+    // Never treat a denied read as a missing credential. Retry on explicit edit or relaunch.
+    private static let denied = CacheBox()
+    private static let blocked = CacheBox()
+
+    public static func needsAuthorization(_ account: Account) -> Bool {
+        blocked.get(account) != nil && cache.get(account) == nil
+    }
+    static func suppressRepeat(_ status: OSStatus) -> Bool {
+        status == errSecUserCanceled || status == errSecAuthFailed
+    }
 
     public enum Account: String, CaseIterable, Sendable {
         case openAI = "openai_api_key"
@@ -43,6 +83,10 @@ public enum KeychainStore {
             return deleteWithStatus(account)
         }
         guard let data = trimmed.data(using: .utf8) else { return errSecParam }
+        if let status = viaHelper({ $0.save(data, account: account.rawValue, reply: $1) }) as OSStatus? {
+            if status == errSecSuccess { cache.set(account, value: trimmed) }
+            return status
+        }
 
         let baseQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -104,38 +148,57 @@ public enum KeychainStore {
                 kSecClass as String: kSecClassGenericPassword,
                 kSecAttrService as String: service,
                 kSecAttrAccount as String: account.rawValue,
+                kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
                 kSecReturnData as String: false,
                 kSecMatchLimit as String: kSecMatchLimitOne
             ]
-            if SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess {
+            let status = SecItemCopyMatching(query as CFDictionary, nil)
+            if status == errSecSuccess || status == errSecInteractionNotAllowed {
                 return true
             }
         }
         return false
     }
 
-    public static func load(_ account: Account) -> String? {
+    public static func load(_ account: Account, interactive: Bool = false) -> String? {
+        if let cached = cache.get(account) { return cached }
+        access.lock()
+        defer { access.unlock() }
+        if !interactive && (denied.get(account) != nil || needsAuthorization(account)) { return nil }
         if let cached = cache.get(account) {
             return cached
         }
         var loaded: String? = nil
         var allNotFound = true
         do {
-            let query: [String: Any] = [
+            var query: [String: Any] = [
                 kSecClass as String: kSecClassGenericPassword,
                 kSecAttrService as String: service,
                 kSecAttrAccount as String: account.rawValue,
                 kSecReturnData as String: true,
                 kSecMatchLimit as String: kSecMatchLimitOne
             ]
-            var result: AnyObject?
-            let status = SecItemCopyMatching(query as CFDictionary, &result)
+            if !interactive {
+                query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+            }
+            let answer: (status: OSStatus, data: Data?) = viaHelper { helper, done in
+                helper.read(account.rawValue, quietly: !interactive) { done(($0, $1)) }
+            } ?? {
+                var result: AnyObject?
+                let status = SecItemCopyMatching(query as CFDictionary, &result)
+                return (status, result as? Data)
+            }()
+            let status = answer.status
             if status == errSecSuccess,
-               let data = result as? Data,
+               let data = answer.data,
                let str = String(data: data, encoding: .utf8),
                !str.isEmpty {
                 loaded = str
             } else if status != errSecItemNotFound {
+                if status == errSecInteractionNotAllowed || suppressRepeat(status) {
+                    blocked.set(account, value: nil)
+                }
+                if interactive && suppressRepeat(status) { denied.set(account, value: nil) }
                 allNotFound = false
             }
         }
@@ -158,7 +221,7 @@ public enum KeychainStore {
                 kSecAttrService as String: service,
                 kSecAttrAccount as String: account.rawValue
             ]
-            let status = SecItemDelete(query as CFDictionary)
+            let status = viaHelper { $0.remove(account.rawValue, reply: $1) } ?? SecItemDelete(query as CFDictionary)
             if status != errSecSuccess && status != errSecItemNotFound && firstError == errSecSuccess {
                 firstError = status
             }

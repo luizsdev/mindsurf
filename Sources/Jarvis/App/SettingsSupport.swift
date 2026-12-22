@@ -341,7 +341,6 @@ public enum DiagnosticsReport {
             ("push to talk", state.pushToTalkTrigger.rawValue),
             ("abort hotkey", state.abortHotkey.rawValue),
             ("command bar hotkey", state.notchBarHotkey.rawValue),
-            ("swooplet", state.swoopletMode.rawValue),
             ("gemini live", onOff(state.geminiLive)),
             ("gemini live actions", onOff(state.geminiLiveActs)),
             ("dock icon", onOff(state.showInDock)),

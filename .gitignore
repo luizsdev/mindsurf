@@ -37,3 +37,5 @@ Resources/Darian/
 .dotnet/
 .nuget/
 Library/
+.superdesign/
+HANDOFF.md

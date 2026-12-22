@@ -47,11 +47,14 @@ public final class AnthropicClient: JarvisLLMClient, @unchecked Sendable {
         var perMessageEffort: Bool = true
         /// Use `tool_choice: auto` even if the payload asked for a forced call.
         var forceAutoToolChoice: Bool = false
+        /// Ask for tool input as it is generated instead of one validated parameter at a time.
+        var eagerToolInput: Bool = true
     }
 
     private struct RuntimeFlags {
         var perMessageEffortDisabled = false
         var forcedToolChoiceRejectedModels: Set<String> = []
+        var eagerToolInputRejected = false
     }
 
     /// Learned at runtime from 400 responses so a rejected request shape is never sent twice.
@@ -165,6 +168,12 @@ public final class AnthropicClient: JarvisLLMClient, @unchecked Sendable {
         tried: inout Set<String>
     ) -> FallbackStep {
         var next = options
+        if options.eagerToolInput, !tried.contains("eager"), body.lowercased().contains("eager_input_streaming") {
+            tried.insert("eager")
+            Self.runtimeFlags.withLock { $0.eagerToolInputRejected = true }
+            next.eagerToolInput = false
+            return .retry(next)
+        }
         let usedAuto = resolvedAutoToolChoice(payload, options: options)
         if !usedAuto, !tried.contains("auto"), Self.bodyRejectsForcedToolChoice(body) {
             tried.insert("auto")
@@ -338,11 +347,22 @@ public final class AnthropicClient: JarvisLLMClient, @unchecked Sendable {
         onSayDelta: @escaping @Sendable (String) -> Void,
         onIgnoreKnown: @escaping @Sendable (Bool) -> Void
     ) async throws -> LLMResponseResult {
-        var body = buildRequestBody(payload, options: options)
-        body["stream"] = true
+        let body = streamingRequestBody(payload, options: options)
         let req = try makeRequest(body: body, apiKey: payload.apiKey, customBaseURL: payload.customBaseURL, streaming: true)
 
-        let (status, chunkStream) = try await LLMNetworking.streamData(for: req)
+        let sentAt = clock.now
+        func sinceSent() -> Int {
+            let d = sentAt.duration(to: clock.now).components
+            return Int(d.seconds) * 1000 + Int(d.attoseconds / 1_000_000_000_000_000)
+        }
+        var call = ModelCallTiming()
+        call.image = payload.messages.contains(where: \.hasImage)
+        call.uploadKB = (req.httpBody?.count ?? 0) / 1024
+        let transport = LLMTransportBox()
+        let (status, chunkStream) = try await LLMTransportBox.$current.withValue(transport) {
+            try await LLMNetworking.streamData(for: req)
+        }
+        call.headersMs = sinceSent()
         guard (200..<300).contains(status) else {
             let errBytes = await LLMNetworking.collectErrorBody(from: chunkStream, maxBytes: 4096)
             let errText = LLMNetworking.scrubErrorBody(String(decoding: errBytes, as: UTF8.self), secretKey: payload.apiKey)
@@ -400,11 +420,13 @@ public final class AnthropicClient: JarvisLLMClient, @unchecked Sendable {
                         let isPlanBlock = blockIdx.flatMap { blockTypes[$0] }.map { $0 == "tool_use" } ?? true
                         if isPlanBlock && (activeToolBlockIndex == nil || blockIdx == nil || blockIdx == activeToolBlockIndex) {
                             toolJSONBuffer += partial
+                            if call.firstInputMs == nil, !partial.isEmpty { call.firstInputMs = sinceSent() }
                             // Report `ignore` before any action in the same fragment is released.
                             if let ignoreFlag = ignoreScanner.feed(partial) {
                                 onIgnoreKnown(ignoreFlag)
                             }
                             for step in scanner.feed(partial) {
+                                if call.firstActionMs == nil { call.firstActionMs = sinceSent() }
                                 onActionReady(step)
                             }
                             let sayDelta = sayScanner.feed(partial)
@@ -468,6 +490,15 @@ public final class AnthropicClient: JarvisLLMClient, @unchecked Sendable {
             try handleSSEPayload(data)
         }
 
+        call.totalMs = sinceSent()
+        call.reusedConnection = transport.reusedConnection
+        if sawUsage {
+            call.uncachedTokens = uncachedIn
+            call.cachedTokens = cacheRead
+            call.cacheWriteTokens = cacheWrite
+            call.outputTokens = outputTokens
+        }
+
         // Under `tool_choice: auto` the model may answer in text with no tool call: surface that to the caller
         // instead of treating it as a crash, so the loop can nudge once or accept it as the final reply.
         let plan: ModelPlanResponse
@@ -508,6 +539,7 @@ public final class AnthropicClient: JarvisLLMClient, @unchecked Sendable {
             usage: usage
         )
         result.repliedWithoutTool = repliedWithoutTool
+        result.call = call
         return result
     }
 
@@ -541,6 +573,24 @@ public final class AnthropicClient: JarvisLLMClient, @unchecked Sendable {
                 "input_schema": JarvisPrompts.executeBatchJSONSchema
             ]
         ]
+    }
+
+    /// Without this flag the API holds back each whole top-level parameter, so the first action could only
+    /// start once every action was written. Input then arrives unvalidated: the scanners release complete,
+    /// decodable actions only, and the finished plan is still decoded as a whole. Custom gateways may reject
+    /// the field, so it is sent to Anthropic directly and nowhere else.
+    func streamingRequestBody(_ payload: LLMRequestPayload, options: RequestOptions) -> [String: Any] {
+        var body = buildRequestBody(payload, options: options)
+        body["stream"] = true
+        let isDirect = payload.customBaseURL?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
+        if isDirect, options.eagerToolInput, !Self.runtimeFlags.withLock({ $0.eagerToolInputRejected }) {
+            body["tools"] = Self.toolsArray().map { tool in
+                var tool = tool
+                tool["eager_input_streaming"] = true
+                return tool
+            }
+        }
+        return body
     }
 
     /// Top-level `output_config.effort` for this request. With per-message effort available it is the first

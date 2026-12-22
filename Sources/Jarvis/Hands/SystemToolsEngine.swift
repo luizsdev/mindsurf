@@ -368,7 +368,7 @@ private final class PrecompiledBrowserAppleScriptRunner: @unchecked Sendable {
                     """
                 case .chrome, .brave:
                     makeTabBody = """
-                        make new tab at end of tabs of w with properties {URL:targetURL}
+                        set createdTab to (make new tab at end of tabs of w with properties {URL:targetURL})
                         set active tab index of w to (count of tabs of w)
                     """
                 }
@@ -398,6 +398,9 @@ private final class PrecompiledBrowserAppleScriptRunner: @unchecked Sendable {
                         return "NO_WINDOW"
                     """
                 }
+                let receipt = (kind == .chrome || kind == .brave)
+                    ? "return {\"OPENED_IN_EXISTING\", (id of w as text), (id of createdTab as text)}"
+                    : "return \"OPENED_IN_EXISTING\""
                 let source = """
                 on openinexisting(targetURL, shouldActivate)
                     with timeout of 2 seconds
@@ -416,7 +419,7 @@ private final class PrecompiledBrowserAppleScriptRunner: @unchecked Sendable {
                                 set index of w to 1
                                 activate
                             end if
-                            return "OPENED_IN_EXISTING"
+                            \(receipt)
                         end tell
                     end timeout
                 end openinexisting
@@ -433,7 +436,8 @@ private final class PrecompiledBrowserAppleScriptRunner: @unchecked Sendable {
                         NSAppleEventDescriptor(int32: activateBrowser ? 1 : 0)
                     ]
                 )
-                cont.resume(returning: out?.stringValue == "OPENED_IN_EXISTING")
+                cont.resume(returning: out?.stringValue == "OPENED_IN_EXISTING"
+                    || (out?.descriptorType == typeAEList && out?.atIndex(1)?.stringValue == "OPENED_IN_EXISTING"))
             }
         }
     }
@@ -682,6 +686,14 @@ public actor SystemToolsEngine {
         let words = name.split(whereSeparator: \.isWhitespace).map(String.init)
             .filter { $0.count >= 3 && !["app", "the", "desktop"].contains($0.lowercased()) }
         return [name] + (words.count > 1 || words.first != name ? words.sorted { $0.count > $1.count } : [])
+    }
+
+    /// Apps the user added. The ones that come with macOS have everyday names speech already gets right.
+    nonisolated static func addedAppNames() -> [String] {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return ["/Applications", home + "/Applications"]
+            .flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? [] }
+            .filter { $0.hasSuffix(".app") && !$0.hasPrefix(".") }.map { String($0.dropLast(4)) }.sorted()
     }
 
     /// Read-only app lookup for find_files. No shell, Spotlight or full disk
@@ -1928,6 +1940,33 @@ public actor SystemToolsEngine {
     /// unoccluded interactive controls across light DOM, open `shadowRoot`s, and same-origin `iframe`s
     /// (strictly skipping password fields!). When both `webAreaOrigin` and `frame` are provided, projects
     /// viewport CSS coordinates into the attached screenshot's pixel coordinate space.
+    /// Read only visible post permalinks from the focused Reddit document. No user JS.
+    func visiblePostLinks(port: Int, title: String) async -> [String]? {
+        let pages = await listCDPTabs(port: port).filter {
+            !$0.title.isEmpty && (title == $0.title || title.hasPrefix($0.title + " - ")) &&
+              ["www.reddit.com","reddit.com","old.reddit.com"].contains(URL(string: $0.url)?.host ?? "")
+        }
+        guard pages.count == 1, let page = pages.first else { return nil }
+        let js = #"""
+        (() => {
+          if (!document.hasFocus() || document.visibilityState !== 'visible') return null;
+          const seen = new Set(), hits = [];
+          for (const a of document.querySelectorAll('main a[href*="/comments/"], article a[href*="/comments/"], shreddit-post a[href*="/comments/"], .thing a.title')) {
+            if (a.closest('aside,nav,header,[promoted],shreddit-ad-post') || !a.matches('[slot="title"],.title,[id*="post-title"],[data-testid="post-title"]') && !a.closest('h1,h2,h3') && !a.querySelector('h1,h2,h3')) continue;
+            const r = a.getBoundingClientRect(), x = r.left+r.width/2, y = r.top+r.height/2;
+            if (!r.width || !r.height || x<0 || x>=innerWidth || y<0 || y>=innerHeight || !a.contains(document.elementFromPoint(x,y))) continue;
+            if (!seen.has(a.href)) { hits.push([y,a.href]); seen.add(a.href); }
+          }
+          return hits.sort((a,b)=>a[0]-b[0]).slice(0,12).map(h=>h[1]);
+        })()
+        """#
+        let resp = await sendCDPCommand(method: "Runtime.evaluate", params: ["expression":js,"returnByValue":true],
+            port: port, tabID: page.id, timeoutSeconds: 0.45)
+        guard resp.ok, resp.tab?.id == page.id, let result = resp.rawJSON?["result"] as? [String:Any],
+              let inner = result["result"] as? [String:Any] else { return nil }
+        return inner["value"] as? [String]
+    }
+
     public func captureCDPInteractiveDOM(
         port: Int = 9222,
         preferredWindowTitle: String? = nil,

@@ -45,14 +45,14 @@ enum InstantBrowser {
         let text = phrase.lowercased().trimmingCharacters(in: edges)
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
         switch text {
-        case "go to next tab", "go to the next tab", "switch to next tab", "switch to the next tab",
+        case "próxima aba", "proxima aba", "ir para a próxima aba", "go to next tab", "go to the next tab", "switch to next tab", "switch to the next tab",
              "the next tab":
             return .nextTab
-        case "go to previous tab", "go to the previous tab", "switch to previous tab",
+        case "aba anterior", "ir para a aba anterior", "go to previous tab", "go to the previous tab", "switch to previous tab",
              "switch to the previous tab", "go to prev tab", "go to the prev tab",
              "switch to prev tab", "switch to the prev tab", "the previous tab", "the prev tab":
             return .previousTab
-        case "find", "find on page", "find in page", "find on this page", "find in this page",
+        case "buscar nesta página", "pesquisar nesta página", "buscar nesta pagina", "find", "find on page", "find in page", "find on this page", "find in this page",
              "find on the page", "find in the page", "open find", "open the find bar",
              "open find bar", "show find bar", "show the find bar", "show find",
              "search on this page", "search on the page", "search this page", "search the page",
@@ -72,7 +72,7 @@ enum InstantBrowser {
             return .reload
         case "hard reload", "hard refresh":
             return .hardReload
-        case "nueva pestaña", "abre una nueva pestaña", "abrir nueva pestaña", "abre nueva pestaña",
+        case "nova aba", "abrir nova aba", "abra uma nova aba", "nueva pestaña", "abre una nueva pestaña", "abrir nueva pestaña", "abre nueva pestaña",
              "abra una nueva pestaña", "abre una nueva pestana", "nueva pestana":
             return .newTab
         default:

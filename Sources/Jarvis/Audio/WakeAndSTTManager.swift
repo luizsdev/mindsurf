@@ -1751,7 +1751,7 @@ public final class WakeAndSTTManager {
                 self.syncEarlybirdGuessGate()
                 self.requestBox.setEarlybirdFeed(EarlybirdLocalSTT.shared.makeAudioFeedHandler(), replayFrom: startCursor)
                 let hybridNote = ParakeetLocalSTT.isModelDownloaded()
-                    ? " + Parakeet Ultra parallel refine (<96% conf)"
+                    ? " + \(ParakeetLocalSTT.speechChoice.shortName) parallel refine (<96% conf)"
                     : ""
                 AppState.shared.appendLog("Speech engine: Earlybird-29M native Swift (−90ms stream\(hybridNote))")
             } else {
@@ -2844,8 +2844,9 @@ public final class WakeAndSTTManager {
         let endpointCfg = VoiceLexicon.active.endpoint
         let engineCfg = usingEarlybird ? endpointCfg.earlybird : endpointCfg.apple
         if !isSteeringCapture && !isLiveDictating && !isLiveScrollingPure && !hasFiredPerceptionWarmup && !isTrailing,
-           silenceMs >= endpointCfg.perceptionWarmupMs, sinceTextMs >= 120,
-           wordCount >= 3,
+           silenceMs >= (context.isLiveCommand && !VoicePowerPolicy.current.isConstrained
+                ? min(endpointCfg.perceptionWarmupMs, 180) : endpointCfg.perceptionWarmupMs), sinceTextMs >= 120,
+           (wordCount >= 3 || (context.isLiveCommand && TargetIntent.parse(latestCommandText) != nil)),
            !Self.looksLikeThirdPersonOrHypothetical(latestCommandText) {
             hasFiredPerceptionWarmup = true
             onPerceptionWarmup?(latestCommandText)
@@ -2880,10 +2881,12 @@ public final class WakeAndSTTManager {
 
         var targetSilenceMs = decision.targetMs
         var minimumPause = decision.timing.minimum
+        var confirmedText: String?
         // The live words can be wrong ("open app star") when the second pass has already heard a whole known command.
         if context.isLiveCommand, let refinedPause, let pass = pauseRefine, pass.id == refinedPause.id, matchesCurrentCapture(pass),
            requestBox.stillQuiet(since: pass.snapshotEnd) {
             let heard = VoiceEndpointPolicy.decision(for: refinedPause.text, context: context)
+            confirmedText = refinedPause.text
             if heard.wordCount >= decision.wordCount { minimumPause = max(minimumPause, heard.timing.minimum) }
             if heard.isKnownCommand { targetSilenceMs = min(targetSilenceMs, heard.targetMs) }
         }
@@ -2900,6 +2903,15 @@ public final class WakeAndSTTManager {
             }
         }
 
+        if context.isLiveCommand, !isTrailing, !hasSentEndAudioFlush, sinceTextMs >= 150,
+           silenceMs < targetSilenceMs,
+           let cap = VoiceEndpointPolicy.livePauseCap(latestCommandText, refined: confirmedText,
+                                                      probability: smartTurnLastProb) {
+            if cap == 210, confirmedText != nil, TargetIntent.parse(latestCommandText) != nil {
+                minimumPause = min(minimumPause, cap)
+            }
+            targetSilenceMs = min(targetSilenceMs, cap)
+        }
         let minSinceTextMs = (isLiveScrollingPure && liveScrolledStepCount > 0) ? 80 : engineCfg.minSinceTextMs
         let smartTurnElapsedMs = (smartTurnTask != nil && smartTurnStartedAt > 0)
             ? Int((now - smartTurnStartedAt) * 1000.0)
@@ -2965,7 +2977,7 @@ public final class WakeAndSTTManager {
 
     private func matchesCurrentCapture(_ pass: PauseRefine) -> Bool {
         pass.sessionGen == sessionGeneration && pass.explicitWake == capturedViaWakeWord
-            && pass.model == ParakeetLocalSTT.activeChoice
+            && pass.model == ParakeetLocalSTT.speechChoice
     }
 
     /// Reuse the same local task when the ordinary VAD catches up. Joining a task
@@ -2992,7 +3004,7 @@ public final class WakeAndSTTManager {
                 )
             }
             pass = PauseRefine(snapshotEnd: snapshot.end, id: pauseRefineCounter, sessionGen: sessionGeneration,
-                               explicitWake: wasWake, model: ParakeetLocalSTT.activeChoice, task: task)
+                               explicitWake: wasWake, model: ParakeetLocalSTT.speechChoice, task: task)
             pauseRefine = pass
             let started = pass
             Task { @MainActor [weak self] in
@@ -3612,17 +3624,24 @@ public final class WakeAndSTTManager {
 
     /// Mid-task steering from the open mic must read as addressed to Mindsurf, because a stray
     /// sentence from someone else would otherwise halt the running job.
-    private func deliverSteeringNote(_ note: String, fromOpenSession: Bool) {
+    private func deliverSteeringNote(_ note: String, fromOpenSession: Bool, speechEnd: Double, commit: Double) {
+        if fromOpenSession, AppState.shared.isLiveMode, AppState.shared.pendingConfirmation == nil,
+           LiveSpeech.emptyLeadIn(note) {
+            AppState.shared.appendLog("Live: skipped incomplete steering prefix")
+            return
+        }
         let sinceOwnCommand: Double? = lastOwnCommandHandedOffAt > 0
             ? CFAbsoluteTimeGetCurrent() - lastOwnCommandHandedOffAt
             : nil
         if fromOpenSession, AppState.shared.useLocalAddresseeFilter,
-           !OpenMicAddressee.allowsSteering(note, secondsSinceOwnCommand: sinceOwnCommand) {
+           !TargetIntent.interrupt(note), !OpenMicAddressee.allowsSteering(note, secondsSinceOwnCommand: sinceOwnCommand) {
             AppState.shared.appendLog("Live: ignored unrelated speech during a task")
             return
         }
         lastOwnCommandHandedOffAt = CFAbsoluteTimeGetCurrent()
         AppState.shared.noteHeardCommand(note)
+        StageTimingRecorder.shared.beginSteering(wordCount:note.split(whereSeparator: \.isWhitespace).count,
+                                                  speechEnd:speechEnd, commit:commit)
         onSteeringNote?(note, fromOpenSession)
     }
 
@@ -3672,7 +3691,8 @@ public final class WakeAndSTTManager {
         let front = currentSafeFrontmostApp()
         let app = front?.name
         let state = AppState.shared
-        let windowTitle: String? = front.flatMap { info in
+        // Live already gets the names it needs. Asking the window for its title would hold up the answer.
+        let windowTitle: String? = state.isLiveMode && !cloud ? nil : front.flatMap { info in
             // Always skip hardcoded sensitive bundles (e.g. password managers) even if user Privacy Shield is toggled off.
             let excluded = state.enablePrivacyShield ? state.excludedAppNameSet() : Set<String>()
             guard !PrivacyAppPolicy.isPrivacyBlocked(appName: info.name, bundleID: info.bundleID, userExcludedApps: excluded) else {
@@ -3736,6 +3756,8 @@ public final class WakeAndSTTManager {
             guard lastCommandChangedAt > 0 else { return 0 }
             return min(4_000, max(0, Int((CFAbsoluteTimeGetCurrent() - lastCommandChangedAt) * 1000.0)))
         }()
+        let steeringCommit = ProcessInfo.processInfo.systemUptime
+        let steeringEnd = steeringCommit - Double(silenceAtCommitMs) / 1000
         lastAcousticSilenceMs = 0
         // The Parakeet pass started at the pause is reused when nothing more was said since.
 
@@ -3934,7 +3956,7 @@ public final class WakeAndSTTManager {
                     AppState.shared.appendLog("STT (steer): \(finalNote)")
                     self.lastCommittedWAVData = wavForDecision
                     adaptSpeakerIfEligible()
-                    self.deliverSteeringNote(finalNote, fromOpenSession: fromOpenSession)
+                    self.deliverSteeringNote(finalNote, fromOpenSession: fromOpenSession, speechEnd:steeringEnd, commit:steeringCommit)
                 }
             } else if let verifyTask = speakerVerifyTask {
                 steeringRefineTask?.cancel()
@@ -3948,13 +3970,13 @@ public final class WakeAndSTTManager {
                     AppState.shared.appendLog("STT (steer): \(cmd)")
                     self.lastCommittedWAVData = wavForDecision
                     adaptSpeakerIfEligible()
-                    self.deliverSteeringNote(cmd, fromOpenSession: fromOpenSession)
+                    self.deliverSteeringNote(cmd, fromOpenSession: fromOpenSession, speechEnd:steeringEnd, commit:steeringCommit)
                 }
             } else {
                 AppState.shared.appendLog("STT (steer): \(cmd)")
                 lastCommittedWAVData = wavForDecision
                 adaptSpeakerIfEligible()
-                deliverSteeringNote(cmd, fromOpenSession: fromOpenSession)
+                deliverSteeringNote(cmd, fromOpenSession: fromOpenSession, speechEnd:steeringEnd, commit:steeringCommit)
             }
         } else if usedEarlybird {
             // Hybrid Earlybird-29M + Confidence-Gated Parakeet:
@@ -4960,6 +4982,42 @@ public final class WakeAndSTTManager {
         return nil
     }
 
+    nonisolated static let knownSites: [String: (String, String)] = [
+        "x": ("https://x.com", "X"),
+        "twitter": ("https://x.com", "X"),
+        "x.com": ("https://x.com", "X"),
+        "youtube": ("https://youtube.com", "YouTube"),
+        "gmail": ("https://mail.google.com", "Gmail"),
+        "github": ("https://github.com", "GitHub"),
+        "reddit": ("https://reddit.com", "Reddit"),
+        "linkedin": ("https://linkedin.com", "LinkedIn"),
+        "chatgpt": ("https://chatgpt.com", "ChatGPT"),
+        "claude": ("https://claude.ai", "Claude"),
+        "google": ("https://google.com", "Google"),
+        "calendar": ("https://calendar.google.com", "Google Calendar"),
+        "google calendar": ("https://calendar.google.com", "Google Calendar"),
+        "crazygames": ("https://www.crazygames.com", "CrazyGames"),
+        "crazy games": ("https://www.crazygames.com", "CrazyGames"),
+        "twitch": ("https://www.twitch.tv", "Twitch"),
+        "netflix": ("https://www.netflix.com", "Netflix"),
+        "amazon": ("https://www.amazon.com", "Amazon"),
+        "instagram": ("https://www.instagram.com", "Instagram"),
+        "wikipedia": ("https://en.wikipedia.org", "Wikipedia"),
+        "linear": ("https://linear.app", "Linear"),
+        "vercel": ("https://vercel.com", "Vercel"),
+        "stripe": ("https://dashboard.stripe.com", "Stripe"),
+        "google docs": ("https://docs.google.com", "Google Docs"),
+        "google drive": ("https://drive.google.com", "Google Drive"),
+        "google sheets": ("https://sheets.google.com", "Google Sheets"),
+        "excalidraw": ("https://excalidraw.com", "Excalidraw"),
+        "excali draw": ("https://excalidraw.com", "Excalidraw"),
+        "excalidraw website": ("https://excalidraw.com", "Excalidraw"),
+        "excali draw website": ("https://excalidraw.com", "Excalidraw"),
+        "x cali draw": ("https://excalidraw.com", "Excalidraw"),
+        "x college drawer": ("https://excalidraw.com", "Excalidraw"),
+        "tldraw": ("https://www.tldraw.com", "tldraw")
+    ]
+
     /// Resolve a clean website name, explicit public domain, or app name into a safe `SpeculativeTarget`.
     /// Shared by BOTH mid-speech pre-launch AND Tier-0 `open <site/app>` (~25 ms, $0)!
     public nonisolated static func resolveSiteOrAppTarget(for rawName: String) -> SpeculativeTarget? {
@@ -4967,35 +5025,7 @@ public final class WakeAndSTTManager {
         let rawTarget = rawName.lowercased().trimmingCharacters(in: edgeTrim)
         guard !rawTarget.isEmpty else { return nil }
 
-        let urlMap: [String: (String, String)] = [
-            "x": ("https://x.com", "X"),
-            "twitter": ("https://x.com", "X"),
-            "x.com": ("https://x.com", "X"),
-            "youtube": ("https://youtube.com", "YouTube"),
-            "gmail": ("https://mail.google.com", "Gmail"),
-            "github": ("https://github.com", "GitHub"),
-            "reddit": ("https://reddit.com", "Reddit"),
-            "linkedin": ("https://linkedin.com", "LinkedIn"),
-            "chatgpt": ("https://chatgpt.com", "ChatGPT"),
-            "claude": ("https://claude.ai", "Claude"),
-            "google": ("https://google.com", "Google"),
-            "calendar": ("https://calendar.google.com", "Google Calendar"),
-            "google calendar": ("https://calendar.google.com", "Google Calendar"),
-            "crazygames": ("https://www.crazygames.com", "CrazyGames"),
-            "crazy games": ("https://www.crazygames.com", "CrazyGames"),
-            "twitch": ("https://www.twitch.tv", "Twitch"),
-            "netflix": ("https://www.netflix.com", "Netflix"),
-            "amazon": ("https://www.amazon.com", "Amazon"),
-            "instagram": ("https://www.instagram.com", "Instagram"),
-            "wikipedia": ("https://en.wikipedia.org", "Wikipedia"),
-            "linear": ("https://linear.app", "Linear"),
-            "vercel": ("https://vercel.com", "Vercel"),
-            "stripe": ("https://dashboard.stripe.com", "Stripe"),
-            "google docs": ("https://docs.google.com", "Google Docs"),
-            "google drive": ("https://drive.google.com", "Google Drive"),
-            "google sheets": ("https://sheets.google.com", "Google Sheets")
-        ]
-        if let hit = urlMap[rawTarget] {
+        if let hit = knownSites[rawTarget] {
             return .url(hit.0, label: hit.1)
         }
 

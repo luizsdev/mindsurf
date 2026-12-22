@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Combine
 import Darwin
 import Foundation
@@ -417,6 +418,24 @@ public final class PopoverMetricsState: ObservableObject {
 public final class CursorOverlayState: ObservableObject {
     public static let shared = CursorOverlayState()
 
+    var isDragging = false
+    private var lastInput: (point: CGPoint, time: Date)?
+
+    // Input and completion may report the same click. Only actual inputs draw it.
+    func highlight(_ point: CGPoint, blocked: Bool = false, completion: Bool = false, rect: CGRect? = nil) {
+        if blocked {
+            PointerStage.shared.refuse(at: point)
+            return
+        }
+        if completion, let input = lastInput, hypot(input.point.x - point.x, input.point.y - point.y) <= 3,
+           Date().timeIntervalSince(input.time) < 0.5 {
+            lastInput = nil
+            return
+        }
+        lastInput = completion ? nil : (point, Date())
+        PointerStage.shared.click(at: point, rect: rect.flatMap { $0.contains(point) ? $0 : nil })
+    }
+
     @Published public var agentCursorPoint: CGPoint? = nil
     @Published public var agentCursorClickTick: Int = 0
 
@@ -450,7 +469,13 @@ public final class AppState: ObservableObject {
         didSet { if oldValue != phase { handlePhaseChanged(from: oldValue) } }
     }
     // Deliberately never persisted. Only an explicit user gesture starts Live.
-    @Published private(set) var isLiveMode = false
+    @Published private(set) var isLiveMode = false {
+        didSet { if oldValue != isLiveMode { ParakeetLocalSTT.shared.liveChanged(isLiveMode) } }
+    }
+    // Explicit, in-memory choice for Live only. The CLI and the account default stay untouched.
+    @Published var useTerraForLive = false {
+        didSet { if oldValue && !useTerraForLive { CodexPlanner.terra.disconnect() } }
+    }
 
     @Published var isHoldingToTalk = false
 
@@ -571,11 +596,6 @@ public final class AppState: ObservableObject {
     @Published public var backgroundPiPTabID: String? = nil
     @Published public var backgroundPiPTabTitle: String = ""
     /// C11b: Brief 4s `↩ Undo` chip shown right after completing reversible actions.
-    @Published public var canUndoLastTask: Bool = false
-    @Published public var lastTaskUndoSummary: String = ""
-    @Published public var undoChipDuration: Double = 4.2
-    @Published public var undoChipStartedAt: Date? = nil
-    @Published public var isUndoHoverPaused: Bool = false
     /// C15: Active zero-token local screen watcher summary (nil when none active).
     @Published public var activeWatcherSummary: String? = nil
     /// Voice screen recording state + optional countdown seconds.
@@ -630,14 +650,14 @@ public final class AppState: ObservableObject {
     @Published var codexEnabled = UserDefaults.standard.bool(forKey: "mindsurf.codex.consent") {
         didSet {
             UserDefaults.standard.set(codexEnabled, forKey: "mindsurf.codex.consent")
-            if !codexEnabled { CodexPlanner.shared.disconnect() }
+            if !codexEnabled { useTerraForLive = false; CodexPlanner.shared.disconnect() }
         }
     }
 
     @Published public var providerChoice: LLMProviderChoice {
         didSet {
             UserDefaults.standard.set(providerChoice.rawValue, forKey: "jarvis.providerChoice")
-            if oldValue == .codex && providerChoice != .codex { CodexPlanner.shared.disconnect() }
+            if oldValue == .codex && providerChoice != .codex { useTerraForLive = false; CodexPlanner.shared.disconnect() }
         }
     }
     @Published public var reasoningEffort: ReasoningEffortLevel {
@@ -776,10 +796,6 @@ public final class AppState: ObservableObject {
     @Published public var pauseListeningWhenLocked: Bool {
         didSet { UserDefaults.standard.set(pauseListeningWhenLocked, forKey: "jarvis.pauseListeningWhenLocked") }
     }
-    /// What the local Swooplet model may do before the main model is asked (default OFF, it keeps about 2 GB in memory).
-    @Published public var swoopletMode: SwoopletMode {
-        didSet { UserDefaults.standard.set(swoopletMode.rawValue, forKey: "mindsurf.swoopletMode") }
-    }
     /// Let Gemini Live hear and answer spoken questions during Live (default OFF, the recording goes to Google).
     @Published public var geminiLive: Bool {
         didSet { UserDefaults.standard.set(geminiLive, forKey: "mindsurf.geminiLive") }
@@ -842,8 +858,6 @@ public final class AppState: ObservableObject {
     private var replyHideTask: Task<Void, Never>?
     private var drawingFadeTask: Task<Void, Never>?
     private var cursorHideTask: Task<Void, Never>?
-    private var undoChipHideTask: Task<Void, Never>?
-    private var undoChipRemainingSeconds: Double = 4.2
     private var steeringNotedTask: Task<Void, Never>?
     private var logFlushTask: Task<Void, Never>?
     private var hasPendingLogFlush: Bool = false
@@ -895,7 +909,6 @@ public final class AppState: ObservableObject {
         self.preferredInputDeviceUID = defaults.string(forKey: "jarvis.preferredInputDeviceUID") ?? ""
         self.preferBuiltInMicWithBluetooth = defaults.object(forKey: "jarvis.preferBuiltInMicWithBluetooth") as? Bool ?? false
         self.pauseListeningWhenLocked = defaults.object(forKey: "jarvis.pauseListeningWhenLocked") as? Bool ?? true
-        self.swoopletMode = SwoopletMode(rawValue: defaults.string(forKey: "mindsurf.swoopletMode") ?? "") ?? .off
         self.geminiLive = defaults.bool(forKey: "mindsurf.geminiLive")
         self.geminiLiveActs = defaults.bool(forKey: "mindsurf.geminiLiveActs")
         self.showInDock = defaults.bool(forKey: "mindsurf.showInDock")
@@ -1089,33 +1102,36 @@ public final class AppState: ObservableObject {
 
     private static let logWriteQueue = DispatchQueue(label: "app.mindsurf.mac.eventlog", qos: .utility)
 
-    private nonisolated static func writeLogSnapshotToDisk(_ snapshot: String) {
+    /// Adds to the log file, so a whole day can be read back. One older file of the same size is kept.
+    private nonisolated static func appendLogToDisk(_ text: String) {
         let fm = FileManager.default
         let logDir = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Mindsurf", isDirectory: true)
         try? fm.createDirectory(at: logDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: logDir.path)
-
-        let logURL = logDir.appendingPathComponent("events.log")
-        let tempURL = logDir.appendingPathComponent(".events-\(UUID().uuidString).tmp")
-        let data = Data(snapshot.utf8)
-
-        // Create strictly 0600 file atomically via POSIX O_EXCL | O_NOFOLLOW (zero 0644 TOCTOU window).
-        let fd = Darwin.open(tempURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
-        if fd >= 0 {
-            data.withUnsafeBytes { rawBuf in
-                if let base = rawBuf.baseAddress {
-                    _ = Darwin.write(fd, base, rawBuf.count)
-                }
-            }
-            _ = Darwin.close(fd)
-            _ = Darwin.rename(tempURL.path, logURL.path)
+        let logURL = logDir.appendingPathComponent("events.log"), older = logDir.appendingPathComponent("events.1.log")
+        if let size = try? fm.attributesOfItem(atPath: logURL.path)[.size] as? Int, size > 1_000_000 {
+            _ = Darwin.rename(logURL.path, older.path)
         }
+        let fd = Darwin.open(logURL.path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { return }
+        Data(text.utf8).withUnsafeBytes { raw in
+            if let base = raw.baseAddress { _ = Darwin.write(fd, base, raw.count) }
+        }
+        _ = Darwin.close(fd)
     }
+
+    private nonisolated static func eraseLogsOnDisk() {
+        let logDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Mindsurf", isDirectory: true)
+        for name in ["events.log", "events.1.log"] { try? FileManager.default.removeItem(at: logDir.appendingPathComponent(name)) }
+    }
+
+    private var unsavedLog: [String] = []
 
     public func appendLog(_ entry: String) {
         let safeEntry = PrivacyRedactor.redactText(entry)
         let ts = Self.timeFormatter.string(from: Date())
         recentLog.append("[\(ts)] \(safeEntry)")
+        unsavedLog.append("[\(Date().formatted(.iso8601.year().month().day())) \(ts)] \(safeEntry)\n")
         if recentLog.count > 80 {
             recentLog.removeFirst(recentLog.count - 80)
         }
@@ -1134,9 +1150,10 @@ public final class AppState: ObservableObject {
         logFlushTask = nil
         guard hasPendingLogFlush else { return }
         hasPendingLogFlush = false
-        let snapshot = recentLog.joined(separator: "\n")
+        let text = unsavedLog.joined()
+        unsavedLog.removeAll()
         Self.logWriteQueue.async {
-            Self.writeLogSnapshotToDisk(snapshot)
+            Self.appendLogToDisk(text)
         }
     }
 
@@ -1146,20 +1163,22 @@ public final class AppState: ObservableObject {
         logFlushTask = nil
         guard hasPendingLogFlush else { return }
         hasPendingLogFlush = false
-        let snapshot = recentLog.joined(separator: "\n")
+        let text = unsavedLog.joined()
+        unsavedLog.removeAll()
         Self.logWriteQueue.sync {
-            Self.writeLogSnapshotToDisk(snapshot)
+            Self.appendLogToDisk(text)
         }
     }
 
-    /// Clears the in-memory activity log and truncates `~/Library/Logs/Mindsurf/events.log`.
+    /// Clears the in-memory activity log and erases `~/Library/Logs/Mindsurf/events.log`.
     public func clearLogs() {
         logFlushTask?.cancel()
         logFlushTask = nil
         hasPendingLogFlush = false
         recentLog.removeAll()
+        unsavedLog.removeAll()
         Self.logWriteQueue.async {
-            Self.writeLogSnapshotToDisk("")
+            Self.eraseLogsOnDisk()
         }
     }
 
@@ -1568,21 +1587,39 @@ public final class AppState: ObservableObject {
     }
 
     public func moveAgentCursor(to point: CGPoint, clicked: Bool = false, autoHideAfter seconds: Double = 0.55) {
+        // In Live the pointer stays up between decisions instead of blinking in and out.
+        let seconds = isLiveMode ? max(seconds, 3.5) : seconds
         agentCursorPoint = point
+        PointerStage.shared.travel(to: point, following: CursorOverlayState.shared.isDragging)
         if clicked {
             agentCursorClickTick += 1
+            CursorOverlayState.shared.highlight(point, completion:true)
         }
         cursorHideTask?.cancel()
         cursorHideTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             guard !Task.isCancelled, let self else { return }
             self.agentCursorPoint = nil
+            PointerStage.shared.hide()
         }
+    }
+
+    /// One position while drawing or dragging.
+    func pointerStep(_ point: CGPoint) {
+        moveAgentCursor(to: point, autoHideAfter: 0.7)
+    }
+
+    /// The real pointer set off for `point`. The drawn one makes the same trip in the same time.
+    func pointerTrip(to point: CGPoint, seconds: Double) {
+        PointerStage.shared.travel(to: point, seconds: seconds)
+        moveAgentCursor(to: point, autoHideAfter: seconds + 0.7)
     }
 
     public func hideAgentCursor() {
         cursorHideTask?.cancel()
+        CursorOverlayState.shared.isDragging = false
         agentCursorPoint = nil
+        PointerStage.shared.hide()
     }
 
     /// Briefly acknowledge a live steering note on the status pill with an emerald rim flash and `"Noted"` label.
@@ -1599,61 +1636,6 @@ public final class AppState: ObservableObject {
             }
             self.steeringNotedTask = nil
         }
-    }
-
-    public func showUndoChip(summary: String, durationSeconds: Double = 4.2) {
-        let dur = max(0.5, durationSeconds)
-        undoChipHideTask?.cancel()
-        undoChipHideTask = nil
-        lastTaskUndoSummary = summary
-        undoChipDuration = dur
-        undoChipRemainingSeconds = dur
-        isUndoHoverPaused = false
-        undoChipStartedAt = Date()
-        canUndoLastTask = true
-        StatusPillController.shared.syncNow(appState: self)
-        scheduleUndoChipAutoHide(after: dur)
-    }
-
-    private func scheduleUndoChipAutoHide(after seconds: Double) {
-        undoChipHideTask?.cancel()
-        let clamped = max(0.25, seconds)
-        undoChipHideTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(clamped * 1_000_000_000))
-            guard !Task.isCancelled, let self, !self.isUndoHoverPaused else { return }
-            self.undoChipHideTask = nil
-            self.canUndoLastTask = false
-            self.lastTaskUndoSummary = ""
-            self.undoChipStartedAt = nil
-            StatusPillController.shared.syncNow(appState: self)
-        }
-    }
-
-    public func setUndoHoverPaused(_ paused: Bool) {
-        guard isUndoHoverPaused != paused else { return }
-        isUndoHoverPaused = paused
-        if paused {
-            undoChipHideTask?.cancel()
-            undoChipHideTask = nil
-            if let started = undoChipStartedAt {
-                let elapsed = max(0, Date().timeIntervalSince(started))
-                undoChipRemainingSeconds = max(0.8, undoChipDuration - elapsed)
-            }
-        } else if canUndoLastTask {
-            let resumed = min(undoChipDuration, max(1.2, undoChipRemainingSeconds))
-            undoChipRemainingSeconds = resumed
-            undoChipStartedAt = Date().addingTimeInterval(-(undoChipDuration - resumed))
-            scheduleUndoChipAutoHide(after: resumed)
-        }
-    }
-
-    public func hideUndoChip() {
-        undoChipHideTask?.cancel()
-        undoChipHideTask = nil
-        canUndoLastTask = false
-        lastTaskUndoSummary = ""
-        undoChipStartedAt = nil
-        isUndoHoverPaused = false
     }
 
     public func updateBackgroundPiP(jpegData: Data, tabID: String, tabTitle: String) {

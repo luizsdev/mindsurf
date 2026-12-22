@@ -57,7 +57,7 @@ private struct ResolvedSafetyTarget: Sendable {
 }
 
 private struct SingleExecResult: Sendable {
-    let detail: String
+    var detail: String
     let clickedPoint: CGPoint?
     let failed: Bool
     let roiUnchanged: Bool
@@ -393,6 +393,17 @@ public final class JarvisOrchestrator {
     private var lastSpeculativePreOpen: (target: SpeculativeTarget, timestamp: Date, task: Task<ToolExecResult, Never>)?
     /// C2: Explicit 1:1 Retina zoom crop requested by the model via `zoom` tool for the very next turn.
     private var pendingZoomRequest: (center: CGPoint, size: CGSize?)?
+    /// The pending zoom shows the menu a right-click just opened, for one round only.
+    private var zoomIsMenu = false
+    /// Where a right-click earlier in this batch opened a menu, for the `press` that follows it.
+    private var menuAnchor: CGPoint?
+    /// The last thing Live did was a click, which has no journal entry to rewind.
+    private var clickedAt: Date?
+
+    private var onlyTheModelCanUndo: Bool {
+        guard AppState.shared.isLiveMode, let clickedAt, Date().timeIntervalSince(clickedAt) < 180 else { return false }
+        return ActionJournal.shared.lastCompletedTask.map { $0.finishedAt < clickedAt } ?? true
+    }
     /// Explicit rolling 10s screen filmstrip requested by the model via `screen_history` for the next turn.
     private var pendingScreenHistorySeconds: Int?
     /// C13: Active CDP tab targeted by zero-hijack Background Mode browser automation.
@@ -467,6 +478,7 @@ public final class JarvisOrchestrator {
         guard activeTask != nil else { return }
         InputInjector.shared.releaseAllModifiers()
         guard userPause == nil else { return }
+        liveGuard.permit?.invalidate()
         userPause = (activeTaskID, Date())
         pauseEventCount += 1
         activeWaitTask?.cancel()
@@ -492,6 +504,7 @@ public final class JarvisOrchestrator {
     /// Carry on with the paused task. The pipeline takes a fresh look at the screen before it acts again.
     public func resumeFromUserPause() {
         guard userPause != nil else { return }
+        liveGuard.renewPermit()
         userPause = nil
         pauseExpiryTask?.cancel()
         pauseExpiryTask = nil
@@ -615,7 +628,7 @@ public final class JarvisOrchestrator {
 
     /// Tool operations whose output MUST be observed on a follow-up turn before finishing.
     public nonisolated static let observeRequiredOps: Set<String> = [
-        "web_search", "fetch_url", "cdp_eval", "shell", "applescript", "zoom", "screen_history", "read_text", "find_files", "read_file"
+        "web_search", "fetch_url", "cdp_eval", "shell", "applescript", "zoom", "screen_history", "read_text", "find_files", "read_file", "stroke", "close_tabs"
     ]
 
     /// Ops eligible for tail-safe duplicate-frame skipping when SCStream confirms the display stayed `.idle`.
@@ -645,7 +658,7 @@ public final class JarvisOrchestrator {
         options: [.caseInsensitive]
     )).map(CompiledSanitizeRegex.init)
 
-    private nonisolated static let browserAppNames: Set<String> = [
+    nonisolated static let browserAppNames: Set<String> = [
         "brave browser", "google chrome", "safari", "arc", "firefox", "microsoft edge", "orion"
     ]
 
@@ -677,7 +690,8 @@ public final class JarvisOrchestrator {
             let prepareTurn = state.isLiveMode && activeTask == nil
             Task { @MainActor in
                 guard state.providerChoice == .codex, state.codexEnabled else { return }
-                try? await CodexPlanner.shared.warm(prepareTurn: prepareTurn && state.isLiveMode)
+                let client = CodexPlanner.forLive(state.isLiveMode, useTerra:state.useTerraForLive)
+                try? await client.warm(prepareTurn:prepareTurn && state.isLiveMode)
             }
         } else if route.usesAnthropicClient {
             AnthropicClient.shared.prewarmConnection(rawBaseURL: route.customBaseURL)
@@ -835,25 +849,8 @@ public final class JarvisOrchestrator {
             await Task.detached(priority: .high) {
                 InputInjector.shared.typeText(text)
             }.value
-            if let undoSum = ActionJournal.shared.finishTask() {
-                AppState.shared.showUndoChip(summary: undoSum, durationSeconds: 4.0)
-            }
+            _ = ActionJournal.shared.finishTask()
             SoundCuePlayer.shared.play(.done)
-        }
-    }
-
-    /// C11b: Trigger Multi-Step Rewind for the last completed task (invoked via voice or the 4s `↩ Undo` chip).
-    public func undoLastTask() {
-        let state = AppState.shared
-        state.hideUndoChip()
-        Task { @MainActor in
-            let msg = await ActionJournal.shared.rewindLastTask(
-                allowAppleScript: state.enableShellAndAppleScript,
-                cdpPort: state.enableBrowserCDP ? state.cdpPort : nil
-            )
-            SoundCuePlayer.shared.play(.done)
-            state.appendLog("Rewind: \(msg)")
-            state.showReply(msg, autoHideAfter: 3.2)
         }
     }
 
@@ -1022,6 +1019,7 @@ public final class JarvisOrchestrator {
         guard liveScrollChain == nil, (CFAbsoluteTimeGetCurrent() - lastLiveScrollEndedAt) >= 0.75 else { return }
         let trimmed = draftCommand.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
+              !AppState.shared.isLiveMode || (LiveMedia.parse(trimmed) == nil && !LiveSpeech.emptyLeadIn(trimmed)),
               DesktopLaunch.parse(trimmed, speech: true) == nil,
               !Self.looksLikeFastPathCandidate(trimmed),
               BrowserResearch.firstPage(trimmed) == nil, FastNavigation.request(trimmed) == nil,
@@ -1374,28 +1372,162 @@ public final class JarvisOrchestrator {
                   NSWorkspace.shared.frontmostApplication?.processIdentifier == front.processIdentifier,
                   ScreenVisionEngine.shared.currentVisibleSequence() == seq else { return }
             self.preparedPage = (stamp, ProcessInfo.processInfo.systemUptime, snap)
-            SwoopletEngine.shared.prime(Swooplet.controls(snap.elements, window: snap.windowFrame))
             try? await Task.sleep(for: .seconds(7))
             if !Task.isCancelled { self.preparedPage = nil }
         }
+    }
+
+    private var verifiedLinks: [UUID: AccessibilityEngine.LinkPin] = [:]
+    private struct WarmLink {
+        let intent: TargetIntent
+        let page: DesktopContextSnapshot
+        let stamp: VisiblePageStamp
+        let time: Double
+        let hit: TargetIntent.Candidate
+        let document: String
+    }
+    private var warmLink: WarmLink?
+    private var liveGuard = LiveGuard()
+    private var socialRequest = ""
+    private var lastFaceRequest: (pid: pid_t, time: Double)?
+    private var lastPointerUnconfirmed = false
+    /// The last job that touched anything on screen.
+    private var actedTaskID: UUID?
+    /// The job whose pen tool is already selected.
+    private var penReadyFor: UUID?
+    private var lastRejectedTarget: (pid: pid_t, point: CGPoint, label: String, time: TimeInterval, hash: UInt64)?
+
+    /// Use the same checked executor as ordinary actions. A sent press alone is not success.
+    private func runVerifiedTarget(_ intent: TargetIntent, command: String, pid: pid_t,
+                                   taskID: UUID, excluded: Set<String>, privacy: Bool) async -> String {
+        let state = AppState.shared
+        let ax = AccessibilityEngine.shared
+        func current() -> Bool {
+            isTaskStillCurrent(taskID) && !Task.isCancelled && steeringQueue.isEmpty && !isPausedByUser &&
+            !state.backgroundModeEnabled && !InputInjector.shared.isSecureInputActive() &&
+            state.enablePrivacyShield == privacy && (!privacy || state.excludedAppNameSet() == excluded) &&
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+        }
+        let cached = warmLink
+        warmLink = nil
+        let reuse = cached.flatMap { item -> WarmLink? in
+            guard current(), item.intent == intent,
+                  item.stamp.matches(pid:pid, sequence:ScreenVisionEngine.shared.currentVisibleSequence(),
+                      privacy:privacy, excluded:excluded, age:ProcessInfo.processInfo.systemUptime - item.time),
+                  ProcessInfo.processInfo.systemUptime - item.time < 0.9,
+                  ax.currentDocument(pid) == item.document,
+                  ax.cachedNode(id:item.hit.node.id)?.center == item.hit.node.center,
+                  ax.linkDestination(item.hit.node,pid:pid) == item.hit.url else { return nil }
+            return item
+        }
+        let page: DesktopContextSnapshot
+        if let reuse { page = reuse.page }
+        else { page = await Self.captureAXOffMain(maxElements: 240, excludedAppNames: excluded, privacyShieldEnabled: privacy) }
+        guard current(), page.pid == pid else { return "The active window changed. I stopped." }
+        let choices = await Task.detached(priority: .userInitiated) {
+            if let reuse { return [reuse.hit] }
+            return page.elements.filter {
+                page.windowFrame.contains($0.center) && TargetIntent.eligible($0.role)
+            }.map { TargetIntent.Candidate(node: $0, url: ax.linkDestination($0, pid: pid)) }
+        }.value
+        var chosen = intent.choose(choices, window: page.windowFrame)
+        if case let .post(index, title) = intent, state.enableBrowserCDP, current(),
+           let links = await SystemToolsEngine.shared.visiblePostLinks(port: state.cdpPort, title: page.windowTitle),
+           !links.isEmpty {
+            guard links.indices.contains(index), let id = TargetIntent.postID(links[index]) else {
+                return "I couldn't identify that post in the visible list."
+            }
+            chosen = TargetIntent.post(0, title).choose(choices.filter { TargetIntent.postID($0.url) == id })
+        }
+        guard let hit = chosen else {
+            StageTimingRecorder.shared.outcome(.rejected)
+            state.appendLog("Target rejected: no unique visible role and destination match")
+            return "I couldn't verify a unique target. I left the page alone."
+        }
+        let node = hit.node
+        let expected = hit.url.flatMap { URL(string: $0) }
+        if let expected, !["https","http"].contains(expected.scheme ?? "") {
+            state.appendLog("Target rejected: unsupported destination")
+            return "I couldn't verify the destination."
+        }
+        guard current(), ax.cachedNode(id: node.id)?.title == node.title,
+              ax.cachedNode(id: node.id)?.center == node.center,
+              !hit.isLink || (expected != nil && ax.linkDestination(node, pid: pid) == hit.url) else {
+            state.appendLog("Target rejected: stale element or unavailable link")
+            return "I couldn't verify the target before clicking."
+        }
+        func arrived() -> Bool {
+            guard let expected, let raw = ax.currentDocument(pid), let url = URL(string: raw) else { return false }
+            return TargetIntent.arrived(expected: expected, actual: url)
+        }
+        if arrived() { state.appendLog("Destination already open"); return "Already open." }
+        if let destination = hit.url {
+            guard let pin = ax.pinLink(node, pid: pid, destination: destination) else {
+                state.appendLog("Target rejected: link or window changed")
+                return "The link changed before I could click."
+            }
+            verifiedLinks[taskID] = pin
+        }
+        defer { verifiedLinks[taskID] = nil }
+        axIDsRenumberedMidBatch = false
+        if hit.isLink { sessionWebTainted = true }
+        state.phase = .acting
+        StageTimingRecorder.shared.noteHandler("Verified control")
+        StageTimingRecorder.shared.mark(.firstAction)
+        let batch = await executeBatch([ActionStep(op:"ax_press", id:node.id, label:node.title)], taskID:taskID,
+            frame:nil, initialFrontmostApp:page.appName, initialFrontmostBundleID:page.bundleID, pinnedPID:pid)
+        guard !batch.hitSecureInput, current() else {
+            state.appendLog("Target not confirmed: press failed or interrupted")
+            return "I couldn't confirm that press."
+        }
+        for delay in [0, 35, 65, 120, 200, 340, 480, 700] {
+            if delay > 0 && batch.anyActionFailed { break }
+            try? await Task.sleep(for: .milliseconds(delay))
+            guard current() else { return "" }
+            if expected != nil {
+                if arrived() {
+                    StageTimingRecorder.shared.recordArrival()
+                    StageTimingRecorder.shared.outcome(.destination)
+                    preparePageAfterTask = true
+                    state.appendLog("Verified link destination")
+                    let label = TargetIntent.logLabel(node.title)
+                    return label.hasPrefix("[") ? "Destination verified." : "Opened \(label)."
+                }
+            } else {
+                let fresh = await Self.captureAXOffMain(maxElements: 160, excludedAppNames: excluded, privacyShieldEnabled: privacy)
+                if fresh.pid == pid && fresh.elements.contains(where: {
+                    $0.title == node.title && $0.role == node.role && ($0.isSelected == true || $0.value == "1")
+                }) {
+                    StageTimingRecorder.shared.recordArrival()
+                    StageTimingRecorder.shared.outcome(.selected)
+                    state.appendLog("Verified selected control")
+                    return "Selection verified."
+                }
+            }
+        }
+        if !batch.anyActionFailed { StageTimingRecorder.shared.outcome(.unconfirmed) }
+        state.appendLog("Target unconfirmed: destination or selection not observed")
+        return batch.anyActionFailed ? "The press was blocked or failed. I couldn't verify navigation."
+            : "Click sent. The destination is still unconfirmed."
     }
 
     /// A reply, possibly empty, when the request is finished, including when the user declined a confirmation.
     /// Nil hands it to the main model.
     private func runLocalAction(_ command: String, taskID: UUID) async -> String? {
         let state = AppState.shared
-        let mode = state.swoopletMode
-        let name = NamedClick.label(command)
-        let localKind = SwoopletEngine.shared.activeModelKind
-        let localReady = mode != .off && SwoopletEngine.shared.status == .ready
-        let usingRouterDSL = localReady && localKind.isRouterDSL
-        let usingLocalVision = localReady && localKind.hasVision && LocalRouter.acceptsVision(command)
-        let wantsDirectVision = usingLocalVision && ScreenshotPolicy.commandWantsVision(command)
-        let asksSwooplet = usingRouterDSL
-            ? LocalRouter.accepts(command)
-            : (localReady && Swooplet.accepts(command))
+        if command.hasPrefix("Regarding my previous question “") { return nil }
+        // "Do it" or "approve it" means whatever the conversation last discussed, including its caveats.
+        // Local models never see that conversation, so only the main model may act on it.
+        if LiveProposal.needsConversation(command) {
+            state.appendLog("Needs the conversation: passed to the main model")
+            return nil
+        }
+        let liveTurn = state.isLiveMode && StageTimingRecorder.shared.activeIsLive
+        let name = NamedClick.label(command) ?? (liveTurn ? LivePointerIntent.portugueseName(LiveSpeech.request(command)) : nil)
+        let intent = liveTurn ? liveGuard.pointerIntent : nil
+        let shortcuts = LiveShortcut.batch(command)
         let places = name == nil ? EasyRequest.destination(command) : []
-        guard name != nil || !places.isEmpty || asksSwooplet || wantsDirectVision, !state.backgroundModeEnabled,
+        guard shortcuts != nil || name != nil || intent?.isSingle == true || !places.isEmpty, !state.backgroundModeEnabled,
               !InputInjector.shared.isSecureInputActive(), steeringQueue.isEmpty, !isPausedByUser,
               let front = NSWorkspace.shared.frontmostApplication else { return nil }
         let privacy = state.enablePrivacyShield
@@ -1410,10 +1542,37 @@ public final class JarvisOrchestrator {
         axIDsRenumberedMidBatch = false
         let clock = ContinuousClock()
         let asked = clock.now
-        if let name {
-            if let node = NamedClick.match(name, in: Swooplet.controls(page.elements, window: page.windowFrame, limit: 90)) {
+        if let shortcuts {
+            guard !Task.isCancelled, steeringQueue.isEmpty, !isPausedByUser,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == page.pid else { return nil }
+            let reply = await finishLocally(shortcuts, source: "Zoom", ms: 0, command: command, page: page, taskID: taskID)
+            // Never replay an already partially executed repeat through the main model.
+            return reply ?? "Zoom interrupted."
+        }
+        let visible = Swooplet.controls(page.elements,window:page.windowFrame,limit:90)
+        if liveTurn {
+            if LiveProposal.matches(command,controls:visible).count > 1 {
+                StageTimingRecorder.shared.outcome(.clarification)
+                StageTimingRecorder.shared.noteHandler("Local clarification")
+                let reply = "I found more than one matching control. Which one do you mean?"
+                recordTier0SessionExchange(command:command,summary:reply)
+                return reply
+            }
+        }
+        let resolved = intent?.unique(in:visible)
+        if let name = name ?? resolved?.title {
+            if let node = resolved ?? NamedClick.match(name, in: visible) {
+                if TargetIntent.role(node.role) == "link", Self.browserAppNames.contains(page.appName.lowercased()),
+                   AccessibilityEngine.shared.linkDestination(node,pid:page.pid) != nil {
+                    return await runVerifiedTarget(.control(node.title.lowercased()),command:command,pid:page.pid,
+                        taskID:taskID,excluded:excluded,privacy:privacy)
+                }
                 guard !Task.isCancelled, steeringQueue.isEmpty, !isPausedByUser,
                       NSWorkspace.shared.frontmostApplication?.processIdentifier == front.processIdentifier else { return nil }
+                guard let hit = await Self.hitTestElementDetailedOffMain(at: node.center),
+                      FastNavigation.liveMatch(node, title: hit.title, role: hit.role, owner: hit.pid, front: page.pid),
+                      isTaskStillCurrent(taskID), !Task.isCancelled, steeringQueue.isEmpty, !isPausedByUser,
+                      NSWorkspace.shared.frontmostApplication?.processIdentifier == page.pid else { return nil }
                 return await finishLocally([ActionStep(op: "click", id: node.id, label: node.title)], source: "Named click",
                                            ms: 0, command: command, page: page, taskID: taskID)
             }
@@ -1421,150 +1580,17 @@ public final class JarvisOrchestrator {
                 return "That’s a macOS security alert. I’m not allowed to click it, so please click it yourself."
             }
         }
-        if let node = EasyRequest.match(places, in: Swooplet.controls(page.elements, window: page.windowFrame, limit: 90)) {
+        if let node = EasyRequest.match(places, in:visible) {
             guard !Task.isCancelled, steeringQueue.isEmpty, !isPausedByUser,
                   NSWorkspace.shared.frontmostApplication?.processIdentifier == front.processIdentifier else { return nil }
+            guard let hit = await Self.hitTestElementDetailedOffMain(at: node.center),
+                  FastNavigation.liveMatch(node, title: hit.title, role: hit.role, owner: hit.pid, front: page.pid),
+                  isTaskStillCurrent(taskID), !Task.isCancelled, steeringQueue.isEmpty, !isPausedByUser,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == page.pid else { return nil }
             return await finishLocally([ActionStep(op: "click", id: node.id, label: node.title)], source: "Named place",
                                        ms: 0, command: command, page: page, taskID: taskID)
         }
-        if wantsDirectVision {
-            return await runLocalVision(command, page: page, privacy: privacy, excluded: excluded, taskID: taskID)
-        }
-        guard asksSwooplet else { return nil }
-        let controls = Swooplet.controls(page.elements, window: page.windowFrame)
-        if usingRouterDSL {
-            guard let reply = await SwoopletEngine.shared.proposeLocalRouter(command: command, app: page.appName, controls: controls) else {
-                return nil
-            }
-            let ms = elapsedMs(since: asked, clock: clock)
-            guard isTaskStillCurrent(taskID), !Task.isCancelled, state.swoopletMode == mode, !state.backgroundModeEnabled,
-                  steeringQueue.isEmpty, !isPausedByUser, !InputInjector.shared.isSecureInputActive(),
-                  NSWorkspace.shared.frontmostApplication?.processIdentifier == front.processIdentifier else { return nil }
-            switch LocalRouter.parse(reply, command: command, controls: controls) {
-            case .escalate:
-                if usingLocalVision && reply.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "look" {
-                    return await runLocalVision(command, page: page, privacy: privacy, excluded: excluded, taskID: taskID)
-                }
-                state.appendLog("Local router escalated to main model (\(ms) ms)")
-                return nil
-            case .say(let answer):
-                let tag = localKind.hasVision ? "Local Qwen3-VL 4B" : "Local Qwen3-4B"
-                StageTimingRecorder.shared.noteHandler(tag)
-                StageTimingRecorder.shared.mark(.firstToken)
-                recordTier0SessionExchange(command: command, summary: answer)
-                state.appendLog("\(tag) answered (\(ms) ms)")
-                if state.voiceReplyChoice != .off {
-                    DarianTTSPlayer.shared.speak(answer, voice: state.voiceReplyChoice)
-                }
-                return answer
-            case .window(let tile):
-                let arranged = await Task.detached(priority: .high) {
-                    AccessibilityEngine.shared.arrangeFrontWindow(tile, privacyShieldEnabled: privacy, excludedAppNames: excluded)
-                }.value
-                guard arranged else { return nil }
-                let tag = localKind.hasVision ? "Local Qwen3-VL 4B" : "Local Qwen3-4B"
-                StageTimingRecorder.shared.noteHandler(tag)
-                StageTimingRecorder.shared.mark(.firstAction)
-                ScreenVisionEngine.shared.invalidateBufferedFrame()
-                state.appendLog("\(tag): window \(tile.rawValue) (\(ms) ms)")
-                return ""
-            case .steps(let steps):
-                let tag = localKind.hasVision ? "Local Qwen3-VL 4B" : "Local Qwen3-4B"
-                return await finishLocally(steps, source: tag, ms: ms, command: command, page: page, taskID: taskID)
-            }
-        }
-        guard let reply = await SwoopletEngine.shared.propose(command, controls: controls) else { return nil }
-        let ms = elapsedMs(since: asked, clock: clock)
-        // The mode or the screen may have changed while the model was answering.
-        guard isTaskStillCurrent(taskID), !Task.isCancelled, state.swoopletMode == mode, !state.backgroundModeEnabled,
-              steeringQueue.isEmpty, !isPausedByUser, !InputInjector.shared.isSecureInputActive(),
-              NSWorkspace.shared.frontmostApplication?.processIdentifier == front.processIdentifier else { return nil }
-        guard let steps = Swooplet.actions(reply, command: command, controls: controls, mode: mode) else {
-            state.appendLog("Swooplet passed this to the main model (\(ms) ms)")
-            return nil
-        }
-        if mode == .guarded {
-            // Protected also needs the live control to be the one that was listed.
-            guard let id = steps.first?.id, let node = page.elements.first(where: { $0.id == id }),
-                  let hit = await Self.hitTestElementDetailedOffMain(at: node.center),
-                  FastNavigation.liveMatch(node, title: hit.title, role: hit.role, owner: hit.pid, front: front.processIdentifier),
-                  isTaskStillCurrent(taskID), state.swoopletMode == mode else { return nil }
-        }
-        return await finishLocally(steps, source: "Swooplet \(mode.rawValue)", ms: ms, command: command, page: page, taskID: taskID)
-    }
-
-    /// Runs one lightweight screenshot through local Qwen3-VL-4B (`mmproj`) before falling back to the cloud.
-    private func runLocalVision(_ command: String, page: DesktopContextSnapshot, privacy: Bool,
-                                excluded: Set<String>, taskID: UUID) async -> String? {
-        let state = AppState.shared
-        let clock = ContinuousClock()
-        let started = clock.now
-        let cursor = InputInjector.shared.currentMouseLocation()
-        guard let frame = await Self.captureFrameIfNeeded(
-            true,
-            preferActiveWindow: false,
-            frontmostPID: page.pid,
-            preferredWindowFrame: page.windowFrame,
-            preferredWindowTitle: page.windowTitle,
-            cursorGlobalPoint: cursor,
-            retryClickGlobalPoint: nil,
-            privacyShieldEnabled: privacy,
-            excludedAppNames: excluded,
-            secureFieldGlobalRects: page.secureFieldRects,
-            maxWidth: 1024,
-            jpegQuality: 0.65
-        ) else { return nil }
-        guard isTaskStillCurrent(taskID), !Task.isCancelled, !InputInjector.shared.isSecureInputActive(),
-              NSWorkspace.shared.frontmostApplication?.processIdentifier == page.pid else { return nil }
-        guard let reply = await SwoopletEngine.shared.proposeLocalVision(command: command, jpegData: frame.jpegData) else {
-            return nil
-        }
-        let ms = elapsedMs(since: started, clock: clock)
-        guard isTaskStillCurrent(taskID), !Task.isCancelled, !state.backgroundModeEnabled,
-              steeringQueue.isEmpty, !isPausedByUser, !InputInjector.shared.isSecureInputActive(),
-              NSWorkspace.shared.frontmostApplication?.processIdentifier == page.pid else { return nil }
-        switch LocalRouter.parseVision(reply, command: command) {
-        case .escalate:
-            state.appendLog("Local Qwen3-VL 4B vision escalated to main model (\(ms) ms)")
-            return nil
-        case .say(let answer):
-            StageTimingRecorder.shared.noteHandler("Local Qwen3-VL 4B")
-            StageTimingRecorder.shared.mark(.firstToken)
-            recordTier0SessionExchange(command: command, summary: answer)
-            state.appendLog("Local Qwen3-VL 4B vision answered (\(ms) ms)")
-            if state.voiceReplyChoice != .off {
-                DarianTTSPlayer.shared.speak(answer, voice: state.voiceReplyChoice)
-            }
-            return answer
-        case .circle(let rect1000, let label):
-            let p1 = frame.toLogicalPoint(modelX: rect1000.minX, modelY: rect1000.minY, space: .normalized1000)
-            let p2 = frame.toLogicalPoint(modelX: rect1000.maxX, modelY: rect1000.maxY, space: .normalized1000)
-            let cx = (p1.x + p2.x) * 0.5
-            let cy = (p1.y + p2.y) * 0.5
-            let w = min(max(abs(p2.x - p1.x), 24), 900)
-            let h = min(max(abs(p2.y - p1.y), 24), 700)
-            state.drawings = [HUDDrawing(kind: .circle, x: cx, y: cy, width: w, height: h,
-                                         label: label.isEmpty ? nil : label, colorHex: "#38BDF8")]
-            StageTimingRecorder.shared.noteHandler("Local Qwen3-VL 4B")
-            StageTimingRecorder.shared.mark(.firstAction)
-            state.appendLog("Local Qwen3-VL 4B vision circled (\(ms) ms)")
-            return label
-        case .click(let pt1000):
-            let step = ActionStep(op: "click", x: pt1000.x, y: pt1000.y)
-            state.phase = .acting
-            StatusPillController.shared.syncNow(appState: state)
-            StageTimingRecorder.shared.noteHandler("Local Qwen3-VL 4B")
-            StageTimingRecorder.shared.mark(.firstAction)
-            let batch = await executeBatch([step], taskID: taskID, frame: frame,
-                                           initialFrontmostApp: page.appName,
-                                           initialFrontmostBundleID: page.bundleID,
-                                           coordinateSpace: .normalized1000)
-            guard isTaskStillCurrent(taskID), !Task.isCancelled else { return "" }
-            state.appendLog("Local Qwen3-VL 4B vision click (\(ms) ms)\(batch.anyActionFailed ? ", did not work" : "")")
-            if batch.anyActionFailed || batch.hitSecureInput { return nil }
-            recordTier0SessionExchange(command: command, summary: "Local vision click")
-            return ""
-        }
+        return nil
     }
 
     /// Runs the steps through the same checks and confirmations as the main model's actions.
@@ -1578,7 +1604,8 @@ public final class JarvisOrchestrator {
         StageTimingRecorder.shared.noteHandler(source)
         StageTimingRecorder.shared.mark(.firstAction)
         let batch = await executeBatch(steps, taskID: taskID, frame: nil, initialFrontmostApp: page.appName,
-                                       initialFrontmostBundleID: page.bundleID)
+                                       initialFrontmostBundleID: page.bundleID,
+                                       pinnedPID: source == "Zoom" || StageTimingRecorder.shared.activeIsLive ? page.pid : nil)
         guard isTaskStillCurrent(taskID), !Task.isCancelled else { return "" }
         state.appendLog("\(source): \(summary) (\(ms) ms)\(batch.anyActionFailed ? ", did not work" : "")")
         // The main model looks at the screen again and decides what is left to do.
@@ -1586,6 +1613,10 @@ public final class JarvisOrchestrator {
         if Self.browserAppNames.contains(page.appName.lowercased()) {
             sessionWebTainted = true
             preparePageAfterTask = true
+        }
+        if lastPointerUnconfirmed && steps.count == 1 {
+            recordTier0SessionExchange(command:command,summary:"Click sent, result unconfirmed")
+            return "Click sent. I couldn't verify the result."
         }
         recordTier0SessionExchange(command: command, summary: "Local action: \(summary)")
         return ""
@@ -1815,8 +1846,103 @@ public final class JarvisOrchestrator {
         return CFAbsoluteTimeGetCurrent() - previous.at < 20 && FollowUp.opensSearch(previous.text)
     }
 
-    /// Closes one app, scrolls on, goes back, or types into a search field that was just opened. Returns true when the
-    /// request is finished. Anything else, and anything protected, continues through the normal pipeline.
+    /// Short, bounded Live operations. Resolve a physical control before asking for consent.
+    /// Never give a competing planner the chance to repeat a possibly successful action.
+    private func runMedia(_ request: LiveMedia, pid: pid_t, name: String, bundle: String,
+                          taskID: UUID, privacy: Bool, excluded: Set<String>) async -> (String, String) {
+        let state = AppState.shared
+        let timing = StageTimingRecorder.shared
+        timing.noteIntent(request.intent)
+        timing.noteHandler("Local media")
+        let span = timing.start(.media)
+        defer { timing.end(span) }
+        func current() -> Bool {
+            isTaskStillCurrent(taskID) && !Task.isCancelled && !isPausedByUser && steeringQueue.isEmpty &&
+            state.isLiveMode && !state.backgroundModeEnabled && state.pendingConfirmation == nil &&
+            !InputInjector.shared.isSecureInputActive() && !AccessibilityEngine.isConfirmationCardVisible &&
+            privacy == state.enablePrivacyShield && (!privacy || excluded == state.excludedAppNameSet()) &&
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == pid &&
+            !PrivacyAppPolicy.isSystemSecurityOrSelf(bundleID:bundle) &&
+            !PrivacyAppPolicy.isPrivacyBlocked(appName:name,bundleID:bundle,userExcludedApps:excluded)
+        }
+        func end(_ outcome: StageTimingRecorder.Outcome, _ reply: String = "") -> (String, String) {
+            timing.outcome(outcome)
+            return (request.intent + " " + outcome.rawValue, reply)
+        }
+        let unchanged = "The active window changed or is protected. I left it alone."
+        guard current() else { return end(.mediaBlocked, unchanged) }
+        switch request {
+        case .clarifyVolume:
+            return end(.clarification, "Should I turn the volume up or down, and on the video or the Mac?")
+        case .clarifyPlayer:
+            return end(.clarification, "Do you mean the video on screen or another player?")
+        case .system(let action):
+            guard let device = LiveOutput.current() else {
+                return end(.mediaUnavailable, "I couldn't read the Mac's output volume.")
+            }
+            let change = LiveOutput.change(action, on: device)
+            let unsupported = "This output device doesn't expose that control to macOS."
+            switch change {
+            case .already: return end(.alreadyAtTarget, "The Mac is already at that setting.")
+            case .unavailable: return end(.mediaUnavailable, unsupported)
+            default: break
+            }
+            guard current() else { return end(.mediaBlocked, unchanged) }
+            guard LiveOutput.set(change, on:device) else { return end(.mediaUnavailable, unsupported) }
+            timing.mark(.firstAction)
+            for delay in [0, 45, 90] {
+                if delay > 0 { try? await Task.sleep(for:.milliseconds(delay)) }
+                guard current() else { return end(.unconfirmed) }
+                if LiveOutput.verified(change,from:device,to:LiveOutput.current()) {
+                    let reply = action == .up && device.muted == true ? "Volume raised. The Mac may still be muted." : ""
+                    return end(.mediaVerified,reply)
+                }
+            }
+            return end(.unconfirmed,"I couldn't verify the new sound setting.")
+        case .player(let action):
+            let ax = AccessibilityEngine.shared
+            let plan = await Task.detached(priority:.userInitiated) { ax.playerPlan(action,pid:pid) }.value
+            guard current() else { return end(.mediaBlocked, unchanged) }
+            let pin: AccessibilityEngine.PlayerPin
+            switch plan {
+            case .unavailable:
+                return end(.mediaUnavailable, "I can't see that video control. Show the player controls and try again.")
+            case .ambiguous:
+                return end(.clarification, "I see multiple players. Which video do you mean?")
+            case .already:
+                return end(.alreadyAtTarget, "The player is already at that setting.")
+            case .ready(let prepared): pin = prepared
+            }
+            let step = ActionStep(op:pin.target == nil ? "ax_press" : "ax_set_value",label:pin.label)
+            if let risk = SafetyGate.evaluateRisk(for:step,frontmostApp:name,frontmostBundleID:bundle,
+                targetElementTitle:pin.label,targetAppName:name,targetBundleID:bundle,excludedAppNames:excluded,
+                webTainted:sessionWebTainted,allowedWebHosts:allowedWebHosts,privacyShieldEnabled:privacy) {
+                guard !risk.hardBlocked, await SafetyGate.shared.requestVerbalConfirmation(for:risk) else {
+                    return end(.mediaBlocked, "I left the player alone.")
+                }
+            }
+            guard current() else { return end(.mediaBlocked,unchanged) }
+            let sentAt = ProcessInfo.processInfo.systemUptime
+            guard ax.sendPlayer(pin) else {
+                return end(.mediaBlocked, "I couldn't verify the video control. I won't retry.")
+            }
+            timing.mark(.firstAction)
+            if pin.target == nil { timing.recordClick(at:sentAt) }
+            ScreenVisionEngine.shared.invalidateBufferedFrame()
+            for delay in [40, 95, 160] {
+                try? await Task.sleep(for:.milliseconds(delay))
+                guard current() else { return end(.unconfirmed) }
+                let verified = await Task.detached(priority:.userInitiated) { ax.verifyPlayer(pin) }.value
+                guard current() else { return end(.unconfirmed) }
+                if verified {
+                    if pin.target == nil { timing.recordArrival() }
+                    return end(.mediaVerified)
+                }
+            }
+            return end(.unconfirmed, "I sent the player command once but couldn't confirm the change.")
+        }
+    }
+
     private func runFollowUp(_ command: String, after previous: (text: String, at: CFAbsoluteTime, frontPID: pid_t)?,
                              fromOpenSession: Bool, taskID: UUID) async -> Bool {
         let state = AppState.shared
@@ -1839,42 +1965,111 @@ public final class JarvisOrchestrator {
             state.liveStatusText = ""
             state.phase = .sleeping
             WakeAndSTTManager.shared.resetTranscriptBufferForIdle()
-            if !reply.isEmpty { state.showReply(reply, autoHideAfter: 6) }
+            if !reply.isEmpty {
+                let verified = reply.hasPrefix("Opened ") || reply == "Destination verified." ||
+                               reply == "Already open." || reply == "Selection verified."
+                state.showReply(reply, autoHideAfter: verified ? 1.4 : 6, speak: !verified)
+            }
             return true
         }
 
-        if OtherTabs.requested(command) {
-            let pid = front.processIdentifier
-            let ax = AccessibilityEngine.shared
-            let fallback = "I left your tabs alone. Right-click the tab you want to keep and choose Close Other Tabs."
-            guard !state.backgroundModeEnabled, Self.browserAppNames.contains(name.lowercased()),
-                  !InputInjector.shared.isSecureInputActive(),
-                  !PrivacyAppPolicy.isPrivacyBlocked(appName: name, bundleID: bundle, userExcludedApps: excluded),
-                  let window = CloseShortcut.focusedWindow(pid),
-                  let title = ax.focusedWindowHint(for: pid)?.title, !title.isEmpty else {
-                return finish("no verified browser window", reply: fallback)
+        if state.isLiveMode, StageTimingRecorder.shared.activeIsLive, let media = LiveMedia.parse(command) {
+            let result = await runMedia(media,pid:front.processIdentifier,name:name,bundle:bundle,
+                                        taskID:taskID,privacy:privacy,excluded:excluded)
+            return finish(result.0,reply:result.1)
+        }
+
+        if let url = LiveBrowserRequest.xSearch(command) {
+            StageTimingRecorder.shared.noteIntent("xSearch")
+            let step = ActionStep(op: "open_url", url: url.absoluteString)
+            guard !InputInjector.shared.isSecureInputActive(),
+                  !PrivacyAppPolicy.isPrivacyBlocked(appName:name, bundleID:bundle, userExcludedApps:excluded) else {
+                return finish("protected search", reply:"I left the protected window alone.")
             }
-            guard let path = await Task.detached(priority: .userInitiated, operation: {
-                ax.otherTabsMenu(pid: pid)
-            }).value else { return finish("no exact Close Other Tabs menu", reply: fallback) }
-            guard isTaskStillCurrent(taskID), !Task.isCancelled, steeringQueue.isEmpty, !isPausedByUser,
-                  NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return true }
-            let step = ActionStep(op: "ax_menu", target: path)
-            let risk = SafetyGate.evaluateRisk(for: step, frontmostApp: name, frontmostBundleID: bundle,
-                excludedAppNames: excluded, webTainted: sessionWebTainted, allowedWebHosts: allowedWebHosts,
-                privacyShieldEnabled: privacy) ?? SafetyRisk(reason: "Keep the selected tab in \(name) and close the other tabs in this window.",
-                summary: "Close other tabs?", preview: "Keep the current tab", allowSessionRemember: false,
-                ignoresGlobalToggle: true)
-            guard !risk.hardBlocked, await SafetyGate.shared.requestVerbalConfirmation(for: risk),
-                  isTaskStillCurrent(taskID), !Task.isCancelled, steeringQueue.isEmpty, !isPausedByUser,
-                  !state.backgroundModeEnabled, state.enablePrivacyShield == privacy,
-                  (!privacy || state.excludedAppNameSet() == excluded),
-                  ax.closeOtherTabs(pid: pid, window: window, title: title, path: path) else {
-                return finish("other tabs left alone", reply: "No tabs were closed.")
+            if let risk = SafetyGate.evaluateRisk(for:step, frontmostApp:name, frontmostBundleID:bundle,
+                excludedAppNames:excluded, webTainted:sessionWebTainted, allowedWebHosts:allowedWebHosts,
+                privacyShieldEnabled:privacy) {
+                guard !risk.hardBlocked, await SafetyGate.shared.requestVerbalConfirmation(for:risk) else {
+                    return finish("search cancelled", reply:"I didn't send the search.")
+                }
+            }
+            guard isTaskStillCurrent(taskID), !Task.isCancelled, !isPausedByUser, steeringQueue.isEmpty,
+                  !InputInjector.shared.isSecureInputActive(), privacy == state.enablePrivacyShield,
+                  (!privacy || excluded == state.excludedAppNameSet()),
+                  front.processIdentifier == NSWorkspace.shared.frontmostApplication?.processIdentifier else {
+                return finish("search context changed", reply:"The window changed. I didn't send the search.")
             }
             StageTimingRecorder.shared.mark(.firstAction)
-            ScreenVisionEngine.shared.invalidateBufferedFrame()
-            return finish("invoked Close Other Tabs once")
+            let result = await SystemToolsEngine.shared.openURL(url.absoluteString,
+                allowTabReuse:state.enableShellAndAppleScript, activateBrowser:!state.backgroundModeEnabled,
+                cdpPort:state.backgroundModeEnabled && state.enableBrowserCDP ? state.cdpPort : nil)
+            guard isTaskStillCurrent(taskID), !Task.isCancelled else { return true }
+            if result.ok {
+                sessionWebTainted = true
+                ScreenVisionEngine.shared.invalidateBufferedFrame()
+                return finish("X search sent with original terms")
+            }
+            return finish("X search failed", reply:"I couldn't open the search on X.")
+        }
+
+        if !state.drawings.isEmpty, ScreenMarks.clearRequested(command) {
+            state.clearDrawings()
+            return finish("cleared screen marks")
+        }
+
+        let faceFollowUp = lastFaceRequest.map { $0.pid == front.processIdentifier &&
+            ProcessInfo.processInfo.systemUptime - $0.time < 30 } == true &&
+            !LiveSpeech.hasNegation(command) && (["all the faces", "all faces", "todos os rostos"].contains(LiveSpeech.request(command))
+                || LiveSpeech.request(command).hasSuffix("there are faces there too"))
+        if FaceCircles.requested(command) || faceFollowUp {
+            let pid = front.processIdentifier
+            func allowed() -> Bool {
+                isTaskStillCurrent(taskID) && steeringQueue.isEmpty && !isPausedByUser &&
+                !state.backgroundModeEnabled && !InputInjector.shared.isSecureInputActive() &&
+                NSWorkspace.shared.frontmostApplication?.processIdentifier == pid &&
+                state.enablePrivacyShield == privacy && (!privacy || state.excludedAppNameSet() == excluded) &&
+                !PrivacyAppPolicy.isPrivacyBlocked(appName:name,bundleID:bundle,userExcludedApps:excluded)
+            }
+            guard allowed() else { return finish("protected screen", reply:"I left the screen alone.") }
+            lastFaceRequest = (pid, ProcessInfo.processInfo.systemUptime)
+            state.clearDrawings()
+            StageTimingRecorder.shared.noteHandler("Apple Vision faces")
+            let desktop = await Self.captureAXOffMain(maxElements:90, excludedAppNames:excluded, privacyShieldEnabled:privacy)
+            guard allowed(), desktop.pid == pid, desktop.secureFieldRects.isEmpty,
+                  let frame = await Self.captureFrameIfNeeded(true, preferActiveWindow:false,
+                    frontmostPID:pid, preferredWindowFrame:desktop.windowFrame, preferredWindowTitle:desktop.windowTitle,
+                    cursorGlobalPoint:InputInjector.shared.currentMouseLocation(), retryClickGlobalPoint:nil,
+                    privacyShieldEnabled:privacy, excludedAppNames:excluded, secureFieldGlobalRects:desktop.secureFieldRects,
+                    maxWidth:1920, jpegQuality:0.85), allowed() else {
+                return finish("faces unavailable",reply:"I couldn't inspect this screen safely.")
+            }
+            let boxes = await Task.detached(priority:.userInitiated) { FaceCircles.detect(frame) }.value
+            guard allowed(), let boxes else { return finish("face detection interrupted", reply:"I couldn't verify faces.") }
+            guard !boxes.isEmpty else { return finish("no faces", reply:"I couldn't detect any faces confidently.") }
+            StageTimingRecorder.shared.mark(.firstAction)
+            let keep = ScreenMarks.keepRequested(command)
+            state.addDrawings(boxes.map {
+                HUDDrawing(kind:.circle, x:$0.midX, y:$0.midY, width:$0.width * 1.14, height:$0.height * 1.14,
+                           label:nil, colorHex:"#FF3B30", persist:keep)
+            }, ownerPID: pid)
+            return finish("Apple Vision marked \(boxes.count) faces")
+        }
+
+        if let intent = TargetIntent.parse(command),
+           (Self.browserAppNames.contains(name.lowercased()) && intent != .control("cpu"))
+            || (bundle == "com.apple.ActivityMonitor" && intent == .control("cpu")) {
+            guard !state.backgroundModeEnabled, !InputInjector.shared.isSecureInputActive(),
+                  !PrivacyAppPolicy.isPrivacyBlocked(appName: name, bundleID: bundle, userExcludedApps: excluded)
+            else { return finish("protected target", reply: "I left the protected window alone.") }
+            if intent == .control("registers") {
+                guard let raw = AccessibilityEngine.shared.currentDocument(front.processIdentifier),
+                      let doc = URL(string: raw), doc.scheme == "https",
+                      ["www.iana.org","iana.org"].contains(doc.host ?? ""), doc.port == nil,
+                      ["/numbers","/numbers/"].contains(doc.path) else { return false }
+            }
+            let reply = await runVerifiedTarget(intent, command: command, pid: front.processIdentifier,
+                taskID: taskID, excluded: excluded, privacy: privacy)
+            return finish("target lookup finished", reply: reply)
         }
 
         if let target = FollowUp.appToClose(command) {
@@ -2147,6 +2342,7 @@ public final class JarvisOrchestrator {
     /// (or at a 220 ms pause) — $0 LLM cost, shaving ~150–350 ms off every visual/Parakeet command!
     public func warmTurn1Perception(partialCommand: String = "") {
         guard activeTask == nil, !InstantBrowser.needsNoPerception(partialCommand),
+              !AppState.shared.isLiveMode || LiveMedia.parse(partialCommand) == nil,
               DesktopLaunch.parse(partialCommand, speech: true) == nil else { return }
         let now = CFAbsoluteTimeGetCurrent()
         guard liveScrollChain == nil, (now - lastLiveScrollEndedAt) >= 0.75 else { return }
@@ -2175,7 +2371,15 @@ public final class JarvisOrchestrator {
         let retinaCenter: CGPoint? = (!preferWindowCrop && !trimmedPartial.isEmpty && Self.looksLikeCursorThisCommand(trimmedPartial))
             ? cursorPt
             : nil
-        let axCap = wantsVision ? 64 : 90
+        let predicted = TargetIntent.parse(trimmedPartial)
+        let predictLink = predicted.map { intent in
+            if case .post = intent { return false }
+            return Self.browserAppNames.contains(frontName.lowercased()) && state.isLiveMode &&
+                !state.backgroundModeEnabled && !InputInjector.shared.isSecureInputActive() &&
+                !PrivacyAppPolicy.isPrivacyBlocked(appName:frontName, bundleID:frontApp?.bundleIdentifier ?? "", userExcludedApps:excludedApps)
+        } ?? false
+        let sequence = ScreenVisionEngine.shared.currentVisibleSequence()
+        let axCap = predictLink ? 240 : (wantsVision ? 64 : 90)
         let isMultiMonitor = NSScreen.screens.count > 1
         let isBrowserFront = Self.browserAppNames.contains(frontName.lowercased())
         let shotMaxWidth = trimmedPartial.isEmpty
@@ -2208,7 +2412,7 @@ public final class JarvisOrchestrator {
             if Task.isCancelled { return nil }
 
             async let desktopTask: DesktopContextSnapshot = {
-                if let ready { return ready }
+                if let ready, !predictLink { return ready }
                 return await Self.captureAXOffMain(maxElements: axCap, excludedAppNames: excludedApps, privacyShieldEnabled: privacyEnabled)
             }()
             async let cdpTask = Self.fetchCDPIfEnabled(enableCDP, port: cdpPort, frontmostAppName: frontName, preferredWindowTitle: winHint?.title)
@@ -2231,8 +2435,18 @@ public final class JarvisOrchestrator {
             }()
 
             let desktop = await desktopTask
-            if !Task.isCancelled, Swooplet.accepts(trimmedPartial) {
-                SwoopletEngine.shared.prime(Swooplet.controls(desktop.elements, window: desktop.windowFrame))
+            if predictLink, let predicted, let sequence, !Task.isCancelled, desktop.pid == frontPID,
+               desktop.secureFieldRects.isEmpty, self.activeTask == nil,
+               sequence == ScreenVisionEngine.shared.currentVisibleSequence(),
+               let doc = AccessibilityEngine.shared.currentDocument(frontPID) {
+                let candidates = desktop.elements.filter {
+                    desktop.windowFrame.contains($0.center) && TargetIntent.eligible($0.role)
+                }.map { TargetIntent.Candidate(node:$0, url:AccessibilityEngine.shared.linkDestination($0, pid:frontPID)) }
+                if let hit = predicted.choose(candidates, window:desktop.windowFrame), hit.url != nil {
+                    self.warmLink = WarmLink(intent:predicted,page:desktop,
+                        stamp:VisiblePageStamp(pid:frontPID,sequence:sequence,privacy:privacyEnabled,excluded:excludedApps),
+                        time:ProcessInfo.processInfo.systemUptime,hit:hit,document:doc)
+                }
             }
             let cdpInfo = await cdpTask
             var frame = await frameTask
@@ -2296,6 +2510,7 @@ public final class JarvisOrchestrator {
     }
 
     public func cancelWarmPerception() {
+        warmLink = nil
         warmPerceptionTask?.cancel()
         warmPerceptionTask = nil
         warmPerceptionMeta = nil
@@ -2344,7 +2559,18 @@ public final class JarvisOrchestrator {
                                   queued: (text: String, wav: Data?)? = nil) {
         var trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        if fromOpenSession, !untrustedOrigin, let previous = lastRequest,
+        let independentRequest = LiveBrowserRequest.xSearch(trimmed) != nil ||
+            (AppState.shared.isLiveMode && StageTimingRecorder.shared.activeIsLive && LiveMedia.parse(trimmed) != nil)
+        if !untrustedOrigin, let verdict = LiveFeedback.classify(trimmed) {
+            StageTimingRecorder.shared.noteFeedback(verdict.rawValue)
+            AppState.shared.appendLog("User feedback on the previous action: \(verdict.rawValue)")
+        }
+        if TargetIntent.wantsExistingPost(trimmed) { StageTimingRecorder.shared.noteIntent("post") }
+        if !independentRequest, fromOpenSession, !untrustedOrigin, let previous = lastRequest,
+           previous.frontPID == NSWorkspace.shared.frontmostApplication?.processIdentifier,
+           let repair = LiveGuard.correction(trimmed, previous: previous.text, age: CFAbsoluteTimeGetCurrent() - previous.at) {
+            trimmed = repair
+        } else if !independentRequest, fromOpenSession, !untrustedOrigin, let previous = lastRequest,
            let whole = FollowUp.join(previous.text, trimmed, after: CFAbsoluteTimeGetCurrent() - previous.at) {
             AppState.shared.appendLog("Joined with the sentence before: \(whole)")
             trimmed = whole
@@ -2377,7 +2603,6 @@ public final class JarvisOrchestrator {
         if !untrustedOrigin {
             NotchCommandBarController.shared.recordCommandHistory(trimmed)
         }
-        AppState.shared.hideUndoChip()
         AppState.shared.stopOfflineDemoTour()
 
         // Stop any in-flight live scroll before consuming warm/speculative perception so Turn 1 never sees a mid-scroll frame!
@@ -2419,6 +2644,7 @@ public final class JarvisOrchestrator {
         WakeAndSTTManager.shared.cancelPendingCaptureForExternalCommand()
         DarianTTSPlayer.shared.stop()
         steeringQueue.removeAll()
+        if fromOpenSession, TargetIntent.parse(trimmed) != nil { AppState.shared.dismissReply() }
         if !fromOpenSession {
             AppState.shared.dismissReply()
             // Show "Thinking" orb INSTANTLY (0ms) on explicit wake-word / Notch Bar / Settings commands!
@@ -2441,6 +2667,12 @@ public final class JarvisOrchestrator {
             allowedWebHosts.formUnion(Self.extractHosts(from: trimmed))
         }
 
+        liveGuard = LiveGuard(strict: AppState.shared.isLiveMode && StageTimingRecorder.shared.activeIsLive,
+                              command: untrustedOrigin ? nil : trimmed)
+        lastPointerUnconfirmed = false
+        lastRejectedTarget = nil
+        socialRequest = untrustedOrigin ? "" : trimmed
+        activeUserCommand = socialRequest
         let request = trimmed
         let previousRequest = lastRequest
         if !untrustedOrigin {
@@ -2455,6 +2687,7 @@ public final class JarvisOrchestrator {
                 if self.activeTaskID == taskID {
                     self.activeTask = nil
                     self.activeStreamRunner = nil
+                    if StageTimingRecorder.shared.activeIsSteering { StageTimingRecorder.shared.finishTurn() }
                     if Task.isCancelled { self.queuedCommands.removeAll() }
                     if !self.queuedCommands.isEmpty {
                         self.runNextQueued()
@@ -2502,6 +2735,10 @@ public final class JarvisOrchestrator {
     ///   while the current job keeps running uninterrupted.
     /// - Immediately wakes any active `wait_ms` pause and flashes a crisp `"Noted: …"` status confirmation.
     public func injectSteeringNote(_ note: String, fromOpenSession: Bool = false) {
+        if activeTask != nil && TargetIntent.interrupt(note) {
+            emergencyStop(reason: "Voice interruption.")
+            return
+        }
         let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
@@ -2519,6 +2756,35 @@ public final class JarvisOrchestrator {
             return
         }
 
+        if !AppState.shared.drawings.isEmpty, AppState.shared.pendingConfirmation == nil, ScreenMarks.clearRequested(trimmed) {
+            AppState.shared.clearDrawings()
+            AppState.shared.appendLog("Cleared screen marks")
+            return
+        }
+        if fromOpenSession, AppState.shared.isLiveMode, userPause == nil, AppState.shared.pendingConfirmation == nil,
+           LiveMedia.parse(trimmed) != nil {
+            AppState.shared.dismissReply()
+            handleUserCommand(trimmed, fromOpenSession:true)
+            return
+        }
+        // Nothing has been done yet and the person simply went on: that was one sentence. Start again with all of it.
+        if fromOpenSession, AppState.shared.isLiveMode, userPause == nil, AppState.shared.pendingConfirmation == nil,
+           actedTaskID != activeTaskID, let running = lastRequest,
+           let whole = FollowUp.resumed(running.text, trimmed, after: CFAbsoluteTimeGetCurrent() - running.at) {
+            _ = WakeAndSTTManager.shared.consumeLatestCommandWAV()
+            AppState.shared.appendLog("Joined with the sentence before: \(whole)")
+            handleUserCommand(whole, fromOpenSession: true)
+            return
+        }
+        if AppState.shared.pendingConfirmation == nil,
+           LiveBrowserRequest.xSearch(trimmed) != nil ||
+           TargetIntent.parse(trimmed) != nil ||
+           FaceCircles.requested(trimmed) || LiveSpeech.request(trimmed).hasSuffix(" i said") ||
+           LiveSpeech.hasNegation(trimmed) && LiveSpeech.words(trimmed).contains("follow") {
+            AppState.shared.dismissReply()
+            handleUserCommand(trimmed, fromOpenSession: fromOpenSession)
+            return
+        }
         if AppState.shared.pendingConfirmation == nil, FollowUp.replacesJob(trimmed) {
             AppState.shared.appendLog("Stopped the running job for: \(trimmed)")
             handleUserCommand(trimmed, fromOpenSession: fromOpenSession)
@@ -2540,6 +2806,12 @@ public final class JarvisOrchestrator {
             return
         }
 
+        if fromOpenSession, userPause == nil, AppState.shared.pendingConfirmation == nil,
+           AppState.shared.isLiveMode, FollowUp.startsNewJob(trimmed),
+           !WakeAndSTTManager.looksLikeThirdPersonOrHypothetical(trimmed) {
+            handleUserCommand(trimmed, fromOpenSession:true)
+            return
+        }
         if fromOpenSession, userPause == nil, queuedCommands.count < 3, FollowUp.startsNewJob(trimmed) {
             queuedCommands.append((trimmed, WakeAndSTTManager.shared.consumeLatestCommandWAV()))
             AppState.shared.appendLog("After this job: \(trimmed)")
@@ -2595,6 +2867,7 @@ public final class JarvisOrchestrator {
     }
 
     private func enqueueSteeringNoteNow(_ trimmed: String) {
+        liveGuard.permit?.invalidate()
         allowedWebHosts.formUnion(Self.extractHosts(from: trimmed))
         // Supersede a shorter partial prefix if the user continued the same steering sentence after a pause
         let newNorm = WakeAndSTTManager.normalizeForTimerComparison(trimmed)
@@ -2645,7 +2918,6 @@ public final class JarvisOrchestrator {
         SafetyGate.shared.clearSessionAllowlist()
         ActionJournal.shared.clear()
         AppState.shared.clearBackgroundPiP()
-        AppState.shared.hideUndoChip()
         AppState.shared.stopOfflineDemoTour()
         AppState.shared.clearLastReply()
         if !AppState.shared.isScreenRecording && (AppState.shared.screenRecordingCountdown ?? 0) == 0 {
@@ -2667,6 +2939,7 @@ public final class JarvisOrchestrator {
     }
 
     public func emergencyStop(reason: String = "Stopped.") {
+        StageTimingRecorder.shared.endInterrupted(.cancelled)
         WakeAndSTTManager.shared.cancelPendingCloudSTT()
         cancelSpeculativeDraft()
         cancelWarmPerception()
@@ -2740,6 +3013,7 @@ public final class JarvisOrchestrator {
     }
 
     private func cancelActiveWork() {
+        liveGuard.permit?.invalidate()
         clearPauseForCancellation()
         completionCheckTask?.cancel()
         completionCheckTask = nil
@@ -2803,7 +3077,7 @@ public final class JarvisOrchestrator {
             (state.hasCustomKey, .custom)
         ]
         for (exists, account) in presentAccounts where exists {
-            if let key = KeychainStore.load(account), !key.isEmpty {
+            if let key = KeychainStore.load(account, interactive:false), !key.isEmpty {
                 cleaned = cleaned.replacingOccurrences(of: key, with: "[REDACTED_KEY]")
             }
         }
@@ -2994,7 +3268,7 @@ public final class JarvisOrchestrator {
             return
         }
 
-        // ── A control named in full, or a Swooplet proposal when its mode allows it ──
+        // ── A control named in full, or a place everyone calls by the same name ──
         if !untrustedOrigin, let localReply = await runLocalAction(command, taskID: taskID) {
             cancelDraftIfUnused()
             warmPerceptionTask?.cancel()
@@ -3097,7 +3371,7 @@ public final class JarvisOrchestrator {
         }
 
         let defaultBrowser = SystemToolsEngine.preferredBrowserName()
-        let isMultiPartGoal = Self.looksLikeMultiStepGoal(command)
+        var isMultiPartGoal = liveGuard.pointerIntent?.isSingle != true && Self.looksLikeMultiStepGoal(command)
         let priorFrontApp = NSWorkspace.shared.frontmostApplication
         ActionJournal.shared.beginTask(
             command: command,
@@ -3208,23 +3482,7 @@ public final class JarvisOrchestrator {
         var lastClickGlobalPoint: CGPoint?
         var lastActionGlobalPoint: CGPoint? = nil
         var lastClickROIUnchanged = false
-        var triedDexter = false
-        var visualRetry: (target: String, pid: pid_t)?
-        let initialTarget = DexterLocator.explicitTarget(command)
-        if !untrustedOrigin, !state.backgroundModeEnabled, DexterLocator.installed {
-            if let unresolvedControl, unresolvedControl.task == taskID,
-               let label = DexterLocator.label(unresolvedControl.label) {
-                visualRetry = (label, unresolvedControl.pid)
-            } else if let initialTarget, NamedClick.label(command) != nil,
-                      let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier {
-                // The unique local label lookup above already had its chance.
-                visualRetry = (initialTarget, pid)
-            }
-            if visualRetry != nil {
-                forceScreenshot = true
-                if !VoicePowerPolicy.current.isConstrained { DexterLocator.worker.warm() }
-            }
-        }
+        if !untrustedOrigin, unresolvedControl?.task == taskID { forceScreenshot = true }
         unresolvedControl = nil
         var roiUnchangedDoneRetries = 0
         var lastSingleClickPoint: (op: String, pt: CGPoint)? = nil
@@ -3247,7 +3505,18 @@ public final class JarvisOrchestrator {
         var wasStuckTurn: Bool = false
         var turn = 0
         // The step budget grows while the model keeps reporting new progress, up to a hard cap.
+        var progressStarted = ProcessInfo.processInfo.systemUptime
+        var haltedForProgress = false
+        // Read once at the start so a stop for lack of proof can still say whether the page moved.
+        let startBrowser: (pid: pid_t, document: String)? = {
+            guard let app = NSWorkspace.shared.frontmostApplication, !state.backgroundModeEnabled,
+                  Self.browserAppNames.contains(app.localizedName?.lowercased() ?? ""),
+                  let document = AccessibilityEngine.shared.currentDocument(app.processIdentifier) else { return nil }
+            return (app.processIdentifier, document)
+        }()
         var maxTurns = TurnBudgetPolicy.baseTurns
+        var retries = LiveRetryBudget()
+        var lastAttached: (pid: pid_t, title: String, frame: CapturedFrame, base64: String)?
         var progressNotes: [String] = []
         var lastUnsentSay: String? = nil
         /// True once any step of this task has run.
@@ -3277,6 +3546,16 @@ public final class JarvisOrchestrator {
                 WakeAndSTTManager.shared.resetTranscriptBufferForIdle()
                 return
             }
+            // A click that just worked outranks counters read before it, such as an unchanged screen.
+            if liveGuard.stopped {
+                haltedForProgress = true
+                maxTurns = turn
+                lastUnsentSay = nil
+                StageTimingRecorder.shared.outcome(.noProgress)
+                state.dismissReply()
+                state.appendLog("Stopped before another unchanged planning round")
+                break
+            }
             turn += 1
             axIDsRenumberedMidBatch = false
             let pauseEventsAtTurnStart = pauseEventCount
@@ -3291,10 +3570,18 @@ public final class JarvisOrchestrator {
             let pendingSteer = steeringQueue
             if !pendingSteer.isEmpty {
                 steeringQueue.removeAll()
+                liveGuard.newInstruction()
+                if liveGuard.pointerIntent != nil {
+                    let correction = pendingSteer.joined(separator: " ")
+                    liveGuard.steer(correction)
+                    isMultiPartGoal = liveGuard.pointerIntent?.isSingle != true && Self.looksLikeMultiStepGoal(correction)
+                }
+                retries = LiveRetryBudget()
+                progressStarted = ProcessInfo.processInfo.systemUptime
+                lastPointerUnconfirmed = false
+                lastAttached = nil
                 closeShortcut = nil
                 missedPointer = nil
-                visualRetry = nil
-                triedDexter = true
                 activeUserCommand += "\n" + pendingSteer.joined(separator: "\n")
             }
 
@@ -3329,6 +3616,7 @@ public final class JarvisOrchestrator {
             var didStreamSay = false
             var preActionHash = ScreenVisionEngine.shared.currentRingHash()
 
+            let timedTurn = StageTimingRecorder.shared.activeTurnID
             var promotedDraftOutcome: SpeculativeDraftOutcome? = nil
             if turn == 1, preOpenedNote == nil, !gemini.acted, let draft = matchingDraft {
                 if draft.coordinateSpace != route.coordinateSpace
@@ -3615,6 +3903,8 @@ public final class JarvisOrchestrator {
                     return p
                 }()
                 do {
+                    let requestSpan = StageTimingRecorder.shared.start(.planner)
+                    defer { StageTimingRecorder.shared.end(requestSpan) }
                     llmResult = try await route.client.executePlanStreaming(
                         payload,
                         onActionReady: { step in
@@ -3691,7 +3981,9 @@ public final class JarvisOrchestrator {
                 let isBrowserFront = Self.browserAppNames.contains(frontName.lowercased())
                 let isMultiMonitor = NSScreen.screens.count > 1
                 let explicitZoom = pendingZoomRequest
+                let menuCloseUp = zoomIsMenu && explicitZoom != nil
                 pendingZoomRequest = nil
+                zoomIsMenu = false
                 let explicitHistorySecs = (turn == 1) ? nil : pendingScreenHistorySeconds
                 pendingScreenHistorySeconds = nil
                 let autoHistoryTurn1 = (turn == 1)
@@ -3728,7 +4020,7 @@ public final class JarvisOrchestrator {
                     return nil
                 }()
                 let retinaSize: CGSize? = explicitZoom?.size
-                let shotMaxWidth = Self.recommendedScreenshotMaxWidth(
+                let shotMaxWidth = menuCloseUp ? 640 : Self.recommendedScreenshotMaxWidth(
                     command: command,
                     frontmostAppName: frontName,
                     isRetryOrRecovery: unchangedScreenStreak >= 1 || lastClickROIUnchanged || needsRepetitionRecovery || isObserveStallRecovery,
@@ -3737,7 +4029,6 @@ public final class JarvisOrchestrator {
                 )
                 let shotJPEGQuality = ScreenshotPolicy.standardJPEGQuality
                 let baselineHash = previousFullHash != 0 ? previousFullHash : previousScreenHash
-                if visualRetry != nil { forceScreenshot = true }
                 let skipDuplicateImage = (turn >= 2)
                     && lastTurnEligibleForUnchangedSkip
                     && !forceScreenshot
@@ -4012,6 +4303,15 @@ public final class JarvisOrchestrator {
                 }
                 frame = filmstrip == nil ? captured : nil
                 state.lastRedactionCount = filmstrip?.redactedCount ?? frame?.redactedCount ?? 0
+                // Exact JPEG equality only. The model must still have the same image in history.
+                let identicalFrame: Bool
+                if !skipDuplicateImage, filmstrip == nil, let frame, let prior = lastAttached,
+                   pendingSteer.isEmpty, explicitZoom == nil,
+                   sessionMessages.count < 23, prior.pid == desktop.pid, desktop.pid > 0, prior.title == desktop.windowTitle,
+                   FrameReuse.identical(frame, prior.frame),
+                   sessionMessages.last(where: { $0.hasImage })?.imageBase64 == prior.base64 {
+                    identicalFrame = true
+                } else { identicalFrame = false }
                 // One line per attached screenshot: size, timings and token estimate, for comparing settings.
                 if let filmstrip {
                     let kb = max(1, (filmstrip.jpegData.count + 512) / 1024)
@@ -4023,7 +4323,7 @@ public final class JarvisOrchestrator {
                         bytes: shot.jpegData.count,
                         captureMs: shot.captureMs,
                         encodeMs: ScreenVisionEngine.consumeLastEncodeMs(),
-                        reused: skipDuplicateImage
+                        reused: skipDuplicateImage || identicalFrame
                     ))
                 }
 
@@ -4128,46 +4428,9 @@ public final class JarvisOrchestrator {
                 let modelID = route.modelID(for: tier)
                 let memorySnippet = (turn == 1) ? JarvisMemoryStore.shared.loadPromptSnippet() : nil
 
-                // Provide a visual hint on the same image the planner receives.
-                // A proposal never bypasses confirmation or injects a click.
-                let retry = visualRetry
-                visualRetry = nil
-                if !triedDexter, !untrustedOrigin, !state.backgroundModeEnabled, !skipDuplicateImage,
-                   filmstrip == nil, let image = frame, !image.jpegData.isEmpty,
-                   let target = retry?.target ?? (turn == 1 && desktop.isVisuallyOpaque ? initialTarget : nil),
-                   retry == nil || retry?.pid == frontPID, frontPID > 0, desktop.pid == frontPID,
-                   !InputInjector.shared.isSecureInputActive(), desktop.secureFieldRects.isEmpty,
-                   !PrivacyAppPolicy.isPrivacyBlocked(appName: frontName, bundleID: frontApp?.bundleIdentifier ?? "",
-                       userExcludedApps: state.excludedAppNameSet()),
-                   pendingSteer.isEmpty, steeringQueue.isEmpty, !isPausedByUser, DexterLocator.installed {
-                    triedDexter = true
-                    state.liveStatusText = "Finding control"
-                    let before = ScreenVisionEngine.shared.currentRingHash()
-                    let started = CFAbsoluteTimeGetCurrent()
-                    let point = await DexterLocator.worker.locate(target, jpeg: image.jpegData)
-                    guard isTaskStillCurrent(taskID), !Task.isCancelled else { return }
-                    let elapsed = Int(1000 * (CFAbsoluteTimeGetCurrent() - started))
-                    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == frontPID,
-                          state.enablePrivacyShield == privacyEnabled,
-                          (!privacyEnabled || excludedApps == state.excludedAppNameSet()),
-                          !InputInjector.shared.isSecureInputActive(), !state.backgroundModeEnabled,
-                          before == ScreenVisionEngine.shared.currentRingHash(), steeringQueue.isEmpty, !isPausedByUser else {
-                        state.appendLog("Dexter discarded a stale frame")
-                        // Recapture as the same turn so the first prompt still includes the command.
-                        turn -= 1
-                        forceScreenshot = true
-                        continue
-                    }
-                    if let point, let hint = DexterLocator.hint(point, frame: image, space: route.coordinateSpace) {
-                        extraUntrusted.append(hint)
-                        state.appendLog("Dexter suggested a position in \(elapsed) ms")
-                    } else {
-                        state.appendLog("Dexter found no reliable point in \(elapsed) ms")
-                    }
-                }
-
+                if skipDuplicateImage || identicalFrame { StageTimingRecorder.shared.omittedFrame() }
                 // Encode once for the main model.
-                let attachedJPEGData: Data? = filmstrip?.jpegData ?? (skipDuplicateImage ? nil : frame?.jpegData)
+                let attachedJPEGData: Data? = filmstrip?.jpegData ?? (skipDuplicateImage || identicalFrame ? nil : frame?.jpegData)
                 let encodedB64: String? = await Self.encodeBase64OffMain(attachedJPEGData)
                 guard isTaskStillCurrent(taskID) else { return }
 
@@ -4180,7 +4443,7 @@ public final class JarvisOrchestrator {
                     cdpSummary: cdpInfo,
                     frame: frame,
                     frameAttached: filmstrip == nil && encodedB64 != nil,
-                    screenUnchangedNote: skipDuplicateImage,
+                    screenUnchangedNote: skipDuplicateImage || identicalFrame,
                     cursorGlobal: cursorPt,
                     previousResults: lastStepResults,
                     liveSteering: pendingSteer,
@@ -4197,6 +4460,8 @@ public final class JarvisOrchestrator {
                 )
 
                 pendingToolCallNudge = false
+                if filmstrip != nil { lastAttached = nil }
+                else if let frame, let encodedB64 { lastAttached = (desktop.pid, desktop.windowTitle, frame, encodedB64) }
                 let attachedSize: CGSize? = filmstrip?.encodedSize ?? frame?.encodedSize
                 sessionMessages.append(ConversationMessage(
                     role: .user,
@@ -4278,6 +4543,8 @@ public final class JarvisOrchestrator {
                 let actionGate = OpenMicActionGate(open: allowMidStreamExec)
                 let capturedHasDecisionTriage = hasDecisionTriage
                 do {
+                    let requestSpan = StageTimingRecorder.shared.start(.planner)
+                    defer { StageTimingRecorder.shared.end(requestSpan) }
                     llmResult = try await route.client.executePlanStreaming(
                         payload,
                         onActionReady: { step in
@@ -4377,6 +4644,7 @@ public final class JarvisOrchestrator {
 
             guard isTaskStillCurrent(taskID) else { return }
             state.lastLatencyMs = llmResult.latencyMs
+            StageTimingRecorder.shared.record(llmResult.call, draft: promotedDraftOutcome != nil, turnID: timedTurn)
             lastLLMCallAt = Date()
             if let usage = llmResult.usage {
                 state.recordUsage(
@@ -4491,7 +4759,16 @@ public final class JarvisOrchestrator {
             ))
 
             // Escalation handoffs ONLY when no actions were planned (never drop planned open-session Turn-1 actions!)
-            if plan.need_screenshot && !plan.ignore && frame == nil && plan.actions.isEmpty && streamExecutedCount == 0 {
+            let asksForFrame = plan.need_screenshot && !plan.ignore && plan.actions.isEmpty && streamExecutedCount == 0
+            if retries.cannotCapture(requested: asksForFrame, received: frame != nil),
+               steeringQueue.isEmpty, !isPausedByUser {
+                if didStreamSay { state.dismissReply() }
+                state.appendLog("Screen unavailable after forced capture")
+                maxTurns = turn
+                lastUnsentSay = nil
+                break
+            }
+            if asksForFrame && frame == nil {
                 if didStreamSay { state.dismissReply() }
                 forceScreenshot = true
                 lastStepResults = ["Capturing requested screenshot..."]
@@ -4580,7 +4857,8 @@ public final class JarvisOrchestrator {
                 combinedResults.append(contentsOf: BatchExecutionPolicy.notExecutedLines(for: remainingActions))
             } else if plan.actions.prefix(streamExecutedCount).contains(where: {
                 BrowserResearch.needsObservation($0.op, background: state.backgroundModeEnabled, request: activeUserCommand)
-            }) {
+            }) || (streamExecutedCount > 0 && BrowserResearch.waitsForMenu(plan.actions[streamExecutedCount - 1].op,
+                                                                           next: remainingActions.first?.op, live: state.isLiveMode)) {
                 if !remainingActions.isEmpty {
                     combinedResults.append("Remaining steps deferred. Inspect the newly visible page or menu before acting.")
                 }
@@ -4655,22 +4933,6 @@ public final class JarvisOrchestrator {
                 if !anyActionFailed { missedPointer = nil }
                 lastClickROIUnchanged = false
             }
-            // Only a single failed pointer operation is eligible. Never retry
-            // a refusal, interrupted batch or declined confirmation locally.
-            if !triedDexter, !untrustedOrigin, !state.backgroundModeEnabled, !hitSecureInputBlocker,
-               plan.actions.count == 1, let action = plan.actions.first,
-               ["click", "press", "ax_press", "ocr_click"].contains(action.op),
-               roiUnchangedAny || (anyActionFailed && combinedResults.contains(where: {
-                   $0.localizedCaseInsensitiveContains("not found") || $0.localizedCaseInsensitiveContains("no match")
-                       || $0.localizedCaseInsensitiveContains("did not find")
-                       || $0.localizedCaseInsensitiveContains("no element or on-screen text matches")
-               })),
-               let target = DexterLocator.label(action.label ?? action.target ?? initialTarget ?? command),
-               desktop.pid > 0, desktop.pid == NSWorkspace.shared.frontmostApplication?.processIdentifier,
-               DexterLocator.installed {
-                visualRetry = (target, desktop.pid)
-                DexterLocator.worker.warm()
-            }
             lastStepResults = combinedResults
 
             if hitSecureInputBlocker {
@@ -4702,13 +4964,17 @@ public final class JarvisOrchestrator {
             // Typing, keys, hotkeys, scrolling, or navigation are NOT missed clicks — reset coarse-dHash click streak
             // so typing short text in a narrow chat box never falsely tells the model "screen pixels did not change"!
             let nonClickStateMutatingOps: Set<String> = [
-                "type_text", "ax_set_value", "replace_selection", "key", "hotkey", "open_app", "open_url", "scroll"
+                "type_text", "ax_set_value", "replace_selection", "key", "hotkey", "open_app", "open_url", "scroll", "drag", "stroke", "close_tabs"
             ]
             if plan.actions.contains(where: { nonClickStateMutatingOps.contains($0.op) }) {
                 lastClickGlobalPoint = nil
                 lastClickROIUnchanged = false
                 roiUnchangedDoneRetries = 0
                 unchangedScreenStreak = 0
+                if !anyActionFailed, Self.actionSignature(for: plan.actions) != lastActionSignature {
+                    liveGuard.stepWorked(typed: plan.actions.contains { ["type_text", "ax_set_value", "replace_selection"].contains($0.op) })
+                    lastPointerUnconfirmed = false
+                }
             }
 
             // A plan with nothing to run and no request for a fresh look is finished, not stuck. Turns that only
@@ -4767,7 +5033,7 @@ public final class JarvisOrchestrator {
                 }()
                 if sig == lastActionSignature || matchesPreviousByProximity {
                     repeatActionStreak += 1
-                    if repeatActionStreak >= 3 {
+                    if repeatActionStreak >= ((anyActionFailed || roiUnchangedAny) ? 2 : 3) {
                         needsRepetitionRecovery = true
                         isObserveStallRecovery = false
                         repeatActionStreak = 0
@@ -4803,7 +5069,10 @@ public final class JarvisOrchestrator {
             //   after ANY failed action (regardless of `plan.say`), after `hover`, or after multi-step navigation!
             let reusedExistingTab = combinedResults.contains { $0.contains("Focused existing ") }
             let inspectMenu = plan.actions.contains { BrowserResearch.needsMenu($0.op, request: activeUserCommand) }
-            let mustObserveNext = ((inspectMenu || visualRetry != nil) && turn < maxTurns) || Self.shouldForceObserveNext(
+                || zip(plan.actions, plan.actions.dropFirst()).contains {
+                    BrowserResearch.waitsForMenu($0.op, next: $1.op, live: state.isLiveMode)
+                }
+            let mustObserveNext = (inspectMenu && turn < maxTurns) || Self.shouldForceObserveNext(
                 actions: plan.actions,
                 ranHover: ranHover,
                 ranNavigationOrSearch: ranNavigationOrSearch,
@@ -4831,7 +5100,22 @@ public final class JarvisOrchestrator {
                 continue
             }
 
-            if (plan.done || finishWithoutDone) && !mustObserveNext {
+            let missed = roiUnchangedAny && plan.actions.count == 1
+                && ["click", "double_click", "ocr_click"].contains(plan.actions.first?.op ?? "")
+            let noProgress = liveGuard.endRound(signature:sig, failed:anyActionFailed || missed,
+                observing:isObserveOnlyTurn && !plan.done && !idlePlan, unchanged:unchangedScreenStreak,
+                elapsed:ProcessInfo.processInfo.systemUptime - progressStarted, simple:!isMultiPartGoal)
+            if noProgress {
+                haltedForProgress = true
+                StageTimingRecorder.shared.outcome(.noProgress)
+                state.dismissReply()
+                // Take the existing continue/stop path, never report a failed final action as success.
+                state.appendLog("Stopped without progress after \(turn) planning rounds")
+                maxTurns = turn
+                lastUnsentSay = nil
+                break
+            }
+            if (plan.done || finishWithoutDone) && !mustObserveNext && !anyActionFailed {
                 let totalMs = elapsedMs(since: start, clock: clock)
                 state.lastLatencyMs = totalMs
                 if !state.isScreenRecording && (state.screenRecordingCountdown ?? 0) == 0 {
@@ -4844,19 +5128,19 @@ public final class JarvisOrchestrator {
                 if !quietFinish {
                     SoundCuePlayer.shared.play(.done)
                 }
-                if let undoSummary = ActionJournal.shared.finishTask() {
-                    state.showUndoChip(summary: undoSummary, durationSeconds: 4.0)
-                }
+                _ = ActionJournal.shared.finishTask()
                 let drewThisTurn = !(plan.annotate?.isEmpty ?? true)
                     || plan.actions.contains { $0.op == "annotate" || $0.op == "draw" }
                 // A task ended for stalling always says so; an idle plan only speaks if the model had something to say.
                 let planSay = plan.say?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let sayForFinish = Self.finishedReply(
+                let uncertainClick = lastPointerUnconfirmed && !isMultiPartGoal &&
+                    (liveGuard.pointerIntent?.isSingle == true || NamedClick.label(activeUserCommand) != nil) && !taskRanInfoTool
+                let sayForFinish = uncertainClick ? "Click sent. I couldn't verify the result." : Self.finishedReply(
                     answer: planSay, request: activeUserCommand, stalled: stalledOut,
                     pending: lastUnsentSay, gatheredInfo: taskRanInfoTool, drew: drewThisTurn)
                 if let say = sayForFinish,
                    !say.isEmpty,
-                   stalledOut
+                   stalledOut || uncertainClick
                     || shouldDisplayReply(
                         say,
                         actionsRan: !plan.actions.isEmpty,
@@ -5006,7 +5290,16 @@ public final class JarvisOrchestrator {
             if !Task.isCancelled && turn >= maxTurns {
                 SoundCuePlayer.shared.play(.done)
                 // Ask instead of just stopping: the user decides whether a long task keeps going.
-                let fallback = TurnBudgetPolicy.limitReply(
+                var stopReply = "I stopped because the last steps made no verifiable progress."
+                if haltedForProgress, let startBrowser,
+                   NSWorkspace.shared.frontmostApplication?.processIdentifier == startBrowser.pid,
+                   let now = AccessibilityEngine.shared.currentDocument(startBrowser.pid),
+                   let reply = NoProgressRecheck.reply(start: startBrowser.document, now: now,
+                                                       wantsPost: TargetIntent.wantsExistingPost(command)) {
+                    state.appendLog("No-progress recheck: the page changed since the request")
+                    stopReply = reply
+                }
+                let fallback = haltedForProgress ? stopReply : TurnBudgetPolicy.limitReply(
                     turns: turn,
                     lastProgress: progressNotes.last(where: { !$0.isEmpty }),
                     pendingSay: lastUnsentSay
@@ -5450,8 +5743,11 @@ public final class JarvisOrchestrator {
             "undo all of that", "rewind that", "undo what you just did",
             "undo everything", "rewind last task", "undo that task"
         ]
+        if onlyTheModelCanUndo, rewindPhrases.contains(low) || ["undo", "undo that"].contains(low) {
+            state.appendLog("Undo: the last step was a click, so the model handles it")
+            return (nil, nil)
+        }
         if rewindPhrases.contains(low) {
-            state.hideUndoChip()
             let msg = await ActionJournal.shared.rewindLastTask(
                 allowAppleScript: state.enableShellAndAppleScript,
                 cdpPort: state.enableBrowserCDP ? state.cdpPort : nil
@@ -5583,7 +5879,7 @@ public final class JarvisOrchestrator {
             return ("", nil)
         case "close tab", "close this tab", "close that tab", "close the tab", "close current tab", "close the current tab":
             guard isBrowserFront, !untrustedOrigin, let taskID, isTaskStillCurrent(taskID),
-                  let close = closeShortcut else { return ("I couldn't verify the browser tab to close.", nil) }
+                  let close = closeShortcut else { return (nil, nil) }
             closeShortcut = nil
             guard close.send(keys: ["cmd", "w"], steering: !steeringQueue.isEmpty || isPausedByUser) else {
                 return ("Focus changed. I left the tab open.", nil)
@@ -6013,8 +6309,13 @@ public final class JarvisOrchestrator {
             let pt = node.center
             let action = ActionStep(op: navigation.secondary ? "right_click" : "click", id: node.id, label: node.title)
             let outbound = await outboundSafetyContext(for: action, frontPID: frontPID)
+            let quickHash = ScreenVisionEngine.shared.currentROIDHash(at:pt)
+            let quickLink = navigation.secondary ? nil : AccessibilityEngine.shared.linkDestination(node,pid:frontPID)
+            let quickBefore = quickLink == nil ? nil : AccessibilityEngine.shared.currentDocument(frontPID)
+            guard !LiveGuard.disallowed(node.title, command:socialRequest) else { return ("I left that social control alone.",nil) }
             let pressed: Bool = await withOverlayDodge(for: pt) {
                 guard let hit = await Self.hitTestElementDetailedOffMain(at: pt),
+                      !LiveGuard.disallowed(hit.title,command:self.socialRequest),
                       FastNavigation.liveMatch(node, title: hit.title, role: hit.role, owner: hit.pid, front: frontPID),
                       NSWorkspace.shared.frontmostApplication?.processIdentifier == frontPID,
                       self.isTaskStillCurrent(taskID), self.steeringQueue.isEmpty, !self.isPausedByUser,
@@ -6032,12 +6333,23 @@ public final class JarvisOrchestrator {
                 ScreenVisionEngine.shared.invalidateBufferedFrame()
                 guard let proof = AccessibilityEngine.shared.clickProof(at: pt), proof.pid == hit.pid,
                       proof.title == hit.title, proof.role == hit.role else { return false }
-                return InputInjector.shared.checkedClick(at: pt, rightButton: navigation.secondary, approved: proof)
+                guard let permit = self.liveGuard.permit else {
+                    return InputInjector.shared.checkedClick(at:pt, rightButton:navigation.secondary, approved:proof)
+                }
+                return await Task.detached(priority:.high) {
+                    InputInjector.shared.checkedClick(at:pt, rightButton:navigation.secondary, approved:proof, permit:permit)
+                }.value
             }
             if pressed {
                 StageTimingRecorder.shared.mark(.firstAction)
                 state.moveAgentCursor(to: pt, clicked: true)
                 if isBrowserFront { sessionWebTainted = true; preparePageAfterTask = !navigation.secondary }
+                let (confirmed, progressed) = await checkPointer(pid:frontPID,point:pt,hash:quickHash,link:quickLink,before:quickBefore,taskID:taskID)
+                guard isTaskStillCurrent(taskID), !Task.isCancelled else { return ("",nil) }
+                if liveGuard.pointerIntent != nil && !confirmed && !progressed {
+                    recordTier0SessionExchange(command:raw,summary:"Click sent, result unconfirmed")
+                    return ("Click sent. I couldn't verify the result.", nil)
+                }
                 recordTier0SessionExchange(command: raw, summary: "Used the visible \(node.title) control")
                 return ("", nil)
             }
@@ -6046,7 +6358,7 @@ public final class JarvisOrchestrator {
 
         // Tier-0 instant $0 site & app launch across all natural phrasings
         // ("open / open up / go to / go onto / pull up / bring up / switch to / launch / start / visit / head to / take me to ...") -> ~25 ms!
-        let politeTrimmed = Self.navigationRequest(cleanedRaw)
+        let politeTrimmed = LiveSpeech.portugueseLaunch(cleanedRaw) ?? Self.navigationRequest(cleanedRaw)
         let politeLow = politeTrimmed.lowercased()
         let openPrefixes = [
             "open up ", "open ", "go onto ", "go on ", "go to ", "head to ",
@@ -6262,6 +6574,7 @@ public final class JarvisOrchestrator {
                     privacyShieldEnabled: privacyOn
                 ) == nil {
                     func isResolvedTargetSafe(resolvedTitle: String, at pt: CGPoint?) async -> Bool {
+                        guard !LiveGuard.disallowed(resolvedTitle,command:socialRequest) else { return false }
                         if let pt, StatusPillController.shared.overlapsActiveConfirmation(pt) {
                             return false
                         }
@@ -6273,6 +6586,7 @@ public final class JarvisOrchestrator {
                         } else {
                             liveHit = nil
                         }
+                        guard !LiveGuard.disallowed(liveHit?.title ?? "",command:socialRequest) else { return false }
                         let safetyTarget = ResolvedSafetyTarget(
                             title: resolvedTitle.isEmpty ? (liveHit?.title ?? "") : resolvedTitle,
                             secondaryTitle: liveHit?.title ?? "",
@@ -6293,9 +6607,18 @@ public final class JarvisOrchestrator {
                         ) == nil
                     }
 
+                    func bgLinkDestination(at point: CGPoint) -> String? {
+                        guard !state.backgroundModeEnabled, isBrowserFront,
+                              let proof = AccessibilityEngine.shared.clickProof(at:point), proof.pid == frontPID else { return nil }
+                        return proof.destination
+                    }
+
                     func clickOCRHitSafely(_ hit: OCRHit) async -> Bool {
                         let pt = hit.center
                         guard !StatusPillController.shared.overlapsActiveConfirmation(pt) else { return false }
+                        let hash = ScreenVisionEngine.shared.currentROIDHash(at:pt)
+                        let url = bgLinkDestination(at:pt)
+                        let before = url == nil ? nil : AccessibilityEngine.shared.currentDocument(frontPID)
                         let didClick = await self.withOverlayDodge(for: pt) { () -> Bool in
                             let liveHit = await Self.hitTestElementDetailedOffMain(at: pt)
                             let safetyTarget = ResolvedSafetyTarget(
@@ -6337,6 +6660,7 @@ public final class JarvisOrchestrator {
                         }
                         if didClick {
                             state.moveAgentCursor(to: pt, clicked: true)
+                            _ = await self.checkPointer(pid:frontPID,point:pt,hash:hash,link:url,before:before,taskID:taskID)
                         }
                         return didClick
                     }
@@ -6369,16 +6693,20 @@ public final class JarvisOrchestrator {
                         guard await isResolvedTargetSafe(resolvedTitle: axMatch.title, at: axMatch.center) else {
                             return (nil, snap)
                         }
+                        let hash = ScreenVisionEngine.shared.currentROIDHash(at:axMatch.center)
+                        let link = bgLinkDestination(at:axMatch.center)
+                        let before = link == nil ? nil : AccessibilityEngine.shared.currentDocument(frontPID)
                         ScreenVisionEngine.shared.invalidateBufferedFrame()
                         let res = await Task.detached(priority: .high) {
                             AccessibilityEngine.shared.press(id: axMatch.id, backgroundOnly: bgOnly, privacyShieldEnabled: privacyOn, excludedAppNames: excludedApps)
                         }.value
                         if res.ok {
-                            if let pt = res.point {
-                                state.moveAgentCursor(to: pt, clicked: true)
-                            }
+                            if let pt = res.point { state.moveAgentCursor(to:pt,clicked:true) }
+                            _ = await checkPointer(pid:frontPID,point:res.point,hash:hash,link:link,before:before,taskID:taskID)
                             return ("", nil)
                         }
+                        StageTimingRecorder.shared.outcome(.rejected)
+                        liveGuard.attempt(pid:frontPID,point:axMatch.center,label:axMatch.title,failed:true)
                     }
 
                     // 2. Fast local OCR BEFORE decision-model round-trip (~10–30 ms vs ~150 ms)
@@ -6406,16 +6734,21 @@ public final class JarvisOrchestrator {
                             guard await isResolvedTargetSafe(resolvedTitle: chosenNode?.title ?? "", at: chosenNode?.center) else {
                                 return (nil, snap)
                             }
+                            let hash = chosenNode.flatMap { ScreenVisionEngine.shared.currentROIDHash(at:$0.center) }
+                            let link = chosenNode.flatMap { bgLinkDestination(at:$0.center) }
+                            let before = link == nil ? nil : AccessibilityEngine.shared.currentDocument(frontPID)
                             ScreenVisionEngine.shared.invalidateBufferedFrame()
                             let res = await Task.detached(priority: .high) {
                                 AccessibilityEngine.shared.press(id: chosenID, backgroundOnly: bgOnly, privacyShieldEnabled: privacyOn, excludedAppNames: excludedApps)
                             }.value
                             if res.ok {
-                                if let pt = res.point {
-                                    state.moveAgentCursor(to: pt, clicked: true)
-                                }
+                                if let pt = res.point { state.moveAgentCursor(to:pt,clicked:true) }
+                                _ = await checkPointer(pid:frontPID,point:res.point,hash:hash,link:link,before:before,taskID:taskID)
                                 return ("", nil)
                             }
+                            StageTimingRecorder.shared.outcome(.rejected)
+                            liveGuard.attempt(pid:frontPID,point:chosenNode?.center,label:chosenNode?.title ?? "",failed:true)
+                            if liveGuard.stopped { return ("I stopped after two failed attempts.",nil) }
                         }
                     }
 
@@ -6451,6 +6784,7 @@ public final class JarvisOrchestrator {
     }
 
     private enum OCRDodgeOutcome: Sendable {
+        case blocked(String)
         case clicked(detail: String, preROIHash: UInt64?, preFrontPID: pid_t)
         case risk(SafetyRisk, CGRect?, targetTitle: String)
     }
@@ -6533,6 +6867,10 @@ public final class JarvisOrchestrator {
         frame: CapturedFrame?,
         coordinateSpace: ModelCoordinateSpace = .pixels
     ) -> CGPoint? {
+        if action.op == "stroke" {
+            guard let first = Stroke.points(action.points)?.first else { return nil }
+            return frame?.toLogicalPoint(modelX: first.x, modelY: first.y, space: coordinateSpace) ?? first
+        }
         guard action.op == "click" || action.op == "double_click" || action.op == "right_click" || action.op == "hover" || action.op == "drag",
               let x = action.x, let y = action.y, x.isFinite, y.isFinite else {
             return nil
@@ -6578,6 +6916,10 @@ public final class JarvisOrchestrator {
         frame: CapturedFrame?,
         coordinateSpace: ModelCoordinateSpace = .pixels
     ) -> CGPoint? {
+        if action.op == "stroke" {
+            guard let last = Stroke.points(action.points)?.last else { return nil }
+            return frame?.toLogicalPoint(modelX: last.x, modelY: last.y, space: coordinateSpace) ?? last
+        }
         guard action.op == "drag",
               let ex = action.end_x, let ey = action.end_y, ex.isFinite, ey.isFinite else {
             return nil
@@ -6698,8 +7040,14 @@ public final class JarvisOrchestrator {
             var boostedHighFPS = false
             var didClearInlineDrawings = false
             var batchMaySwitchApp = false
+            var previousOp = ""
 
             for await rawAction in stream {
+                if BrowserResearch.waitsForMenu(previousOp, next: rawAction.op, live: state.isLiveMode) {
+                    haltedForPostStream = true
+                    break
+                }
+                previousOp = rawAction.op
                 guard !haltedForPostStream, !Task.isCancelled, orchestrator.isTaskStillCurrent(taskID) else {
                     break
                 }
@@ -7067,7 +7415,7 @@ public final class JarvisOrchestrator {
 
         private static func isHardwareInputOp(_ op: String) -> Bool {
             switch op {
-            case "click", "double_click", "right_click", "drag", "hover", "scroll", "type_text", "replace_selection", "hotkey", "key", "ocr_click", "press", "ax_press", "ax_set_value":
+            case "click", "double_click", "right_click", "drag", "stroke", "hover", "scroll", "type_text", "replace_selection", "hotkey", "key", "ocr_click", "press", "ax_press", "ax_set_value":
                 return true
             default:
                 return false
@@ -7136,7 +7484,7 @@ public final class JarvisOrchestrator {
 
     private nonisolated static func isScreenMutatingOp(_ op: String) -> Bool {
         switch op {
-        case "click", "double_click", "right_click", "ocr_click", "press", "drag", "hover", "scroll",
+        case "click", "double_click", "right_click", "ocr_click", "press", "drag", "stroke", "close_tabs", "hover", "scroll",
              "type_text", "replace_selection", "hotkey", "key",
              "ax_press", "ax_set_value", "ax_menu",
              "open_app", "open_url", "web_search", "fetch_url", "cdp_eval", "applescript", "shell":
@@ -7156,7 +7504,8 @@ public final class JarvisOrchestrator {
         initialLastActionWasClick: Bool = false,
         initialLastClickPrePID: pid_t = 0,
         initialLastClickPreWindowFrame: CGRect? = nil,
-        initialLastClickChangedNothing: Bool = false
+        initialLastClickChangedNothing: Bool = false,
+        pinnedPID: pid_t? = nil
     ) async -> (results: [String], didNavOrSearch: Bool, didHover: Bool, anyActionFailed: Bool, hitSecureInput: Bool, roiUnchanged: Bool, lastClickPoint: CGPoint?) {
         var log: [String] = []
         var didNavOrSearch = false
@@ -7208,6 +7557,10 @@ public final class JarvisOrchestrator {
 
         for (idx, rawAction) in actions.enumerated() {
             if !isTaskStillCurrent(taskID) { break }
+            if let pinnedPID, NSWorkspace.shared.frontmostApplication?.processIdentifier != pinnedPID {
+                stopBatch(afterIndex: idx)
+                break
+            }
             if !steeringQueue.isEmpty {
                 log.append("Paused remaining batch steps to apply live user steering")
                 break
@@ -7272,7 +7625,7 @@ public final class JarvisOrchestrator {
                 ? await Self.focusedWindowHintOffMain(for: stepPreFrontPID)?.frame
                 : nil
             let shouldVerifyROI = isClickForFocusGuard && !nextIsTypeText
-            let isHardwareInput = ["click", "double_click", "right_click", "drag", "hover", "scroll", "type_text", "replace_selection", "hotkey", "key", "ocr_click", "press", "ax_press", "ax_set_value"].contains(action.op)
+            let isHardwareInput = ["click", "double_click", "right_click", "drag", "stroke", "hover", "scroll", "type_text", "replace_selection", "hotkey", "key", "ocr_click", "press", "ax_press", "ax_set_value"].contains(action.op)
             let wasWebTainted = sessionWebTainted
             let shouldClearDrawings = (action.op == "annotate" || action.op == "draw") && !didClearInlineDrawings
 
@@ -7584,7 +7937,8 @@ public final class JarvisOrchestrator {
                 break
             }
 
-            if BrowserResearch.needsObservation(action.op, background: state.backgroundModeEnabled, request: activeUserCommand) {
+            if BrowserResearch.needsObservation(action.op, background: state.backgroundModeEnabled, request: activeUserCommand)
+                || BrowserResearch.waitsForMenu(action.op, next: idx + 1 < actions.count ? actions[idx + 1].op : nil, live: state.isLiveMode) {
                 if idx + 1 < actions.count { log.append("Remaining steps deferred. Inspect the newly visible page or menu before acting.") }
                 break
             }
@@ -7610,6 +7964,79 @@ public final class JarvisOrchestrator {
 
     /// Runs one step. Optional `expect` verification runs separately via `verifyExpectIfNeeded` outside
     /// `withOverlayDodge` and after `endAgentActing` so user mouse movement can pause cleanly without hiding overlays.
+    /// An observed repaint is not proof of a particular destination.
+    /// `progressed` means the screen reacted to a click that had no destination to check against.
+    private func checkPointer(pid: pid_t, point: CGPoint?, hash: UInt64?, screen: UInt64 = 0, link: String?,
+                              before: String?, focus: AccessibilityEngine.FocusedControl? = nil, taskID: UUID?) async -> (confirmed: Bool, progressed: Bool) {
+        let timing = StageTimingRecorder.shared
+        let destination = link.flatMap { URL(string:$0) }
+        let wantsPost = TargetIntent.wantsExistingPost(activeUserCommand)
+        var changed = false
+        for delay in (destination == nil ? [0,65,160,200] : [0,40,90,160,250]) {
+            if delay > 0 { try? await Task.sleep(for:.milliseconds(delay)) }
+            guard !Task.isCancelled, taskID == nil || taskID == activeTaskID else { return (false, false) }
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  !InputInjector.shared.isSecureInputActive() else { break }
+            let raw = before == nil ? nil : AccessibilityEngine.shared.currentDocument(pid)
+            if let destination, let raw, raw != before,
+               let actual = URL(string:raw), TargetIntent.arrived(expected:destination,actual:actual) {
+                // Arriving where the link pointed proves the click, not that it was the right link.
+                if wantsPost && !TargetIntent.isPostPage(actual) {
+                    liveGuard.result(confirmed:false,visibleChange:true)
+                    timing.outcome(.wrongKind)
+                    AppState.shared.appendLog("Arrived, but the page is not a single post")
+                    return (false, false)
+                }
+                liveGuard.result(confirmed:true,visibleChange:true)
+                timing.recordArrival()
+                timing.outcome(.destination)
+                return (true, true)
+            }
+            // The page navigated even though the target had no known link: progress, not proof.
+            if destination == nil, let raw, raw != before {
+                changed = true
+                if wantsPost, let actual = URL(string:raw), TargetIntent.isPostPage(actual) {
+                    liveGuard.result(confirmed:true,visibleChange:true)
+                    timing.recordArrival()
+                    timing.outcome(.destination)
+                    AppState.shared.appendLog("Verified a single post opened")
+                    return (true, true)
+                }
+                timing.outcome(.pageChanged)
+                break
+            }
+            if let hash, hash != 0, let point, let post = ScreenVisionEngine.shared.currentROIDHash(at:point),
+               post != 0, (hash ^ post).nonzeroBitCount >= 4 {
+                changed = true
+                if destination == nil { break }
+            }
+            // Picking a month or a day changes a few letters, but it moves the keyboard or the menu's value.
+            if destination == nil, !wantsPost, let focus,
+               let current = AccessibilityEngine.shared.focusedControl(for: pid), current != focus {
+                changed = true
+                AppState.shared.appendLog("Press changed the focused control: \(current.role)")
+                break
+            }
+            // A chat row opens a pane somewhere else on screen, so look past the clicked spot too.
+            let now = ScreenVisionEngine.shared.currentRingHash()
+            if destination == nil, screen != 0, now != 0, (screen ^ now).nonzeroBitCount >= 3 {
+                changed = true
+                break
+            }
+        }
+        let provable = destination != nil || wantsPost
+        // Selecting a tool or a spot on a canvas often changes too few pixels to notice.
+        if !changed, !provable, let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier == pid,
+           DrawingSurface.matches(app: app.localizedName ?? "", title: AccessibilityEngine.shared.focusedWindowHint(for: pid)?.title ?? "", document: before) {
+            changed = true
+        }
+        let progressed = changed && !provable
+        liveGuard.result(confirmed:false,visibleChange:changed,provable:provable)
+        if changed { timing.outcome(.visualChange) }
+        if !progressed { timing.outcome(.unconfirmed) }
+        return (false, progressed)
+    }
+
     private func executeSingle(
         _ a: ActionStep,
         frame: CapturedFrame?,
@@ -7626,6 +8053,14 @@ public final class JarvisOrchestrator {
         targetDescription: String? = nil,
         expectedTypingBundleID: String? = nil
     ) async -> SingleExecResult {
+        // Another step in the same batch may already have used the menu.
+        menuAnchor = zoomIsMenu && a.op == "press" ? pendingZoomRequest?.center : nil
+        if zoomIsMenu { pendingZoomRequest = nil; zoomIsMenu = false }
+        if let taskID, taskID == activeTaskID, liveGuard.stopped {
+            return SingleExecResult("Stopped without progress.", failed:true)
+        }
+        let metric = StageTimingRecorder.shared.start(.action)
+        defer { StageTimingRecorder.shared.end(metric) }
         if let keys = a.op == "hotkey" ? a.keys : (a.op == "key" ? a.key.map { [$0] } : nil),
            CloseShortcut.isClose(keys) {
             guard let taskID, isTaskStillCurrent(taskID), let close = closeShortcut else {
@@ -7637,7 +8072,89 @@ public final class JarvisOrchestrator {
             }
             return SingleExecResult("Closed once with Cmd+W. Verify the result before continuing.")
         }
-        return await executeSingleCore(
+        if Self.isScreenMutatingOp(a.op) || ["open_app", "open_url", "web_search", "fetch_url"].contains(a.op) { actedTaskID = taskID }
+        let pointer = ["click","double_click","right_click","ax_press","ocr_click","press"].contains(a.op)
+        let axNode = a.id.flatMap { AccessibilityEngine.shared.cachedNode(id: $0) }
+        let point = Self.pointerLogicalPoint(for: a, frame: frame, coordinateSpace: coordinateSpace) ?? axNode?.center
+        let label = a.label ?? axNode?.title ?? expectedPointer?.title ?? ""
+        let safe = TargetIntent.logLabel(label)
+        let pointerPID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+        // Marks describe what was on screen before this step.
+        if Self.isScreenMutatingOp(a.op), a.op != "hover", !AppState.shared.drawings.isEmpty { AppState.shared.clearEphemeralDrawings() }
+        if (pointer || a.op == "drag" || a.op == "stroke" || a.op == "ax_menu"), let intent = liveGuard.pointerIntent,
+           !AppState.shared.backgroundModeEnabled {
+            guard !Task.isCancelled, !isPausedByUser, steeringQueue.isEmpty,
+                  taskID.map({ isTaskStillCurrent($0) }) != false else {
+                return SingleExecResult("Blocked interrupted Live action.", failed:true)
+            }
+            guard intent.allows(op:a.op, alreadySent:liveGuard.sentSingle) else {
+                StageTimingRecorder.shared.outcome(liveGuard.sentSingle ? .repeatBlocked : .rejected)
+                liveGuard.stop()
+                return SingleExecResult("Blocked action outside the single requested control. Stop and clarify.", failed:true)
+            }
+        }
+        if pointer, AppState.shared.isLiveMode, StageTimingRecorder.shared.activeIsLive,
+           LiveMedia.requiresPlayerControl(activeUserCommand) {
+            // A volume/replay request is not authorization to follow a link or press the video surface.
+            // Only runMedia may dispatch a media press after pinning the player.
+            StageTimingRecorder.shared.outcome(.mediaBlocked)
+            liveGuard.stop()
+            return SingleExecResult("No verified player control. Ask for clarification.",failed:true)
+        }
+        if pointer && liveGuard.blockRepeat(pid:pointerPID, point:point) {
+            StageTimingRecorder.shared.outcome(.repeatBlocked)
+            AppState.shared.appendLog("Stopped before repeating an unverified pointer location")
+            return SingleExecResult("Previous click here was unverified. Stopped.", failed:true)
+        }
+        if pointer && [label, axNode?.title, expectedPointer?.title, expectedPointer?.secondaryTitle].compactMap({ $0 })
+            .contains(where: { LiveGuard.disallowed($0,command:socialRequest) }) {
+            StageTimingRecorder.shared.outcome(.socialBlocked)
+            AppState.shared.appendLog("Blocked unrequested social action")
+            liveGuard.attempt(pid:pointerPID,point:point,label:label,failed:true)
+            return SingleExecResult("Blocked social action without an explicit request.", failed:true)
+        }
+        let role = axNode?.role ?? expectedPointer?.role ?? "unknown"
+        if pointer {
+            let coords = point.map { String(format: "%.0f,%.0f", $0.x, $0.y) } ?? "unresolved"
+            AppState.shared.appendLog("Plan \(a.op) target=\(safe) role=\(role) xy=\(coords)")
+            let composeLink: String? = TargetIntent.wantsExistingPost(activeUserCommand)
+                ? axNode.flatMap { AccessibilityEngine.shared.linkDestination($0, pid: pointerPID) } : nil
+            if [label, expectedPointer?.title ?? "", expectedPointer?.secondaryTitle ?? ""].contains(where: {
+                TargetIntent.incompatible(activeUserCommand, label: $0)
+            }) || (composeLink.map { TargetIntent.incompatible(activeUserCommand, label: "", destination: $0) } ?? false) {
+                if let point { CursorOverlayState.shared.highlight(point, blocked: true) }
+                liveGuard.attempt(pid:pointerPID,point:point,label:label,failed:true)
+                StageTimingRecorder.shared.outcome(.rejected)
+                AppState.shared.appendLog("Rejected click: \(safe) writes a post, the request reads one")
+                return SingleExecResult("Rejected the control that writes a new post. Open an existing post by its text or timestamp.", failed: true)
+            }
+        }
+        if pointer, let point, let last = lastRejectedTarget, last.label == safe,
+           last.pid == NSWorkspace.shared.frontmostApplication?.processIdentifier,
+           last.hash != 0, last.hash == ScreenVisionEngine.shared.currentRingHash(),
+           ProcessInfo.processInfo.systemUptime - last.time < 15,
+           hypot(point.x - last.point.x, point.y - last.point.y) < 8 {
+            CursorOverlayState.shared.highlight(point, blocked: true)
+            liveGuard.attempt(pid:pointerPID,point:point,label:label,failed:true)
+            StageTimingRecorder.shared.outcome(.repeatBlocked)
+            AppState.shared.appendLog("Rejected repeat on unchanged screen")
+            return SingleExecResult("Repeated failed pointer target. Use a different control or stop.", failed: true)
+        }
+        let audit = pointer && taskID.flatMap { verifiedLinks[$0] } == nil
+        let screenBefore = ScreenVisionEngine.shared.currentRingHash()
+        let baseline = audit ? point.flatMap { ScreenVisionEngine.shared.currentROIDHash(at:$0) } : nil
+        let link: String? = {
+            guard audit, a.op != "right_click", !AppState.shared.backgroundModeEnabled,
+                  Self.browserAppNames.contains(NSWorkspace.shared.frontmostApplication?.localizedName?.lowercased() ?? "") else { return nil }
+            if let axNode, let url = AccessibilityEngine.shared.linkDestination(axNode,pid:pointerPID) { return url }
+            guard let point else { return nil }
+            return AccessibilityEngine.shared.clickProof(at:point)?.destination
+        }()
+        let inBrowser = audit && a.op != "right_click" && !AppState.shared.backgroundModeEnabled
+            && Self.browserAppNames.contains(NSWorkspace.shared.frontmostApplication?.localizedName?.lowercased() ?? "")
+        let before = inBrowser ? AccessibilityEngine.shared.currentDocument(pointerPID) : nil
+        let focusBefore = audit && a.op != "right_click" ? AccessibilityEngine.shared.focusedControl(for: pointerPID) : nil
+        var execution = await executeSingleCore(
             a,
             frame: frame,
             excludedApps: excludedApps,
@@ -7653,6 +8170,58 @@ public final class JarvisOrchestrator {
             targetDescription: targetDescription,
             expectedTypingBundleID: expectedTypingBundleID
         )
+        if pointer, taskID == nil || taskID == activeTaskID {
+            if execution.failed && execution.deferredRisk == nil {
+                StageTimingRecorder.shared.outcome(.rejected)
+                // Nothing was sent and the description was out of date: that is no evidence against the target.
+                if !TargetIntent.unsentAndStale(execution.detail) {
+                    liveGuard.attempt(pid:pointerPID,point:point,label:label,failed:true)
+                }
+                if let point, !TargetIntent.unsentAndStale(execution.detail),
+                   let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier {
+                    lastRejectedTarget = (pid, point, safe, ProcessInfo.processInfo.systemUptime,
+                                          ScreenVisionEngine.shared.currentRingHash())
+                }
+                if let point { CursorOverlayState.shared.highlight(point, blocked: true) }
+                AppState.shared.appendLog("Rejected \(a.op): \(TargetIntent.reason(execution.detail))")
+            } else if execution.deferredRisk != nil {
+                AppState.shared.appendLog("Pointer awaiting or blocked by safety decision")
+            } else {
+                if !execution.failed { liveGuard.pointerSent(); clickedAt = Date() }
+                if audit, !execution.failed {
+                    let (confirmed, progressed) = await checkPointer(pid:pointerPID,point:execution.clickedPoint ?? point,
+                        hash:baseline,screen:screenBefore,link:link,before:before,focus:focusBefore,taskID:taskID)
+                    guard taskID == nil || taskID == activeTaskID else { return execution }
+                    lastPointerUnconfirmed = !confirmed && !progressed
+                    // Tells the model what the menu holds now, so it moves on instead of choosing again.
+                    if progressed, let now = AccessibilityEngine.shared.focusedControl(for: pointerPID), now != focusBefore, let choice = now.choice {
+                        execution.detail += ". " + PrivacyRedactor.redactText(choice)
+                    }
+                    // An unproven Send is never repeated, whatever the screen did.
+                    if !confirmed && !progressed { liveGuard.remember(pid:pointerPID, point:execution.clickedPoint ?? point) }
+                    if !confirmed, LiveGuard.isSend([label, axNode?.title, expectedPointer?.title, expectedPointer?.secondaryTitle]) {
+                        liveGuard.rememberSend(pid:pointerPID, point:execution.clickedPoint ?? point)
+                    }
+                    liveGuard.attempt(pid:pointerPID,point:execution.clickedPoint ?? point,label:label,
+                                      failed:!confirmed && !progressed && (link != nil || execution.roiUnchanged))
+                    if a.op == "right_click", progressed, AppState.shared.isLiveMode, !AppState.shared.backgroundModeEnabled,
+                       let center = execution.clickedPoint ?? point {
+                        // The choices open beside the pointer: a small, sharp picture beats the whole screen.
+                        pendingZoomRequest = (center, CGSize(width: 560, height: 560))
+                        zoomIsMenu = true
+                        execution.detail += ". The next image is a close-up around this point, not the whole screen. Use coordinates in that image"
+                    }
+                    if confirmed {
+                        AppState.shared.appendLog("Verified pointer link destination")
+                        return SingleExecResult("Verified destination after " + execution.detail,
+                            clickedPoint:execution.clickedPoint, waitedForROI:true, expectConfirmed:true)
+                    }
+                }
+                let result = execution.roiUnchanged ? "unchanged" : (execution.waitedForROI ? "visual check" : "sent, unverified")
+                AppState.shared.appendLog("Pointer \(a.op): \(result)")
+            }
+        }
+        return execution
     }
 
     /// Checks a step's optional `expect` text locally outside overlay dodge and agent-acting windows.
@@ -7684,6 +8253,12 @@ public final class JarvisOrchestrator {
         )
         let shown = String(expected.prefix(60))
         if outcome.found {
+            if result.clickedPoint != nil && (taskID == nil || taskID == activeTaskID) {
+                StageTimingRecorder.shared.recordArrival()
+                StageTimingRecorder.shared.outcome(.expectedText)
+                lastPointerUnconfirmed = false
+                liveGuard.result(confirmed:true,visibleChange:true)
+            }
             return SingleExecResult(
                 "\(result.detail) | saw \"\(shown)\" after \(outcome.elapsedMs)ms",
                 clickedPoint: result.clickedPoint,
@@ -8237,12 +8812,25 @@ public final class JarvisOrchestrator {
                 }
             }
             let bgOnly = state.backgroundModeEnabled
+            let pin = taskID.flatMap { verifiedLinks[$0] }
+            guard taskID.map({ isTaskStillCurrent($0) }) != false, !Task.isCancelled else {
+                return SingleExecResult("Canceled.", failed: true)
+            }
+            let live = bgOnly ? nil : liveGuard.pointerIntent
+            if live != nil && (!steeringQueue.isEmpty || isPausedByUser) {
+                if let rearmedActingToken { InputInjector.shared.endAgentActing(token: rearmedActingToken) }
+                return SingleExecResult("Blocked interrupted Live press.", failed:true)
+            }
+            let permit = liveGuard.permit
             let r = await Task.detached(priority: .high) {
-                AccessibilityEngine.shared.press(id: id, backgroundOnly: bgOnly, privacyShieldEnabled: privacyOn, excludedAppNames: excludedApps)
+                AccessibilityEngine.shared.press(id: id, pin: pin, live: live, permit:permit, backgroundOnly: bgOnly, privacyShieldEnabled: privacyOn, excludedAppNames: excludedApps)
             }.value
             if let rearmedActingToken { InputInjector.shared.endAgentActing(token: rearmedActingToken) }
-            if let pt = r.point {
+            if !r.ok, live != nil, permit?.current == true,
+               !(live == .workflow && TargetIntent.unsentAndStale(r.detail)) { liveGuard.stop() }
+            if r.ok, let pt = r.point {
                 state.moveAgentCursor(to: pt, clicked: true)
+                if pin != nil { state.appendLog(r.detail.hasPrefix("Checked") ? "Link sent by checked coordinates" : "Link sent by AXPress") }
             }
             if r.ok && (Self.isSendButtonCandidate(cachedNode?.title) || Self.isSendButtonCandidate(expectedAXTitle)) {
                 pendingTypedText = nil
@@ -8342,6 +8930,26 @@ public final class JarvisOrchestrator {
                     await Self.hitTestElementDetailedOffMain(at: node.center)
                 }
                 let frontNow = NSWorkspace.shared.frontmostApplication
+                if let intent = liveGuard.pointerIntent, !state.backgroundModeEnabled {
+                    guard match.ties == 0, let hit = liveHit,
+                          intent.agrees(title:hit.title, role:hit.role, pid:hit.pid,
+                                        front:frontNow?.processIdentifier, nodes:AccessibilityEngine.shared.cachedNodes()) else {
+                        // A step inside a longer job may try again another way. Nothing was sent.
+                        if intent == .workflow {
+                            return SingleExecResult(match.ties > 0
+                                ? "Nothing was pressed: \(match.ties + 1) separate controls share that name. Click the right one by position, or add `near`. Reason: hit mismatch"
+                                : "Nothing was pressed: hit mismatch. Click its position.", failed:true)
+                        }
+                        StageTimingRecorder.shared.outcome(.rejected)
+                        liveGuard.stop()
+                        return SingleExecResult("Blocked ambiguous or mismatched Live press.",failed:true)
+                    }
+                }
+                guard !LiveGuard.disallowed(node.title,command:socialRequest),
+                      !LiveGuard.disallowed(liveHit?.title ?? "",command:socialRequest) else {
+                    StageTimingRecorder.shared.outcome(.socialBlocked)
+                    return SingleExecResult("Blocked unrequested social action",failed:true)
+                }
                 let nodeRect = CGRect(x: node.x, y: node.y, width: node.w, height: node.h)
                 let safetyTarget = ResolvedSafetyTarget(
                     title: node.title.isEmpty ? (liveHit?.title ?? "") : node.title,
@@ -8384,11 +8992,30 @@ public final class JarvisOrchestrator {
                 ScreenVisionEngine.shared.invalidateBufferedFrame()
                 let bgOnly = state.backgroundModeEnabled
                 let nodeID = node.id
-                let pressed = await Task.detached(priority: .high) {
-                    AccessibilityEngine.shared.press(id: nodeID, backgroundOnly: bgOnly, privacyShieldEnabled: privacyOn, excludedAppNames: excludedApps)
-                }.value
-                if let rearmedActingToken { InputInjector.shared.endAgentActing(token: rearmedActingToken) }
-                guard pressed.ok else { return nil }
+                let live = bgOnly ? nil : liveGuard.pointerIntent
+                defer { if let rearmedActingToken { InputInjector.shared.endAgentActing(token: rearmedActingToken) } }
+                if live != nil {
+                    guard !Task.isCancelled, steeringQueue.isEmpty, !isPausedByUser,
+                          taskID.map({ isTaskStillCurrent($0) }) != false else {
+                        return SingleExecResult("Blocked interrupted Live press.",failed:true)
+                    }
+                }
+                let permit = liveGuard.permit
+                if state.isLiveMode { state.moveAgentCursor(to: node.center) }
+                let pressed = await withOverlayDodge(for: node.center) {
+                    await Task.detached(priority: .high) {
+                        AccessibilityEngine.shared.press(id: nodeID, pin:nil, live:live, permit:permit, backgroundOnly: bgOnly, privacyShieldEnabled: privacyOn, excludedAppNames: excludedApps)
+                    }.value
+                }
+                guard pressed.ok else {
+                    // Nothing was pressed. Its name may still be readable on screen, so let that path try.
+                    if live == .workflow, TargetIntent.unsentAndStale(pressed.detail) { return nil }
+                    if live != nil {
+                        if permit?.current == true { liveGuard.stop() }
+                        return SingleExecResult("Press unconfirmed. No repeated click.",failed:true)
+                    }
+                    return nil
+                }
                 if let pt = pressed.point {
                     state.moveAgentCursor(to: pt, clicked: true)
                 }
@@ -8402,13 +9029,23 @@ public final class JarvisOrchestrator {
                 return SingleExecResult(detail, clickedPoint: pressed.point)
             }
 
+            let menuAt = menuAnchor
+            menuAnchor = nil
+            // Live never settles for a lookalike name, and after a right-click only for choices beside it.
+            func candidates(_ nodes: [AXNodeSnapshot]) -> [AXNodeSnapshot] {
+                guard state.isLiveMode else { return nodes }
+                return TargetResolver.withoutTwins(nodes.filter { node in
+                    (TargetResolver.namesAgree(target, node.title) || TargetResolver.namesAgree(target, node.value))
+                        && menuAt.map { hypot(node.center.x - $0.x, node.center.y - $0.y) <= 420 } != false
+                })
+            }
             if a.op == "press" {
-                if !axIDsRenumberedMidBatch,
+                if !axIDsRenumberedMidBatch, menuAt == nil,
                    let cachedMatch = TargetResolver.bestMatch(
                        label: target,
                        role: a.role,
                        near: a.near,
-                       in: AccessibilityEngine.shared.cachedNodes()
+                       in: candidates(AccessibilityEngine.shared.cachedNodes())
                    ),
                    let done = await pressResolvedNode(cachedMatch, source: "accessibility") {
                     return done
@@ -8426,6 +9063,10 @@ public final class JarvisOrchestrator {
                 let displayCoords = formatFeedbackPoint(pt, submittedX: nil, submittedY: nil)
                 let outcome: OCRDodgeOutcome = await withOverlayDodge(for: pt) {
                     let liveHit = await Self.hitTestElementDetailedOffMain(at: pt)
+                    if LiveGuard.disallowed(matchedText,command:self.socialRequest) ||
+                       LiveGuard.disallowed(liveHit?.title ?? "",command:self.socialRequest) {
+                        return .blocked("Blocked unrequested social action")
+                    }
                     let frontNow = NSWorkspace.shared.frontmostApplication
                     let safetyTarget = ResolvedSafetyTarget(
                         title: matchedText.isEmpty ? (liveHit?.title ?? "") : matchedText,
@@ -8473,6 +9114,7 @@ public final class JarvisOrchestrator {
                 }
 
                 switch outcome {
+                case .blocked(let message): return SingleExecResult(message, failed:true)
                 case .risk(let risk, let targetRect, let targetTitle):
                     if !allowConfirmation {
                         return SingleExecResult("Deferred safety check for \(risk.summary)", deferredRisk: risk, deferredRect: targetRect)
@@ -8536,7 +9178,8 @@ public final class JarvisOrchestrator {
                 windowFrame: frontWinFrame,
                 privacyShieldEnabled: privacyOn,
                 excludedAppNames: excludedApps
-            ) {
+            ), !(state.isLiveMode && a.op == "press") || (TargetResolver.namesAgree(target, hit.text)
+                && menuAt.map { hypot(hit.center.x - $0.x, hit.center.y - $0.y) <= 420 } != false) {
                 let safeLabel = privacyOn ? PrivacyRedactor.redactText(hit.text) : hit.text
                 return await resolveAndClickOCR(
                     at: hit.center,
@@ -8586,9 +9229,14 @@ public final class JarvisOrchestrator {
                 // This renumbers element ids, so id-based steps later in this batch are refused.
                 let fresh = await Self.captureAXOffMain(maxElements: 100, excludedAppNames: excludedApps, privacyShieldEnabled: privacyOn)
                 axIDsRenumberedMidBatch = true
-                if let freshMatch = TargetResolver.bestMatch(label: target, role: a.role, near: a.near, in: fresh.elements),
+                if let freshMatch = TargetResolver.bestMatch(label: target, role: a.role, near: a.near, in: candidates(fresh.elements)),
                    let done = await pressResolvedNode(freshMatch, source: "accessibility, fresh look") {
                     return done
+                }
+                if let menuAt {
+                    // The menu says something else. Show it up close instead of guessing.
+                    pendingZoomRequest = (menuAt, CGSize(width: 560, height: 560))
+                    zoomIsMenu = true
                 }
                 return SingleExecResult("no element or on-screen text matches \"\(target.prefix(60))\"", failed: true)
             }
@@ -8673,6 +9321,85 @@ public final class JarvisOrchestrator {
             let landedOn = (targetDescription ?? "").isEmpty ? "" : " on \(targetDescription ?? "")"
             let base = (bgDetail ?? "\(a.op) \(displayCoords)") + landedOn
             return SingleExecResult(base, clickedPoint: pt)
+
+        case "close_tabs":
+            guard let numbers = a.tabs.map({ NSOrderedSet(array: $0).array as? [Int] ?? [] }), !numbers.isEmpty else {
+                return SingleExecResult("close_tabs needs the numbers from BROWSER TABS", failed: true)
+            }
+            guard !state.backgroundModeEnabled, let front = NSWorkspace.shared.frontmostApplication,
+                  Self.browserAppNames.contains(front.localizedName?.lowercased() ?? "") else {
+                return SingleExecResult("The browser is not in front. Bring it forward first.", failed: true)
+            }
+            let pid = front.processIdentifier
+            let open = await Task.detached(priority: .high) { BrowserTabs.shared.read(pid: pid) }.value
+            guard numbers.allSatisfy({ n in open.contains { $0.number == n } }) else {
+                return SingleExecResult("Some of those tabs are no longer open. Use the new BROWSER TABS list.", failed: true)
+            }
+            // The tab being looked at goes last, so the view does not jump around.
+            let current = open.first(where: \.selected)?.number
+            let order = numbers.filter { $0 != current } + numbers.filter { $0 == current }
+            let permit = liveGuard.permit
+            var closed = 0
+            for number in order {
+                guard !Task.isCancelled, steeringQueue.isEmpty, !isPausedByUser,
+                      taskID.map({ isTaskStillCurrent($0) }) != false else { break }
+                let result = await Task.detached(priority: .high) {
+                    BrowserTabs.shared.close(number, pid: pid, allowed: { permit?.current != false }, pointAt: { point in
+                        Task { @MainActor in AppState.shared.moveAgentCursor(to: point, clicked: true) }
+                        usleep(180_000)
+                    })
+                }.value
+                if result == .notConfirmed { break }
+                closed += 1
+            }
+            ScreenVisionEngine.shared.invalidateBufferedFrame()
+            state.appendLog("Closed \(closed) of \(numbers.count) tabs")
+            return SingleExecResult(closed == numbers.count ? "Closed \(closed) tab\(closed == 1 ? "" : "s")"
+                : "Closed \(closed) of \(numbers.count) tabs. The next one did not close; the browser may be asking something.",
+                failed: closed != numbers.count)
+
+        case "stroke":
+            guard let raw = Stroke.points(a.points) else { return SingleExecResult("stroke needs 2 to 80 [x,y] points", failed: true) }
+            guard !state.backgroundModeEnabled else { return SingleExecResult("Drawing needs the front window. Background Mode is on.", failed: true) }
+            let anchors = raw.map { mapPoint($0.x, $0.y) }
+            let path = Stroke.smooth(anchors)
+            // With the button down every event goes to the window the line starts in, so that is the one to check.
+            if path.contains(where: { StatusPillController.shared.overlapsActiveConfirmation($0) }) {
+                return SingleExecResult("Blocked stroke overlapping active confirmation card", failed: true)
+            }
+            let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            guard let owner = await Self.hitTestElementDetailedOffMain(at: path[0])?.pid, owner > 0, owner == front else {
+                return SingleExecResult("The stroke starts outside the drawing app in front. Start it on the canvas.", failed: true)
+            }
+            if !DrawingSurface.mayDraw(in: owner, planned: frame?.frontPID, isDrawingApp: DrawingSurface.matches(
+                app: NSWorkspace.shared.frontmostApplication?.localizedName ?? "",
+                title: AccessibilityEngine.shared.focusedWindowHint(for: owner)?.title ?? "", document: AccessibilityEngine.shared.currentDocument(owner))) {
+                // The person moved on. Trying again would draw over whatever they are doing now.
+                liveGuard.stop()
+                state.appendLog("Drawing stopped: another app came to the front")
+                return SingleExecResult("Another app came to the front, so the drawing stopped.", failed: true)
+            }
+            if let end = await Self.hitTestElementDetailedOffMain(at: path[path.count - 1])?.pid, end > 0, end != owner, end != getpid() {
+                return SingleExecResult("The stroke ends outside the drawing app. Keep it on the canvas.", failed: true)
+            }
+            if let taskID, !isTaskStillCurrent(taskID) { return SingleExecResult("Canceled.") }
+            if let taskID, penReadyFor != taskID {
+                let title = AccessibilityEngine.shared.focusedWindowHint(for: owner)?.title ?? ""
+                if let key = DrawingSurface.penKey(title: title, document: AccessibilityEngine.shared.currentDocument(owner)) {
+                    guard !InputInjector.shared.isSecureInputActive(), !AccessibilityEngine.shared.isFocusedElementTextInput() else {
+                        return SingleExecResult("A text field has the keyboard. Press escape or click the pen tool, then draw.", failed: true)
+                    }
+                    guard await Task.detached(priority: .high, operation: { InputInjector.shared.pressKey(key) }).value else {
+                        return SingleExecResult("Couldn't pick the pen. Click it, then draw.", failed: true)
+                    }
+                    try? await Task.sleep(for: .milliseconds(90))
+                }
+                penReadyFor = taskID
+            }
+            let permit = liveGuard.permit
+            let drawn = await Task.detached(priority: .high) { InputInjector.shared.stroke(path, permit: permit, over: owner) }.value
+            state.appendLog("Stroke \(raw.count) points: \(drawn ? "drawn" : "interrupted")")
+            return SingleExecResult(drawn ? "stroke sent (\(raw.count) points)" : "stroke interrupted", failed: !drawn)
 
         case "drag":
             guard let x = a.x, let y = a.y, let ex = a.end_x, let ey = a.end_y else { return SingleExecResult("missing drag coords", failed: true) }
@@ -8804,6 +9531,12 @@ public final class JarvisOrchestrator {
 
         case "open_app":
             guard let target = a.target else { return SingleExecResult("missing target", failed: true) }
+            // A known site asked for as if it were an app.
+            if !state.backgroundModeEnabled, target.lowercased().contains("draw"),
+               case .url(let site, let name) = WakeAndSTTManager.resolveSiteOrAppTarget(for: target) {
+                let r = await SystemToolsEngine.shared.openURL(site, allowTabReuse: state.enableShellAndAppleScript, activateBrowser: true, cdpPort: nil)
+                return SingleExecResult(r.ok ? "Opened \(name)" : r.output, failed: !r.ok)
+            }
             let canonical = Self.canonicalAppName(target)
             let wasAlreadyRunning = Self.isAppCurrentlyRunning(named: canonical)
             let r = await SystemToolsEngine.shared.openApp(canonical, excludedAppNames: excludedApps, privacyShieldEnabled: privacyOn)
@@ -9086,8 +9819,9 @@ public final class JarvisOrchestrator {
         // an explicitly selected ChatGPT-plan turn to a billable API provider.
         if state.providerChoice == .codex {
             guard state.codexEnabled else { return nil }
-            return ProviderRoute(label: "Codex", apiKey: "", customBaseURL: nil, client: CodexPlanner.shared,
-                                 fastModel: "Codex", visionModel: "Codex", deepModel: "Codex",
+            let client = CodexPlanner.forLive(state.isLiveMode && StageTimingRecorder.shared.activeIsLive, useTerra:state.useTerraForLive)
+            return ProviderRoute(label: "Codex", apiKey: "", customBaseURL: nil, client: client,
+                                 fastModel: client.displayID, visionModel: client.displayID, deepModel: client.displayID,
                                  coordinateSpace: .pixels, usesAnthropicClient: false)
         }
         // Like OpenRouter, Gemini never falls back to another provider's key.
@@ -9322,7 +10056,7 @@ public final class JarvisOrchestrator {
                 height: clampedH,
                 label: safeLabel,
                 colorHex: item.color,
-                persist: item.persist ?? false
+                persist: (item.persist ?? false) && ScreenMarks.keepRequested(activeUserCommand)
             )
             return (spec: item, drawing: drawing)
         }
@@ -9396,7 +10130,9 @@ public final class JarvisOrchestrator {
         excludedAppNames: Set<String>,
         privacyShieldEnabled: Bool = true
     ) async -> DesktopContextSnapshot {
-        await Task.detached(priority: .high) {
+        let metric = StageTimingRecorder.shared.start(.ax)
+        defer { StageTimingRecorder.shared.end(metric) }
+        return await Task.detached(priority: .high) {
             AccessibilityEngine.shared.captureFrontmostSnapshot(
                 maxElements: maxElements,
                 excludedAppNames: excludedAppNames,
@@ -9429,7 +10165,9 @@ public final class JarvisOrchestrator {
         privacyEnabled: Bool = true,
         knownTarget: (pid: pid_t, appName: String, bundleID: String)? = nil
     ) async {
-        guard !AppState.shared.backgroundModeEnabled else { return }
+        // A named Live command is scoped to the front window. Never activate an
+        // unrelated window just because a model supplied a point falling on it.
+        guard !AppState.shared.backgroundModeEnabled, liveGuard.pointerIntent?.isSingle != true else { return }
         let target: (pid: pid_t, appName: String, bundleID: String)
         if let knownTarget, knownTarget.pid > 0 {
             target = knownTarget
@@ -9477,6 +10215,8 @@ public final class JarvisOrchestrator {
         preFrontPID: pid_t
     ) async -> Bool {
         guard let preROIHash, preROIHash != 0 else { return false }
+        let metric = StageTimingRecorder.shared.start(.verifyClick)
+        defer { StageTimingRecorder.shared.end(metric) }
         try? await Task.sleep(nanoseconds: 90_000_000)
         let postFrontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
         if postFrontPID != preFrontPID { return false }
@@ -9641,6 +10381,10 @@ public final class JarvisOrchestrator {
             return "Clicking"
         case "type_text", "ax_set_value", "replace_selection", "key", "hotkey":
             return "Typing"
+        case "drag", "stroke":
+            return "Drawing"
+        case "close_tabs":
+            return "Closing"
         case "scroll":
             return "Scrolling"
         case "web_search", "find_files":
@@ -9736,7 +10480,7 @@ public final class JarvisOrchestrator {
         guard turn < maxTurns else { return false }
         let ranOutputProducingTool = actions.contains { observeRequiredOps.contains($0.op) }
         let nonClickMutatingOps: Set<String> = [
-            "type_text", "ax_set_value", "replace_selection", "key", "hotkey", "open_app", "open_url", "scroll"
+            "type_text", "ax_set_value", "replace_selection", "key", "hotkey", "open_app", "open_url", "scroll", "drag", "stroke", "close_tabs"
         ]
         let retryMissedFinalClick = roiUnchanged
             && canRetryUnchangedClick
@@ -9803,6 +10547,8 @@ public final class JarvisOrchestrator {
         jpegQuality: CGFloat = ScreenshotPolicy.standardJPEGQuality
     ) async -> CapturedFrame? {
         guard needed else { return nil }
+        let metric = StageTimingRecorder.shared.start(.screenshot)
+        defer { StageTimingRecorder.shared.end(metric) }
         return try? await ScreenVisionEngine.shared.captureActiveContext(
             preferActiveWindow: preferActiveWindow,
             frontmostPID: frontmostPID,
@@ -9829,6 +10575,10 @@ public final class JarvisOrchestrator {
                 let qx = Int(((a.x ?? 0) / 16.0).rounded())
                 let qy = Int(((a.y ?? 0) / 16.0).rounded())
                 return "\(a.op):\(qx),\(qy)"
+            case "close_tabs":
+                return "close_tabs:\(a.tabs ?? [])"
+            case "stroke":
+                return "stroke:" + (a.points ?? []).map { $0.map { String(format: "%.0f", $0 / 16) }.joined(separator: ",") }.joined(separator: ";")
             case "key":
                 return "key:\((a.key ?? "").lowercased())"
             case "hotkey":
@@ -10083,7 +10833,8 @@ public final class JarvisOrchestrator {
         let trimChars = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".!?,;:"))
         let cleaned = stripLeadingFillersAndPoliteLead(raw).trimmingCharacters(in: trimChars)
         let low = cleaned.lowercased()
-        if InstantBrowser.keys(for: low, browser: true) != nil { return true }
+        if InstantBrowser.keys(for: low, browser: true) != nil || LiveSpeech.portugueseLaunch(cleaned) != nil
+            || LiveShortcut.batch(low) != nil { return true }
         if WakeAndSTTManager.isDirectSleepCommand(low) { return true }
         if ScreenRecorderEngine.parseCommand(cleaned) != nil { return true }
         if LocalWatcherManager.isCancelWatchersCommand(cleaned) || LocalWatcherManager.parseWatchCommand(cleaned) != nil { return true }
@@ -10244,6 +10995,7 @@ public final class JarvisOrchestrator {
             }
         }
         if let request = liveSteering.last ?? command ?? goal {
+            if let note = ParakeetLocalSTT.speechNote(for: request) { parts.append(note) }
             if LiveSpeech.intent(request) == .comparison {
                 parts.append("Give a recommendation in say. Compare the decisive tradeoffs on equal terms, state assumptions, verify changing facts and prices, and explain when the other choice wins. A question alone does not authorize a purchase or change.")
             }
@@ -11026,6 +11778,22 @@ public final class JarvisOrchestrator {
         return Int(Double(d.components.seconds) * 1000.0 + Double(d.components.attoseconds) / 1e15)
     }
 
+    /// The safety check ran on a coarser description of this spot. Run it again on what is there now;
+    /// anything that would need a confirmation is refused, so the next round asks with the right name.
+    private func refinedTargetIsSafe(_ approved: ResolvedSafetyTarget, proof: AccessibilityEngine.ClickProof, at pt: CGPoint,
+                                     clickCount: Int, rightButton: Bool, privacy: Bool, excluded: Set<String>) async -> Bool {
+        guard TargetIntent.refines(role: approved.role, rect: approved.rect, to: proof.frame), proof.pid == proof.front else { return false }
+        let front = NSWorkspace.shared.frontmostApplication
+        let action = ActionStep(op: rightButton ? "right_click" : (clickCount == 2 ? "double_click" : "click"), x: pt.x, y: pt.y)
+        let target = ResolvedSafetyTarget(title: proof.title, secondaryTitle: "", app: approved.app, bundle: approved.bundle,
+                                          pid: proof.pid, rect: proof.frame, role: proof.role)
+        let outbound = await outboundSafetyContext(for: action, frontPID: proof.pid)
+        return Self.evaluateResolvedTargetSafety(
+            for: action, frontmostApp: front?.localizedName ?? "", frontmostBundleID: front?.bundleIdentifier ?? "",
+            target: target, excludedAppNames: excluded, webTainted: sessionWebTainted,
+            allowedWebHosts: allowedWebHosts, privacyShieldEnabled: privacy, outbound: outbound) == nil
+    }
+
     @discardableResult
     private func performClickRespectingBackgroundMode(
         at pt: CGPoint,
@@ -11039,15 +11807,39 @@ public final class JarvisOrchestrator {
         if StatusPillController.shared.overlapsActiveConfirmation(pt) {
             return "Blocked click overlapping active confirmation card"
         }
+        let permit = liveGuard.permit
         let blocked = "Blocked click: target changed or unavailable. Inspect the screen again."
         let proof = await Task.detached(priority: .high) {
             AccessibilityEngine.shared.clickProof(at: pt)
         }.value
-        guard let proof else { return blocked }
+        guard permit?.current != false, let proof else { return "Blocked click: no live proof" }
+        if let intent = liveGuard.pointerIntent, !AppState.shared.backgroundModeEnabled {
+            guard !Task.isCancelled, steeringQueue.isEmpty, !isPausedByUser, proof.pid == proof.front,
+                  intent.allows(op:rightButton ? "right_click" : (clickCount == 1 ? "click" : "double_click"),
+                                alreadySent:liveGuard.sentSingle),
+                  intent == .workflow || intent.agrees(title:proof.title,role:proof.role,pid:proof.pid,
+                                                       front:proof.front,nodes:AccessibilityEngine.shared.cachedNodes()) else {
+                liveGuard.stop()
+                StageTimingRecorder.shared.outcome(.rejected)
+                return "Blocked Live click on a different or ambiguous control."
+            }
+        }
+        guard !LiveGuard.disallowed(proof.title,command:socialRequest) else {
+            StageTimingRecorder.shared.outcome(.socialBlocked)
+            return "Blocked unrequested social action"
+        }
         if let approved, approved.pid > 0 {
-            guard approved.pid == proof.pid, approved.role.isEmpty || approved.role == proof.role,
-                  approved.title.isEmpty || approved.title == proof.title,
-                  approved.rect == nil || approved.rect == proof.frame else { return blocked }
+            guard approved.pid == proof.pid else { return "Blocked click: owner changed" }
+            let same = (approved.role.isEmpty || approved.role == proof.role)
+                && (approved.title.isEmpty || approved.title == proof.title)
+                && (approved.rect == nil || approved.rect == proof.frame)
+            if !same, await !refinedTargetIsSafe(approved, proof: proof, at: pt, clickCount: clickCount,
+                                                 rightButton: rightButton, privacy: privacyShieldEnabled, excluded: excludedAppNames) {
+                guard approved.role.isEmpty || approved.role == proof.role else { return "Blocked click: role changed" }
+                guard approved.title.isEmpty || approved.title == proof.title else { return "Blocked click: title changed" }
+                return "Blocked click: frame changed"
+            }
+            guard permit?.current != false else { return blocked }
         }
         let coords = displayCoords ?? "(\(Int(pt.x.rounded())),\(Int(pt.y.rounded())))"
         if AppState.shared.backgroundModeEnabled {
@@ -11076,7 +11868,13 @@ public final class JarvisOrchestrator {
             return "background click \(coords) (cursor restored)"
         }
         let sent = await Task.detached(priority: .high) {
-            InputInjector.shared.checkedClick(at: pt, clickCount: clickCount, rightButton: rightButton, preserving: false, approved: proof)
+            let input = InputInjector.shared
+            if input.checkedClick(at: pt, clickCount: clickCount, rightButton: rightButton, preserving: false, approved: proof, permit:permit) { return true }
+            // Rows often redraw when the pointer arrives. Same place, name and kind: it is still the approved target.
+            guard let permit, permit.current, let now = AccessibilityEngine.shared.clickProof(at: pt), now.pid == proof.pid,
+                  now.front == proof.front, now.role == proof.role, now.title == proof.title, now.frame == proof.frame,
+                  now.destination == proof.destination else { return false }
+            return input.checkedClick(at: pt, clickCount: clickCount, rightButton: rightButton, preserving: false, approved: now, permit:permit)
         }.value
         guard sent else { return blocked }
         return nil

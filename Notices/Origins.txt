@@ -20,6 +20,12 @@ Contents/Resources/LICENSES in the application.
 
 OpenSky (https://github.com/saadkamal/opensky), MIT, see OpenSky-MIT.txt. Swift adaptations inspired by targeting, speech endpointing, OCR, live frames, local commands, conversational bypass, numbered controls, key auto-detection, hotkey conflict checks and action guards in app/controls/mac.js, speech.js, complete.js, pointing.js, gemini.js, commands.js, conversation.js, numbers.js, ai.js, hotkey.js and guard.js.
 
-Nosedive (https://github.com/stepupgaming/nosedive), MIT. LocalRouter adapts the 1-line action DSL, self-correction rules, fuzzy control matching and window arrangement concept in src-tauri/src/prompt.rs and actions.rs.
+Mindsurf 0.2.0 also included a local router adapted from Nosedive (https://github.com/stepupgaming/nosedive), MIT, Copyright (c) 2026 stepupgaming. It was removed in 0.3.0.
 
-Optional local router weights: Qwen3-VL-4B-Instruct (Apache 2.0, unsloth/Qwen3-VL-4B-Instruct-GGUF) and Qwen3-4B-Instruct-2507 (Apache 2.0, unsloth/Qwen3-4B-Instruct-2507-GGUF).
+Voice models downloaded from Hugging Face only when the user asks. They are not included in the application.
+Parakeet TDT 0.6B v2 by NVIDIA, CC BY 4.0, Core ML conversion FluidInference/parakeet-tdt-0.6b-v2-coreml
+Parakeet Ultra by Moondream, based on NVIDIA Parakeet TDT 0.6B v3, CC BY 4.0, Core ML conversion FluidInference/parakeet-ultra-coreml
+Silero VAD, MIT, FluidInference/silero-vad-coreml
+Smart Turn v3.2 by Pipecat, BSD 2-Clause, aufklarer/Smart-Turn-v3.2-CoreML
+LocalVQE, Apache 2.0, FluidInference/localvqe-coreml
+Speaker verification, FluidInference/speaker-diarization-coreml, terms on its model page

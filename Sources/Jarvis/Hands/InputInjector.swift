@@ -18,6 +18,8 @@ public final class InputInjector: @unchecked Sendable {
     public var onHumanMouseOverride: (@Sendable () -> Void)?
     /// Fired on every smooth glide step so our luminous custom Jarvis cursor rides in 0ms lockstep.
     public var onCursorGlideFrame: (@Sendable (CGPoint) -> Void)?
+    /// The pointer set off for a point and will take this many seconds.
+    var onCursorTrip: (@Sendable (CGPoint, Double) -> Void)?
     /// C8: Hold-to-Talk Push-to-Talk callbacks (strictly disabled when `pushToTalkTrigger == .off`).
     public var onPushToTalkDown: (@Sendable () -> Void)?
     public var onPushToTalkUp: (@Sendable () -> Void)?
@@ -820,8 +822,9 @@ public final class InputInjector: @unchecked Sendable {
             onCursorGlideFrame?(target)
             return
         }
-        let steps = min(9, max(3, Int(dist / 130) + 3))
+        let steps = effectiveDurationMs > 60 ? effectiveDurationMs / 8 : min(9, max(3, Int(dist / 130) + 3))
         let stepSleepUs = useconds_t(max(2_500, (effectiveDurationMs * 1000) / steps))
+        onCursorTrip?(target, Double(steps - 1) * Double(stepSleepUs) / 1_000_000)
         for i in 1...steps {
             let t = CGFloat(i) / CGFloat(steps)
             let u = 1.0 - t
@@ -831,7 +834,6 @@ public final class InputInjector: @unchecked Sendable {
                 y: start.y + (target.y - start.y) * eased
             )
             moveMouse(to: pt)
-            onCursorGlideFrame?(pt)
             if i < steps {
                 usleep(stepSleepUs)
             }
@@ -845,8 +847,9 @@ public final class InputInjector: @unchecked Sendable {
 
     func checkedClick(at point: CGPoint, clickCount: Int = 1, rightButton: Bool = false,
                       preserving: Bool = false, expected: AXUIElement? = nil,
-                      approved: AccessibilityEngine.ClickProof? = nil) -> Bool {
-        guard let proof = approved ?? AccessibilityEngine.shared.clickProof(at: point, expected: expected) else { return false }
+                      approved: AccessibilityEngine.ClickProof? = nil,
+                      permit: LiveInputPermit? = nil) -> Bool {
+        guard permit?.current != false, let proof = approved ?? AccessibilityEngine.shared.clickProof(at: point, expected: expected) else { return false }
         let saved = preserving ? currentMouseLocation() : nil
         defer { if let saved { warpRestorePhysicalCursor(to: saved) } }
         let downType: CGEventType = rightButton ? .rightMouseDown : .leftMouseDown
@@ -857,12 +860,14 @@ public final class InputInjector: @unchecked Sendable {
             onCursorGlideFrame?(point)
             moveMouse(to: point)
         } else {
-            glideMouse(to: point, durationMs: 38)
+            // Only Live carries a permit. There the trip is slow enough to follow by eye.
+            glideMouse(to: point, durationMs: permit == nil ? 38 : 220)
         }
         usleep(6_000)
         for n in 1...max(1, clickCount) {
+            // Once one press of a double-click is out, "not sent" would invite another.
             guard let current = AccessibilityEngine.shared.clickProof(at: point, expected: expected),
-                  proof.matches(current) else { return false }
+                  proof.matches(current) else { return n > 1 }
             recordSyntheticPoint(point)
             if let down = CGEvent(mouseEventSource: cachedEventSource, mouseType: downType, mouseCursorPosition: point, mouseButton: button),
                let up = CGEvent(mouseEventSource: cachedEventSource, mouseType: upType, mouseCursorPosition: point, mouseButton: button) {
@@ -870,11 +875,16 @@ public final class InputInjector: @unchecked Sendable {
                 up.flags = []
                 down.setIntegerValueField(.mouseEventClickState, value: Int64(n))
                 up.setIntegerValueField(.mouseEventClickState, value: Int64(n))
+                // A stop can arrive while the cursor is gliding or while AX is rechecking.
+                // After mouse-down always pair it with mouse-up, even if then cancelled.
+                guard permit?.current != false else { return n > 1 }
                 tagAndPost(down)
+                StageTimingRecorder.shared.recordClick()
+                Task { @MainActor in CursorOverlayState.shared.highlight(point, rect: proof.frame) }
                 usleep(28_000)
                 tagAndPost(up)
                 if n < clickCount { usleep(24_000) }
-            } else { return false }
+            } else { return n > 1 }
         }
         if preserving { usleep(25_000) }
         return true
@@ -921,6 +931,7 @@ public final class InputInjector: @unchecked Sendable {
             down.setIntegerValueField(.mouseEventClickState, value: 1)
             down.setDoubleValueField(.mouseEventPressure, value: 1.0)
             tagAndPost(down)
+            Task { @MainActor in CursorOverlayState.shared.isDragging = true }
         }
         usleep(45_000)
 
@@ -947,6 +958,47 @@ public final class InputInjector: @unchecked Sendable {
             up.setIntegerValueField(.mouseEventClickState, value: 1)
             tagAndPost(up)
         }
+        Task { @MainActor in CursorOverlayState.shared.isDragging = false }
+    }
+
+    /// Draws one continuous line with the button held down. False when the person took over or the job ended.
+    /// The button is always released.
+    func stroke(_ path: [CGPoint], permit: LiveInputPermit? = nil, over app: pid_t? = nil) -> Bool {
+        guard let start = path.first, path.count >= 2, permit?.current != false, isCurrentlyActing else { return false }
+        glideMouse(to: start, durationMs: 90)
+        usleep(16_000)
+        guard permit?.current != false, isCurrentlyActing else { return false }
+        func post(_ type: CGEventType, _ point: CGPoint, from last: CGPoint) {
+            guard let event = CGEvent(mouseEventSource: cachedEventSource, mouseType: type, mouseCursorPosition: point, mouseButton: .left) else { return }
+            event.flags = []
+            event.setIntegerValueField(.mouseEventClickState, value: 1)
+            event.setDoubleValueField(.mouseEventPressure, value: type == .leftMouseUp ? 0 : 1)
+            event.setIntegerValueField(.mouseEventDeltaX, value: Int64((point.x - last.x).rounded()))
+            event.setIntegerValueField(.mouseEventDeltaY, value: Int64((point.y - last.y).rounded()))
+            tagAndPost(event)
+        }
+        recordSyntheticPoint(start)
+        post(.leftMouseDown, start, from: start)
+        Task { @MainActor in CursorOverlayState.shared.isDragging = true }
+        usleep(30_000)
+        var last = start, finished = true
+        // Long lines go faster, so one never takes more than about a second and a half.
+        let pause = useconds_t(max(1_500, min(6_000, 1_500_000 / path.count)))
+        for (index, point) in path.dropFirst().enumerated() {
+            guard permit?.current != false, isCurrentlyActing else { finished = false; break }
+            // Let go at once when the person switches to another app.
+            if let app, index % 8 == 0, NSWorkspace.shared.frontmostApplication?.processIdentifier != app { finished = false; break }
+            recordSyntheticPoint(point)
+            post(.leftMouseDragged, point, from: last)
+            last = point
+            if index % 3 == 0 { onCursorGlideFrame?(point) }
+            usleep(pause)
+        }
+        usleep(20_000)
+        post(.leftMouseUp, last, from: last)
+        onCursorGlideFrame?(last)
+        Task { @MainActor in CursorOverlayState.shared.isDragging = false }
+        return finished
     }
 
     /// Background Mode drag: HTML5/canvas-safe drag without gliding physical cursor, restoring via `CGWarpMouseCursorPosition`.
@@ -961,6 +1013,7 @@ public final class InputInjector: @unchecked Sendable {
             down.setIntegerValueField(.mouseEventClickState, value: 1)
             down.setDoubleValueField(.mouseEventPressure, value: 1.0)
             tagAndPost(down)
+            Task { @MainActor in CursorOverlayState.shared.isDragging = true }
         }
         usleep(45_000)
 
@@ -987,6 +1040,7 @@ public final class InputInjector: @unchecked Sendable {
             up.setIntegerValueField(.mouseEventClickState, value: 1)
             tagAndPost(up)
         }
+        Task { @MainActor in CursorOverlayState.shared.isDragging = false }
         usleep(25_000)
         warpRestorePhysicalCursor(to: savedCursor)
     }

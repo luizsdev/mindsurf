@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="Mindsurf"
 SWIFT_EXEC_NAME="Mindsurf"
-OUTPUT_DIR="${MINDSURF_OUTPUT_DIR:-$ROOT_DIR/build/0.2.0}"
+OUTPUT_DIR="${MINDSURF_OUTPUT_DIR:-$ROOT_DIR/build/0.3.0}"
 mkdir -p "$OUTPUT_DIR"
 APP_DIR="$OUTPUT_DIR/$APP_NAME.app"
 if [[ -e "$APP_DIR" ]]; then
@@ -20,7 +20,7 @@ if [[ -z "${RAW_VERSION}" && "${GITHUB_REF_NAME:-}" == v[0-9]* ]]; then
   RAW_VERSION="${GITHUB_REF_NAME#v}"
 fi
 BUNDLE_SHORT_VERSION="${RAW_VERSION#v}"
-BUNDLE_SHORT_VERSION="${BUNDLE_SHORT_VERSION:-0.2.0}"
+BUNDLE_SHORT_VERSION="${BUNDLE_SHORT_VERSION:-0.3.0}"
 BUNDLE_VERSION="${2:-${MINDSURF_BUILD_NUMBER:-${GITHUB_RUN_NUMBER:-8}}}"
 
 echo "Building ${APP_NAME} ${BUNDLE_SHORT_VERSION} (${BUNDLE_VERSION}) (release, Apple Silicon)..."
@@ -42,14 +42,13 @@ if [[ ! -f "${BIN_PATH}" ]]; then
 fi
 
 mkdir -p "${MACOS_DIR}" "${CONTENTS_DIR}/Resources"
-cp "$ROOT_DIR/Resources/dexter_locator.py" "$CONTENTS_DIR/Resources/"
+cp "$ROOT_DIR/Resources/Brand/Porcelain.png" "$CONTENTS_DIR/Resources/"
+cp "$ROOT_DIR/Resources/Brand/CloudEtching.png" "$CONTENTS_DIR/Resources/"
 cp "${BIN_PATH}" "${MACOS_DIR}/${APP_NAME}"
 chmod +x "${MACOS_DIR}/${APP_NAME}"
 
 # Copy macOS AppIcon.icns so Jarvis has a crisp native icon in Accessibility, Dock & Finder
-if [[ -f "${ROOT_DIR}/Resources/AppIcon.icns" ]]; then
-  cp "${ROOT_DIR}/Resources/AppIcon.icns" "${CONTENTS_DIR}/Resources/AppIcon.icns"
-fi
+cp "$ROOT_DIR/Resources/Brand/Porcelain.icns" "$CONTENTS_DIR/Resources/AppIcon.icns"
 
 # Bundle third-party license notices (MIT, Apache 2.0, BSD-2-Clause)
 if [[ -d "${ROOT_DIR}/Resources/LICENSES" ]]; then
@@ -161,6 +160,14 @@ fi
 for helper in "${HELPERS_DIR}"/darian-*(N); do
   codesign "${HELPER_SIGN_ARGS[@]}" "${helper}"
 done
+
+# A self-signed certificate has no Apple team ID, so the Keychain would ask again after every build.
+# The key helper stays byte-identical between builds and keeps its approval.
+if [[ "${SIGN_IDENTITY}" != "-" && "${SIGN_IDENTITY}" != "Developer ID Application:"* ]]; then
+  KEY_HELPER="$("${ROOT_DIR}/scripts/key_helper.sh" "${SIGN_IDENTITY}")"
+  mkdir -p "${CONTENTS_DIR}/XPCServices"
+  ditto "${KEY_HELPER}" "${CONTENTS_DIR}/XPCServices/MindsurfKeys.xpc"
+fi
 
 codesign "${SIGN_ARGS[@]}" "${APP_DIR}"
 

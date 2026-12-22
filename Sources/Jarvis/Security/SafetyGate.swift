@@ -309,7 +309,7 @@ public final class SafetyGate {
 
         // 0. Hard-block UI interactions targeting Jarvis/Mindsurf itself, macOS security prompts, or Privacy Shield apps
         let uiOps: Set<String> = [
-            "click", "ocr_click", "press", "hover", "double_click", "right_click", "drag", "scroll",
+            "click", "ocr_click", "press", "hover", "double_click", "right_click", "drag", "stroke", "close_tabs", "scroll",
             "ax_press", "ax_set_value", "ax_menu",
             "type_text", "replace_selection", "hotkey", "key"
         ]
@@ -333,6 +333,14 @@ public final class SafetyGate {
         }
 
         switch action.op {
+        case "close_tabs":
+            let numbers = action.tabs ?? []
+            guard numbers.count > 1 else { return nil }
+            let names = BrowserTabs.shared.titles(numbers).map { String(PrivacyRedactor.redactText($0).prefix(40)) }
+            return SafetyRisk(reason: "Close \(numbers.count) tabs in this window.", summary: "Close \(numbers.count) tabs?",
+                              preview: names.prefix(4).joined(separator: ", ") + (names.count > 4 ? "…" : ""),
+                              allowSessionRemember: false, ignoresGlobalToggle: true)
+
         case "shell":
             let cmd = (action.command ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             return evaluateShellLikeText(cmd, sourceLabel: "shell", webTainted: webTainted)

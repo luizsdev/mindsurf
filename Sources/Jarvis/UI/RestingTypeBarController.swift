@@ -243,9 +243,9 @@ private struct RestingTypeBarView: View {
         .accessibilityLabel("Type to Mindsurf")
         .accessibilityHint("Opens the command bar. Shortcut: \(model.hotkeySpokenName).")
         .opacity(model.isPresented ? 1.0 : 0.0)
-        .offset(y: model.isPresented ? 0 : -6)
+        .offset(y: model.isPresented || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : -4)
         .animation(
-            NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .easeOut(duration: 0.18),
+            NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : (model.isPresented ? MindsurfMotion.liveIn : MindsurfMotion.liveOut),
             value: model.isPresented
         )
         .environment(\.colorScheme, .dark)
@@ -308,7 +308,6 @@ final class RestingTypeBarController {
 
         watch(appState.$phase.removeDuplicates())
         watch(appState.$pendingConfirmation.map { $0 != nil }.removeDuplicates())
-        watch(appState.$canUndoLastTask.removeDuplicates())
         watch(appState.$errorPillLabel.map { $0 != nil }.removeDuplicates())
         watch(appState.$pausedByUserTakeover.removeDuplicates())
         watch(appState.$isScreenRecording.removeDuplicates())
@@ -455,7 +454,6 @@ final class RestingTypeBarController {
             hasPendingConfirmation: appState.pendingConfirmation != nil,
             isScreenRecording: appState.isScreenRecording,
             recordingCountdown: appState.screenRecordingCountdown,
-            canUndoLastTask: appState.canUndoLastTask,
             errorPillLabel: appState.errorPillLabel,
             pausedByUserTakeover: appState.pausedByUserTakeover,
             isGuideActive: guideActive

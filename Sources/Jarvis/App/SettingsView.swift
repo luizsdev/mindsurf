@@ -260,21 +260,25 @@ public struct SettingsView: View {
             headerRow
                 .padding(.horizontal, 18)
                 .padding(.vertical, 14)
-            navigation
-                .padding(.horizontal, 18)
+
             // Stacked, so the page that leaves never pushes the one arriving.
             ZStack {
                 ScrollView {
                     pageContent(section)
                         .padding(.horizontal, 18)
-                        .padding(.vertical, 16)
+                        .padding(.vertical, section == .home ? 0 : 16)
                         .background(Color.clear.contentShape(Rectangle()).onTapGesture { dismissFocus() })
                 }
                 .id(section)
                 .transition(MindsurfMotion.page(from: movingForward ? 22 : -22, reduced: reduceMotion))
             }
+            Divider().overlay(Porcelain.ink.opacity(0.1))
+            navigation.padding(.horizontal, 14)
         }
-        .background(SkyBackdrop())
+        .background(Porcelain.paper)
+        .foregroundStyle(Porcelain.ink)
+        .tint(Porcelain.blue)
+        .environment(\.colorScheme, .light)
         .animation(reduceMotion ? nil : MindsurfMotion.settle, value: section)
     }
 
@@ -286,24 +290,20 @@ public struct SettingsView: View {
                     movingForward = Section.allCases.firstIndex(of: page)! > Section.allCases.firstIndex(of: section)!
                     section = page
                 } label: {
-                    Text(page.rawValue)
-                        .font(.system(size: 14, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? Color.primary : MindsurfTheme.textSecondary)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 30)
-                        .contentShape(Rectangle())
+                    VStack(spacing: 4) {
+                        Image(systemName: page == .home ? "house" : (page == .model ? "square.3.layers.3d" : "gearshape"))
+                            .font(.system(size: 19, weight: .medium))
+                        Text(page.rawValue).font(.system(size: 13, weight: selected ? .semibold : .medium))
+                        Capsule().frame(width: 40, height: 2.5).opacity(selected ? 1 : 0)
+                    }
+                    .foregroundStyle(selected ? Porcelain.blue : Porcelain.ink)
+                    .frame(maxWidth: .infinity).frame(height: 68)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .background {
-            SlidingHighlight(index: Section.tabs.firstIndex(of: section.tab)!, count: Section.tabs.count) {
-                GlassFace(radius: 99)
-            }
-        }
-        .padding(3)
-        .background(MindsurfTheme.well, in: Capsule())
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Settings")
         .onChange(of: section) { _, _ in dismissFocus() }
@@ -318,18 +318,15 @@ public struct SettingsView: View {
                 commandField
                 pushToTalkRow
                 if needsPermissions || needsAccount { setupList }
-                suggestions
                 if appState.sessionTurnCount > 0 || !appState.drawings.isEmpty || appState.activeWatcherSummary != nil {
                     sessionBar
                 }
-                keyboardHints
             case .model:
                 apiCard
-                if SwoopletEngine.hasLocalFastModel {
-                    LocalFastRouterCard(appState: appState)
-                }
             case .settings:
                 essentialSettings
+                suggestions
+                keyboardHints
             case .advanced:
                 Text("Most people never need these. The defaults are good.")
                     .font(MindsurfPanel.note).foregroundStyle(MindsurfTheme.textSecondary)
@@ -359,12 +356,12 @@ public struct SettingsView: View {
             }
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("Mindsurf")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.system(size: 21, weight: .bold))
                     .tracking(-0.2)
-                Text(micStatus)
+                if section != .home || appState.isSpeakerEnrollingPhrase { Text(micStatus)
                     .font(MindsurfPanel.body)
                     .foregroundStyle(appState.isLiveMode ? accent : MindsurfTheme.textSecondary)
-                    .contentTransition(.opacity)
+                    .contentTransition(.opacity) }
             }
             Spacer()
             if section != .home && appState.isLiveMode {
@@ -419,6 +416,7 @@ public struct SettingsView: View {
 
     private var pushToTalkRow: some View {
         HStack(spacing: 12) {
+            Image(systemName: "mic").font(.system(size: 20)).foregroundStyle(Porcelain.blue)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Push to talk").font(.system(size: 14, weight: .medium))
                 if appState.pushToTalkTrigger != .off && !appState.permissions.inputMonitoring {
@@ -445,33 +443,35 @@ public struct SettingsView: View {
         let available = live || needsMic || needsSpeech || appState.canStartLive
         let hearing = (live && !appState.isOpenMicHeldForMedia) || appState.isHoldingToTalk
         return VStack(spacing: 0) {
-            // Smaller while setup rows need the room.
-            LiveCloud(active: hearing, size: needsPermissions || needsAccount ? 112 : 148)
-                .padding(.top, 6)
-            MorphText(hearing ? "Listening" : (live ? "Live is paused" : "Ready when you are"))
-                .font(.system(size: 22, weight: .semibold))
-                .tracking(-0.4)
-                .padding(.top, 8)
-            Group {
-                if hearing {
-                    HeardPreview()
-                } else {
-                    Text(live ? "Resumes when the media stops" : "Start Live and talk freely until you end it")
-                        .font(MindsurfPanel.body)
-                        .foregroundStyle(MindsurfTheme.textSecondary)
+            ZStack(alignment: .top) {
+                if let art = Porcelain.panorama {
+                    Image(nsImage: art).resizable().scaledToFill()
+                        .frame(width: 444, height: 194).clipped()
+                        .mask(LinearGradient(stops: [.init(color:.clear,location:0),.init(color:.white,location:0.12),
+                            .init(color:.white,location:0.83),.init(color:.clear,location:1)], startPoint:.top,endPoint:.bottom))
                 }
+                LiveCloud(active: hearing, size: 158)
+                    .shadow(color: Porcelain.blue.opacity(0.10), radius: 10, y: 6)
             }
-            .padding(.top, 3)
+            .frame(width: 444, height: 194).padding(.horizontal, -18)
+            MorphText(hearing ? "Listening" : (live ? "Live is paused" : "Ready when you are"))
+                .font(.system(size: 34, weight: .semibold, design: .serif))
+                .tracking(-1.1).lineLimit(1).minimumScaleFactor(0.8)
+            if hearing { HeardPreview() }
+            else if live { Text("Resumes when the media stops").font(MindsurfPanel.note) }
             Button {
                 if needsMic { MindsurfAccess.request(.microphone, for: appState) }
                 else if needsSpeech { MindsurfAccess.request(.speech, for: appState) }
                 else { WakeAndSTTManager.shared.toggleLiveMode() }
             } label: {
-                MorphText(live ? "End Live" : (needsMic ? "Allow mic" : (needsSpeech ? "Allow speech" : "Start Live")))
-                    .font(.system(size: 15, weight: .semibold))
-                    .frame(width: 168, height: 42)
-                    .foregroundStyle(live ? Color.primary : Color.white)
-                    .background { if live { GlassFace(radius: 99) } else { AzureFace() } }
+                HStack(spacing: 10) {
+                    Image(systemName: live ? "stop.fill" : "waveform")
+                    MorphText(live ? "End Live" : (needsMic ? "Allow mic" : (needsSpeech ? "Allow speech" : "Start Live")))
+                }
+                .font(.system(size: 17, weight: .semibold))
+                .frame(width: 194, height: 46)
+                .foregroundStyle(.white)
+                .background(live ? Porcelain.ink : Porcelain.blue, in: Capsule())
                     .contentShape(Capsule())
             }
             .buttonStyle(PressStyle())
@@ -516,6 +516,7 @@ public struct SettingsView: View {
             }
             .buttonStyle(PressStyle())
             .disabled(blank)
+            .frame(width: blank ? 0 : 30).opacity(blank ? 0 : 1)
             .animation(reduceMotion ? nil : MindsurfMotion.soft, value: blank)
             .accessibilityLabel("Send command")
             .help("Send command with Return")
@@ -523,7 +524,8 @@ public struct SettingsView: View {
         .padding(.leading, 16)
         .padding(.trailing, 8)
         .frame(height: 46)
-        .background(GlassFace(radius: 99))
+        .background(.white.opacity(0.72), in: RoundedRectangle(cornerRadius: 11))
+        .overlay(RoundedRectangle(cornerRadius: 11).stroke(Porcelain.blue.opacity(focusedField == .manualCommand ? 0.65 : 0.19)))
     }
 
     private func dismissFocus() {
@@ -1059,6 +1061,13 @@ public struct SettingsView: View {
                     dismissFocus()
                 }
 
+                ForEach(KeychainStore.Account.allCases.filter { KeychainStore.needsAuthorization($0) }, id: \.rawValue) { account in
+                    Button("Authorize " + account.rawValue.replacingOccurrences(of: "_api_key", with: "") + " in Keychain") {
+                        let ok = KeychainStore.load(account, interactive: true) != nil
+                        keyStatusNote = ok ? "Keychain access authorized." : "Access denied. Check Keychain access for this app."
+                        appState.refreshKeychainStatus()
+                    }
+                }
                 if appState.providerChoice == .codex {
                     CodexAccountView(state: appState)
                 } else if appState.providerChoice == .openRouter {
@@ -3105,34 +3114,6 @@ private struct LiveCloud: View {
     }
 }
 
-private struct SwoopletControls: View {
-    @ObservedObject var appState: AppState
-    @ObservedObject private var engine = SwoopletEngine.shared
-
-    var body: some View {
-        MindsurfSegments("Swooplet", selection: $appState.swoopletMode, options: SwoopletMode.allCases.map { ($0, $0.title) })
-        VStack(alignment: .leading, spacing: 4) {
-            Text(appState.swoopletMode.detail).foregroundStyle(MindsurfTheme.textSecondary)
-            if appState.swoopletMode != .off { statusLine }
-        }
-        .font(MindsurfPanel.note)
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
-    @ViewBuilder private var statusLine: some View {
-        switch engine.status {
-        case .off, .starting: Text("Loading on this Mac…").foregroundStyle(MindsurfTheme.textSecondary)
-        case .ready: Text("Ready. Runs only on this Mac, in English.").foregroundStyle(MindsurfTheme.success)
-        case .missing: Text("Swooplet couldn’t find its model or runtime in Application Support.").foregroundStyle(MindsurfTheme.warning)
-        case .failed:
-            HStack(spacing: 8) {
-                Text("Swooplet stopped. Your main model is handling requests.").foregroundStyle(MindsurfTheme.warning)
-                Button("Restart") { engine.apply(appState.swoopletMode) }.controlSize(.mini)
-            }
-        }
-    }
-}
-
 private struct GeminiLiveStatus: View {
     let hasKey: Bool
     @ObservedObject private var live = GeminiLive.shared
@@ -3148,66 +3129,3 @@ private struct GeminiLiveStatus: View {
     }
 }
 
-private struct LocalFastRouterCard: View {
-    @ObservedObject var appState: AppState
-    @ObservedObject private var engine = SwoopletEngine.shared
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Local Fast Router")
-                .font(MindsurfPanel.note.weight(.semibold))
-                .foregroundStyle(MindsurfTheme.textSecondary)
-                .padding(.leading, 2)
-            VStack(alignment: .leading, spacing: 8) {
-                Toggle(isOn: Binding(
-                    get: { appState.swoopletMode != .off },
-                    set: { appState.swoopletMode = $0 ? .free : .off }
-                )) {
-                    let kind = engine.status == .ready ? engine.activeModelKind
-                        : (SwoopletEngine.folder().flatMap(SwoopletEngine.resolvedModel(in:))?.kind ?? .swooplet2B)
-                    Text(kind == .qwenVL4B ? "Local Fast Router (Qwen3-VL 4B)"
-                         : (kind == .qwen4B ? "Local Fast Router (Qwen3 4B)" : "Local Fast Router"))
-                }
-                HStack(spacing: 6) {
-                    statusText
-                        .font(MindsurfPanel.note)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if engine.status == .failed {
-                        Spacer()
-                        Button("Restart") { engine.apply(appState.swoopletMode) }
-                            .controlSize(.mini)
-                    }
-                }
-            }
-            .padding(MindsurfPanel.inset)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .mindsurfCard()
-        }
-    }
-
-    @ViewBuilder
-    private var statusText: some View {
-        if appState.swoopletMode == .off {
-            Text("Off · runs everyday commands locally (~150 ms), cloud handles vision.")
-                .foregroundStyle(MindsurfTheme.textSecondary)
-        } else {
-            switch engine.status {
-            case .starting:
-                Text("Starting local model…")
-                    .foregroundStyle(MindsurfTheme.textSecondary)
-            case .ready:
-                Text("Ready · runs everyday commands locally (~150 ms), cloud handles vision.")
-                    .foregroundStyle(MindsurfTheme.success)
-            case .missing:
-                Text("Local model files not found.")
-                    .foregroundStyle(MindsurfTheme.warning)
-            case .failed:
-                Text("Local model failed to start.")
-                    .foregroundStyle(MindsurfTheme.warning)
-            case .off:
-                Text("Starting local model…")
-                    .foregroundStyle(MindsurfTheme.textSecondary)
-            }
-        }
-    }
-}
