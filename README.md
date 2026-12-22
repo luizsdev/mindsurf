@@ -1,12 +1,16 @@
 <div align="center">
-  <img src="Resources/Brand/Porcelain.png" alt="Blue line engraving of clouds and flowing ribbons" width="760" />
+  <img src="docs/icon.png" alt="Mindsurf icon: a cloud with a ring of water" width="150" />
   <h1>Mindsurf</h1>
-  <p>Talk to your Mac and it does the work: opens things, clicks, types, scrolls and answers questions about your screen.</p>
-</div>
-
-<div align="center">
-  <a href="https://github.com/luizsdev/mindsurf/releases/latest/download/mindsurf.mp4"><img src="docs/demo.jpg" alt="Mindsurf drawing a cat in Excalidraw after hearing: Can you draw a cat?" width="760" /></a>
-  <p><a href="https://github.com/luizsdev/mindsurf/releases/latest/download/mindsurf.mp4">Watch the 25-second video</a>. The app draws at real speed. The wait while the model thinks is cut.</p>
+  <p><strong>Talk to your Mac. It does the work.</strong></p>
+  <p>
+    <a href="https://github.com/luizsdev/mindsurf/releases/latest"><img src="https://img.shields.io/github/v/release/luizsdev/mindsurf?style=for-the-badge&label=Download&color=073CF2&labelColor=091849" alt="Download the latest release" /></a>
+    <img src="https://img.shields.io/badge/macOS-14%2B%20%C2%B7%20Apple%20Silicon-073CF2?style=for-the-badge&labelColor=091849" alt="macOS 14 or later, Apple Silicon" />
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-073CF2?style=for-the-badge&labelColor=091849" alt="MIT license" /></a>
+  </p>
+  <br />
+  <p><em>“Can you draw a cat?”</em></p>
+  <img src="docs/demo.webp" alt="Mindsurf hears the question and draws a cat in Excalidraw" width="780" />
+  <p><sub>Drawn by the app, at real speed. Thinking time is cut. <a href="https://github.com/luizsdev/mindsurf/releases/latest/download/mindsurf.mp4">Watch with sound</a></sub></p>
 </div>
 
 Mindsurf is a free, open-source voice assistant for macOS. Speech is recognized on your Mac. Simple commands run right away without an AI model. Everything else goes to a cloud model you choose, with your own API key or your ChatGPT plan.
