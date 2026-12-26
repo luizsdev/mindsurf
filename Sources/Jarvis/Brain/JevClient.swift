@@ -159,7 +159,37 @@ public final class JevClient: @unchecked Sendable {
         )
     }
 
-    // MARK: - 4. Semantic AX Element Picker via Jev `choice` (~100 ms)
+    // MARK: - 4. Semantic AX Element Picker via Jev `choice` + parallel `noul` existence guard (~100 ms)
+
+    public static let minExistenceConfidence: Double = 0.55
+
+    public static func buildChooseAXNodeQuestions(criteria: [String: String]) -> [String: Any] {
+        [
+            "element_id": [
+                "type": "choice",
+                "instructions": "Select the single accessibility element that best matches `requested_target`, or `none` if no listed element matches.",
+                "criteria": criteria
+            ],
+            "target_exists": [
+                "type": "noul",
+                "instructions": "Does one of the listed accessibility elements genuinely match `requested_target`? Answer 1 if a genuine match is listed, or 0 if none match."
+            ]
+        ]
+    }
+
+    public static func resolveChooseAXNode(
+        answers: [String: Any],
+        minExistence: Double = minExistenceConfidence
+    ) -> (choice: String, confidence: Double)? {
+        if let exists = extractNoul(from: answers, key: "target_exists"), exists < minExistence {
+            return nil
+        }
+        guard let picked = extractChoice(from: answers, key: "element_id"),
+              picked.choice != "none" else {
+            return nil
+        }
+        return picked
+    }
 
     public func chooseBestAXNode(
         targetDescription: String,
@@ -175,14 +205,7 @@ public final class JevClient: @unchecked Sendable {
         let state: [String: Any] = [
             "requested_target": targetDescription
         ]
-        let elementQ: [String: Any] = [
-            "type": "choice",
-            "instructions": "Select the single accessibility element that best matches `requested_target`, or `none` if no listed element matches.",
-            "criteria": criteria
-        ]
-        let questions: [String: Any] = [
-            "element_id": elementQ
-        ]
+        let questions = Self.buildChooseAXNodeQuestions(criteria: criteria)
 
         guard let resp = await callSystemOne(
             model: "jev-latest",
@@ -192,8 +215,7 @@ public final class JevClient: @unchecked Sendable {
             apiKey: apiKey
         ) else { return nil }
 
-        guard let picked = Self.extractChoice(from: resp.answers, key: "element_id"),
-              picked.choice != "none" else {
+        guard let picked = Self.resolveChooseAXNode(answers: resp.answers) else {
             return nil
         }
         return JevChoiceResult(
@@ -217,7 +239,7 @@ public final class JevClient: @unchecked Sendable {
                 "screen_img": [
                     "type": "image",
                     "format": "jpeg",
-                    "data_base64": "data:image/jpeg;base64,\(jpegData.base64EncodedString())"
+                    "data_base64": jpegData.base64EncodedString()
                 ]
             ],
             "questions": [

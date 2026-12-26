@@ -86,6 +86,20 @@ enum DrawingSurface {
     }
 }
 
+/// When marks on the screen stay and when they go.
+enum MarkPolicy {
+    /// A refused press, or one still waiting for a yes, changed nothing: what the marks point at is still there.
+    static func goesAfterPress(failed: Bool, waiting: Bool) -> Bool { !failed && !waiting }
+
+    /// Marks planned over one app are not drawn over another that came to the front since.
+    static func mayDraw(planned: pid_t?, front: pid_t?, own: pid_t) -> Bool {
+        guard let planned, planned > 0, let front, front > 0, front != own else { return true }
+        return planned == front
+    }
+
+    static let stoppedWithMarks = "The marks are on the screen. I stopped there because my next step didn't work."
+}
+
 /// Mindsurf's own marks on the screen, never the contents of an app.
 enum ScreenMarks {
     static func clearRequested(_ text: String) -> Bool {

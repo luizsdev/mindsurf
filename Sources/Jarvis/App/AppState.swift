@@ -434,6 +434,7 @@ public final class CursorOverlayState: ObservableObject {
         }
         lastInput = completion ? nil : (point, Date())
         PointerStage.shared.click(at: point, rect: rect.flatMap { $0.contains(point) ? $0 : nil })
+        SurfMarkPulse.shared.trigger()
     }
 
     @Published public var agentCursorPoint: CGPoint? = nil

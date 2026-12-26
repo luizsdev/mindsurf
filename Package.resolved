@@ -1,5 +1,5 @@
 {
-  "originHash" : "25195ef37264423e6c29515e72a6c149f841556fb8aa50dc7fee027b404e10bd",
+  "originHash" : "90f4f46d7a3efee868c09e930d4fd81030187706df51a68d06147ee33f0ff23a",
   "pins" : [
     {
       "identity" : "fluidaudio",
@@ -8,6 +8,15 @@
       "state" : {
         "revision" : "a4a2679591e9c9c2fa73c417f60c5cdc1930bdfb",
         "version" : "0.18.7"
+      }
+    },
+    {
+      "identity" : "windowdelta",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/luizsdev/WindowDelta.git",
+      "state" : {
+        "revision" : "21c862d4e4be3460f56928afca0b073aa08a764b",
+        "version" : "0.2.1"
       }
     }
   ],

@@ -439,12 +439,15 @@ public final class ScreenVisionEngine: @unchecked Sendable {
     private var liveAudioBufferSeconds: Int = 90
     private var currentStreamCapturesAudio: Bool = false
     private var isBufferStarting = false
+    /// Raised by every stop, so a stream still opening at that moment is closed instead of left running.
+    private var bufferStops = 0
     private var isRetargetingDisplay = false
     private var isStreamSuspended = false
     private var isActingHighFPS = false
     private var settleHighFPSCount = 0
     private var currentStreamHighFPS = false
     private var latestRaw: RawBufferedFrame?
+    private var previousRaw: RawBufferedFrame?
     private var latestMaterialized: MaterializedFrame?
     private var lastCapturedCache: CachedCaptureImage?
     private var ocrSnapshotCache: [CachedOCRSnapshot] = []
@@ -617,6 +620,7 @@ public final class ScreenVisionEngine: @unchecked Sendable {
             liveStream = nil
             liveOutput = nil
             latestRaw = nil
+            previousRaw = nil
             latestMaterialized = nil
             lastCapturedCache = nil
             ocrSnapshotCache.removeAll(keepingCapacity: false)
@@ -625,6 +629,7 @@ public final class ScreenVisionEngine: @unchecked Sendable {
             lastHistoryDHash = nil
             latestRawHash = 0
             isBufferStarting = false
+            bufferStops &+= 1
             isStreamSuspended = false
             awaitingPostActionSince = nil
             lastFrameConfirmedUnchanged = false
@@ -679,6 +684,8 @@ public final class ScreenVisionEngine: @unchecked Sendable {
         }
         guard shouldUpdate else { return }
         if awaitApply {
+            let span = StageTimingRecorder.shared.start(.frameRate)
+            defer { StageTimingRecorder.shared.end(span) }
             await applyStreamFrameRateIfNeeded()
         } else {
             Task.detached(priority: .userInitiated) { [weak self] in
@@ -928,11 +935,26 @@ public final class ScreenVisionEngine: @unchecked Sendable {
         }
     }
 
+    private static let didEnsureHUDLock = OSAllocatedUnfairLock(initialState: false)
+
     private func launchLiveStream() async {
+        // macOS 27.3+ ScreenCaptureKit retains whichever NSWindow is first visible when capture starts.
+        // Ensure the lightweight HUD overlay is initialized before the first SCStream session.
+        let needsHUDInit = Self.didEnsureHUDLock.withLock { done -> Bool in
+            guard !done else { return false }
+            done = true
+            return true
+        }
+        if needsHUDInit {
+            await MainActor.run {
+                HUDOverlayController.shared.start(appState: AppState.shared)
+            }
+        }
+        let stops = lock.withLock { bufferStops }
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             guard !content.displays.isEmpty else {
-                lock.withLock { isBufferStarting = false }
+                lock.withLock { if bufferStops == stops { isBufferStarting = false } }
                 return
             }
             let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
@@ -981,6 +1003,7 @@ public final class ScreenVisionEngine: @unchecked Sendable {
                         self.lastHistoryRecordedAt = nil
                         self.lastHistoryDHash = nil
                         self.latestRaw = nil
+                        self.previousRaw = nil
                         self.latestMaterialized = nil
                         self.lastCapturedCache = nil
                         self.ocrSnapshotCache.removeAll(keepingCapacity: false)
@@ -1004,7 +1027,8 @@ public final class ScreenVisionEngine: @unchecked Sendable {
             }
             try await stream.startCapture()
 
-            let needsFPSResync: Bool = lock.withLock {
+            let needsFPSResync: Bool? = lock.withLock {
+                guard bufferStops == stops else { return nil }
                 liveStream = stream
                 liveOutput = output
                 liveDisplayBounds = bounds
@@ -1019,11 +1043,15 @@ public final class ScreenVisionEngine: @unchecked Sendable {
                 let desiredNow = isActingHighFPS || settleHighFPSCount > 0
                 return desiredNow != highFPS
             }
+            guard let needsFPSResync else {
+                try? await stream.stopCapture()
+                return
+            }
             if needsFPSResync {
                 await applyStreamFrameRateIfNeeded()
             }
         } catch {
-            lock.withLock { isBufferStarting = false }
+            lock.withLock { if bufferStops == stops { isBufferStarting = false } }
         }
     }
 
@@ -1309,6 +1337,9 @@ public final class ScreenVisionEngine: @unchecked Sendable {
                         pendingDirtyRequiresFullOCR = true
                     }
                 }
+                if let existing = latestRaw {
+                    previousRaw = existing
+                }
                 latestRaw = RawBufferedFrame(
                     pixelBuffer: pixelBuffer,
                     logicalBounds: liveDisplayBounds,
@@ -1492,10 +1523,14 @@ public final class ScreenVisionEngine: @unchecked Sendable {
         guard visionH > 0.005, visionH < 0.25 else { return nil }
         let roi = CGRect(x: 0.0, y: visionMinY, width: 1.0, height: visionH)
 
+        let span = StageTimingRecorder.shared.start(.ocr)
+        defer { StageTimingRecorder.shared.end(span) }
         guard let fresh = try? VisionTextWorker.shared.read(rawCG, roi: roi) else { return nil }
         var merged = previousObservations.filter { !roi.intersects($0.boundingBox) }
         merged.append(contentsOf: fresh)
         let redacted = redactImageUsingObservations(rawCG, observations: merged)
+        // The bars could not be drawn: the full pass decides, and refuses the picture if it cannot either.
+        if redacted.redactedCount > 0 && redacted.image === rawCG { return nil }
         return (redacted.image, redacted.redactedCount, merged)
     }
 
@@ -1608,7 +1643,7 @@ public final class ScreenVisionEngine: @unchecked Sendable {
                                     baseRedactedCount = roiRes.redactedCount
                                     observations = roiRes.observations
                                 } else {
-                                    let res = PrivacyRedactor.redactImageWithObservations(rawCG)
+                                    let res = try PrivacyRedactor.redactImageWithObservations(rawCG)
                                     baseImage = res.image
                                     baseRedactedCount = res.redactedCount
                                     observations = res.observations
@@ -1691,7 +1726,7 @@ public final class ScreenVisionEngine: @unchecked Sendable {
                                 }
                                 let hasOverlays = !extraBoxes.isEmpty || retryMarkerInImage != nil
                                 let finalImage = hasOverlays
-                                    ? Self.renderOverlays(on: encodeBaseCG, blockedRects: extraBoxes, retryCrosshairTopLeft: retryMarkerInImage)
+                                    ? try Self.renderOverlays(on: encodeBaseCG, blockedRects: extraBoxes, retryCrosshairTopLeft: retryMarkerInImage)
                                     : encodeBaseCG
                                 if let finalJPEG = Self.encodeJPEG(finalImage, quality: jpegQuality) {
                                     let cropDHash = Self.computeDHash(croppedCG)
@@ -1773,7 +1808,7 @@ public final class ScreenVisionEngine: @unchecked Sendable {
                             if hasOverlays {
                                 let encodeBaseCG = needsDownscale ? Self.downscaleImage(baseCG, maxWidth: maxWidth) : baseCG
                                 actualEncodedSize = CGSize(width: encodeBaseCG.width, height: encodeBaseCG.height)
-                                let overlaid = Self.renderOverlays(
+                                let overlaid = try Self.renderOverlays(
                                     on: encodeBaseCG,
                                     blockedRects: extraBoxes,
                                     retryCrosshairTopLeft: retryMarkerInImage
@@ -2032,7 +2067,7 @@ public final class ScreenVisionEngine: @unchecked Sendable {
         var baseRedactedCount = 0
         var coldObservations: [VNRecognizedTextObservation]? = nil
         if privacyShieldEnabled {
-            let redacted = PrivacyRedactor.redactImageWithObservations(cgImage)
+            let redacted = try PrivacyRedactor.redactImageWithObservations(cgImage)
             cgImage = redacted.image
             baseRedactedCount = redacted.redactedCount
             coldObservations = redacted.observations
@@ -2057,7 +2092,7 @@ public final class ScreenVisionEngine: @unchecked Sendable {
 
         let finalImage: CGImage
         if !extraBoxes.isEmpty || retryMarkerInImage != nil {
-            finalImage = Self.renderOverlays(
+            finalImage = try Self.renderOverlays(
                 on: baseRedactedImage,
                 blockedRects: extraBoxes,
                 retryCrosshairTopLeft: retryMarkerInImage
@@ -2168,12 +2203,11 @@ public final class ScreenVisionEngine: @unchecked Sendable {
             ? Self.downscaleImage(cached.cgImage, maxWidth: Int(frame.encodedSize.width.rounded()))
             : cached.cgImage
 
-        let overlaid = Self.renderOverlays(
+        guard let overlaid = try? Self.renderOverlays(
             on: matchedBase,
             blockedRects: extraBoxes,
             retryCrosshairTopLeft: retryMarker
-        )
-        guard let jpeg = Self.encodeJPEG(overlaid, quality: jpegQuality) else {
+        ), let jpeg = Self.encodeJPEG(overlaid, quality: jpegQuality) else {
             return nil
         }
         return CapturedFrame(
@@ -2703,7 +2737,7 @@ public final class ScreenVisionEngine: @unchecked Sendable {
         on image: CGImage,
         blockedRects: [CGRect],
         retryCrosshairTopLeft pt: CGPoint?
-    ) -> CGImage {
+    ) throws -> CGImage {
         guard !blockedRects.isEmpty || pt != nil else { return image }
         let w = image.width
         let h = image.height
@@ -2726,7 +2760,8 @@ public final class ScreenVisionEngine: @unchecked Sendable {
             space: fallbackCS,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )
-        guard let ctx else { return image }
+        // Password fields are covered here. Without the bars the picture must not leave.
+        guard let ctx else { throw VisionError.encodeFailed }
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
         if !blockedRects.isEmpty {
             ctx.setFillColor(CGColor(red: 0.04, green: 0.04, blue: 0.05, alpha: 1.0))
@@ -2746,7 +2781,8 @@ public final class ScreenVisionEngine: @unchecked Sendable {
             ctx.addLine(to: CGPoint(x: cx, y: cy + 20))
             ctx.strokePath()
         }
-        return ctx.makeImage() ?? image
+        guard let out = ctx.makeImage() else { throw VisionError.encodeFailed }
+        return out
     }
 
     /// Backwards-compatible helper capturing the active display.
@@ -3143,7 +3179,7 @@ public final class ScreenVisionEngine: @unchecked Sendable {
             guard var stitchedCG = ctx.makeImage() else { return nil }
             var redactedCount = 0
             if privacyShieldEnabled {
-                let res = PrivacyRedactor.redactImageWithObservations(stitchedCG)
+                guard let res = try? PrivacyRedactor.redactImageWithObservations(stitchedCG) else { return nil }
                 stitchedCG = res.image
                 redactedCount = res.redactedCount
             }
@@ -3189,7 +3225,9 @@ public final class ScreenVisionEngine: @unchecked Sendable {
 
     private static func encodeJPEG(_ image: CGImage, quality: CGFloat, recordTiming: Bool = true) -> Data? {
         let encodeStart = CFAbsoluteTimeGetCurrent()
+        let span = recordTiming ? StageTimingRecorder.shared.start(.encode) : nil
         defer {
+            StageTimingRecorder.shared.end(span)
             if recordTiming {
                 encodeTiming.record((CFAbsoluteTimeGetCurrent() - encodeStart) * 1000.0)
             }
@@ -3477,6 +3515,73 @@ public final class ScreenVisionEngine: @unchecked Sendable {
             return Self.computeROIDHash(cache.cgImage, centerTopLeft: centerPx, roiSize: roiLogicalSize * max(sx, sy))
         }
         return nil
+    }
+
+    /// Brightness of the pixels inside a global top-left rectangle, from the newest live frame.
+    func windowPixels(in rect: CGRect) -> WindowPixels? {
+        guard let raw = lock.withLock({ latestRaw }), !raw.logicalBounds.isEmpty else { return nil }
+        let area = raw.logicalBounds.intersection(rect)
+        let buffer = raw.pixelBuffer
+        guard !area.isNull, area.width >= 16, area.height >= 16,
+              CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA,
+              CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        let pw = CVPixelBufferGetWidth(buffer), ph = CVPixelBufferGetHeight(buffer)
+        let stride = CVPixelBufferGetBytesPerRow(buffer)
+        guard let base = CVPixelBufferGetBaseAddress(buffer), stride >= pw * 4 else { return nil }
+        let bytes = base.assumingMemoryBound(to: UInt8.self)
+        let sx = CGFloat(pw) / raw.logicalBounds.width, sy = CGFloat(ph) / raw.logicalBounds.height
+        let x0 = max(0, Int((area.minX - raw.logicalBounds.minX) * sx)), x1 = min(pw, Int((area.maxX - raw.logicalBounds.minX) * sx))
+        let y0 = max(0, Int((area.minY - raw.logicalBounds.minY) * sy)), y1 = min(ph, Int((area.maxY - raw.logicalBounds.minY) * sy))
+        guard x1 > x0, y1 > y0 else { return nil }
+        var luma = [UInt8]()
+        luma.reserveCapacity((x1 - x0) * (y1 - y0))
+        for y in y0..<y1 {
+            for x in x0..<x1 {
+                let o = y * stride + x * 4
+                luma.append(UInt8((29 &* UInt32(bytes[o]) &+ 150 &* UInt32(bytes[o &+ 1]) &+ 77 &* UInt32(bytes[o &+ 2])) >> 8))
+            }
+        }
+        return WindowPixels(frame: area, width: x1 - x0, height: y1 - y0, luma: luma)
+    }
+
+    /// Reuses `latestRaw` directly via `WindowDelta 0.2.0`'s CVPixelBuffer crop API (zero extra capture stream).
+    func windowDeltaSnapshot(in rect: CGRect) -> VisualSnapshot? {
+        guard let raw = lock.withLock({ latestRaw }), !raw.logicalBounds.isEmpty else { return nil }
+        return WindowDeltaAdapter.shared.snapshot(
+            pixelBuffer: raw.pixelBuffer,
+            displayLogicalBounds: raw.logicalBounds,
+            windowFrame: rect,
+            capturedAt: raw.capturedAt
+        )
+    }
+
+    /// Returns the current window snapshot and (when available within 2.5 s) the previous ring snapshot
+    /// for temporal instability filtering.
+    func windowDeltaBaseline(in rect: CGRect) -> (before: VisualSnapshot, earlier: VisualSnapshot?)? {
+        let pair = lock.withLock { (latestRaw, previousRaw) }
+        guard let raw = pair.0, !raw.logicalBounds.isEmpty,
+              let before = WindowDeltaAdapter.shared.snapshot(
+                pixelBuffer: raw.pixelBuffer,
+                displayLogicalBounds: raw.logicalBounds,
+                windowFrame: rect,
+                capturedAt: raw.capturedAt
+              ) else {
+            return nil
+        }
+        var earlier: VisualSnapshot? = nil
+        if let prev = pair.1,
+           prev.logicalBounds == raw.logicalBounds,
+           (raw.capturedAt - prev.capturedAt) >= 0,
+           (raw.capturedAt - prev.capturedAt) <= 2.5 {
+            earlier = WindowDeltaAdapter.shared.snapshot(
+                pixelBuffer: prev.pixelBuffer,
+                displayLogicalBounds: prev.logicalBounds,
+                windowFrame: rect,
+                capturedAt: prev.capturedAt
+            )
+        }
+        return (before: before, earlier: earlier)
     }
 
     /// Fast (<15 µs) average perceptual luminance (`0.0` = pure black ... `1.0` = pure white) inside a normalized

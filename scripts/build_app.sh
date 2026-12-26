@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="Mindsurf"
 SWIFT_EXEC_NAME="Mindsurf"
-OUTPUT_DIR="${MINDSURF_OUTPUT_DIR:-$ROOT_DIR/build/0.3.0}"
+OUTPUT_DIR="${MINDSURF_OUTPUT_DIR:-$ROOT_DIR/build/0.3.1}"
 mkdir -p "$OUTPUT_DIR"
 APP_DIR="$OUTPUT_DIR/$APP_NAME.app"
 if [[ -e "$APP_DIR" ]]; then
@@ -20,7 +20,7 @@ if [[ -z "${RAW_VERSION}" && "${GITHUB_REF_NAME:-}" == v[0-9]* ]]; then
   RAW_VERSION="${GITHUB_REF_NAME#v}"
 fi
 BUNDLE_SHORT_VERSION="${RAW_VERSION#v}"
-BUNDLE_SHORT_VERSION="${BUNDLE_SHORT_VERSION:-0.3.0}"
+BUNDLE_SHORT_VERSION="${BUNDLE_SHORT_VERSION:-0.3.1}"
 BUNDLE_VERSION="${2:-${MINDSURF_BUILD_NUMBER:-${GITHUB_RUN_NUMBER:-8}}}"
 
 echo "Building ${APP_NAME} ${BUNDLE_SHORT_VERSION} (${BUNDLE_VERSION}) (release, Apple Silicon)..."
@@ -58,6 +58,19 @@ fi
 
 cp LICENSE "$CONTENTS_DIR/Resources/LICENSES/Benson-MIT.txt"
 cp Notices/*.txt "$CONTENTS_DIR/Resources/LICENSES/"
+
+# Bundle WindowDelta MIT & Blood kernel license notices + optional macOS 15+ Blood kernel dylib.
+# On macOS 14 (or when absent), WindowDelta automatically falls back to native Swift SIMD.
+WD_CHECKOUT="${BUILD_SCRATCH}/checkouts/WindowDelta"
+if [[ -d "${WD_CHECKOUT}" ]]; then
+  if [[ -f "${WD_CHECKOUT}/LICENSE" ]]; then
+    cp "${WD_CHECKOUT}/LICENSE" "$CONTENTS_DIR/Resources/LICENSES/WindowDelta-MIT.txt"
+  fi
+  if [[ -d "${WD_CHECKOUT}/Vendor/Blood" ]]; then
+    mkdir -p "$CONTENTS_DIR/Resources/LICENSES/WindowDelta-Blood"
+    cp -R "${WD_CHECKOUT}/Vendor/Blood/." "$CONTENTS_DIR/Resources/LICENSES/WindowDelta-Blood/"
+  fi
+fi
 
 # Bundle zero-Python native Earlybird-29M weights & tokenizer (~17.6 MB, MIT) if staged
 if [[ -f "${ROOT_DIR}/Resources/Earlybird/earlybird.safetensors" ]]; then
@@ -160,6 +173,27 @@ fi
 for helper in "${HELPERS_DIR}"/darian-*(N); do
   codesign "${HELPER_SIGN_ARGS[@]}" "${helper}"
 done
+
+# Embed & sign WindowDelta's optional macOS 15+ Blood SIMD kernel dylib into Contents/Frameworks/
+# before signing the outer bundle (preserving Hardened Runtime & Library Validation).
+WD_KERNEL="${BUILD_SCRATCH}/checkouts/WindowDelta/Sources/Resources/libWindowDeltaKernel.dylib"
+if [[ -f "${WD_KERNEL}" ]]; then
+  mkdir -p "${CONTENTS_DIR}/Frameworks"
+  cp "${WD_KERNEL}" "${CONTENTS_DIR}/Frameworks/libWindowDeltaKernel.dylib"
+  codesign "${HELPER_SIGN_ARGS[@]}" "${CONTENTS_DIR}/Frameworks/libWindowDeltaKernel.dylib"
+fi
+
+# Experimental: llama.cpp's server for the local Holo vision model. The model itself stays in
+# ~/Library/Application Support/Mindsurf/Holo. MINDSURF_LLAMA_DIR is an unpacked llama.cpp release.
+if [[ "${MINDSURF_HOLO:-0}" == 1 ]]; then
+  llama="${MINDSURF_LLAMA_DIR:-${ROOT_DIR}/build/swooplet-lab/llama-b13368}"
+  mkdir -p "$HELPERS_DIR/Holo"
+  for f in llama-server libllama-server-impl.dylib lib{llama-common,llama,mtmd,ggml,ggml-base,ggml-cpu,ggml-metal,ggml-blas,ggml-rpc}.1.dylib; do
+    cp -L "$llama/$f" "$HELPERS_DIR/Holo/$f"
+    codesign --force --sign "$SIGN_IDENTITY" "$HELPERS_DIR/Holo/$f"
+  done
+  cp "$llama/LICENSE" "${CONTENTS_DIR}/Resources/llama.cpp-LICENSE.txt"
+fi
 
 # A self-signed certificate has no Apple team ID, so the Keychain would ask again after every build.
 # The key helper stays byte-identical between builds and keeps its approval.

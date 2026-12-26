@@ -361,24 +361,37 @@ public enum PrivacyRedactor {
     public static func redactImageWithObservations(
         _ image: CGImage,
         extraBlockedRects: [CGRect] = []
-    ) -> (image: CGImage, redactedCount: Int, observations: [VNRecognizedTextObservation]) {
-        mask(image, extraBlockedRects: extraBlockedRects, results: try? VisionTextWorker.shared.read(image))
+    ) throws -> (image: CGImage, redactedCount: Int, observations: [VNRecognizedTextObservation]) {
+        let span = StageTimingRecorder.shared.start(.ocr)
+        defer { StageTimingRecorder.shared.end(span) }
+        return try maskedOrThrow(image, extraBlockedRects: extraBlockedRects) { try VisionTextWorker.shared.read(image) }
+    }
+
+    enum MaskError: Error { case notDrawn }
+
+    /// A picture whose text could not be read, or whose bars could not be drawn, is never returned: nobody knows
+    /// what it shows. Reading gets a second try, since Vision sometimes fails once.
+    static func maskedOrThrow(_ image: CGImage, extraBlockedRects: [CGRect] = [], read: () throws -> [VNRecognizedTextObservation]) throws
+        -> (image: CGImage, redactedCount: Int, observations: [VNRecognizedTextObservation]) {
+        let lines: [VNRecognizedTextObservation]
+        do { lines = try read() } catch { lines = try read() }
+        let masked = mask(image, extraBlockedRects: extraBlockedRects, results: lines)
+        if masked.redactedCount > 0 && masked.image === image { throw MaskError.notDrawn }
+        return masked
     }
 
     static func imageForLiveSharing(_ image: CGImage) -> CGImage? {
-        guard let lines = try? VisionTextWorker.shared.read(image) else { return nil }
-        let masked = mask(image, extraBlockedRects: [], results: lines)
-        return masked.redactedCount > 0 && masked.image === image ? nil : masked.image
+        try? redactImageWithObservations(image).image
     }
 
-    private static func mask(_ image: CGImage, extraBlockedRects: [CGRect], results: [VNRecognizedTextObservation]?)
+    private static func mask(_ image: CGImage, extraBlockedRects: [CGRect], results: [VNRecognizedTextObservation])
         -> (image: CGImage, redactedCount: Int, observations: [VNRecognizedTextObservation]) {
         var boxesToMask: [CGRect] = extraBlockedRects
         var observations: [VNRecognizedTextObservation] = []
         let imgW = CGFloat(image.width)
         let imgH = CGFloat(image.height)
 
-        if let results {
+        if !results.isEmpty {
             observations = results
             let padX: CGFloat = 6
             let padY: CGFloat = 4
@@ -467,8 +480,8 @@ public enum PrivacyRedactor {
 
     /// Run fast local ANE OCR on a captured screenshot + overlay opaque black bars over detected secrets
     /// and any known secure-text-field rectangles (`extraBlockedRects` in CGContext bottom-left image pixel coordinates).
-    public static func redactImage(_ image: CGImage, extraBlockedRects: [CGRect] = []) -> (image: CGImage, redactedCount: Int) {
-        let res = redactImageWithObservations(image, extraBlockedRects: extraBlockedRects)
+    public static func redactImage(_ image: CGImage, extraBlockedRects: [CGRect] = []) throws -> (image: CGImage, redactedCount: Int) {
+        let res = try redactImageWithObservations(image, extraBlockedRects: extraBlockedRects)
         return (res.image, res.redactedCount)
     }
 

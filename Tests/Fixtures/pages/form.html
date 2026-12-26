@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Form Fixture</title>
+<style>
+  body { font-family: -apple-system, sans-serif; padding: 32px; background: #f8fafc; color: #0f172a; }
+  form { max-width: 420px; background: white; border: 1px solid #cbd5e1; border-radius: 10px; padding: 20px; }
+  label { display: block; margin-top: 12px; font-weight: 600; }
+  select, input { width: 100%; padding: 8px; margin-top: 4px; font-size: 14px; }
+  button { margin-top: 18px; padding: 10px 16px; background: #2563eb; color: white; border: 0; border-radius: 6px; cursor: pointer; }
+  #result { margin-top: 12px; font-family: monospace; }
+</style>
+</head>
+<body>
+  <form id="profile-form" onsubmit="event.preventDefault(); document.getElementById('result').textContent = `${month.value}-${day.value}-${year.value}`;">
+    <h1>Create Profile</h1>
+    <label for="name">Name</label>
+    <input id="name" name="name" placeholder="Full name" />
+    <label for="month">Month</label>
+    <select id="month" name="month">
+      <option>January</option><option>February</option><option>March</option><option>April</option>
+      <option>May</option><option>June</option><option>July</option><option>August</option>
+      <option>September</option><option>October</option><option>November</option><option>December</option>
+    </select>
+    <label for="day">Day</label>
+    <select id="day" name="day"></select>
+    <label for="year">Year</label>
+    <select id="year" name="year"></select>
+    <button type="submit">Submit</button>
+    <div id="result"></div>
+  </form>
+  <script>
+    const day = document.getElementById('day');
+    for (let d = 1; d <= 31; d++) day.add(new Option(String(d), String(d)));
+    const year = document.getElementById('year');
+    for (let y = 2026; y >= 1990; y--) year.add(new Option(String(y), String(y)));
+    year.value = '2024';
+  </script>
+</body>
+</html>

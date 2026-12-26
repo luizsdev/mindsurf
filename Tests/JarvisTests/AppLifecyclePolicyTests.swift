@@ -141,7 +141,7 @@ final class AppLifecyclePolicyTests: XCTestCase {
         )
         let lines = (full ?? "").components(separatedBy: "\n")
         XCTAssertEqual(lines.first, "Microphone: The microphone could not start.", "The most urgent line comes first")
-        XCTAssertTrue(lines.contains("Listening for follow-ups without the wake word"))
+        XCTAssertTrue(lines.contains("Live is listening for your next command"))
         XCTAssertTrue(lines.contains("Last problem (5 min ago): Your Anthropic API key was rejected."))
         XCTAssertEqual(lines.last, "Update available: v0.6")
 

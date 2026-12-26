@@ -604,14 +604,25 @@ public struct LLMFallbackTarget: Sendable {
 
     /// Same conversation, re-addressed to this provider. Provider-specific effort tokens are dropped.
     func rewrite(_ payload: LLMRequestPayload) -> LLMRequestPayload {
+        let fallbackModel = modelID(for: payload.tier)
+        let keepFormat: PlannerWireFormat
+        if payload.wireFormat == .canonicalLines && (label == "Codex" || fallbackModel.lowercased().contains("inkling")) {
+            keepFormat = .jsonTool
+        } else {
+            keepFormat = payload.wireFormat
+        }
+        let rewrittenPrompt = keepFormat == payload.wireFormat
+            ? payload.systemPrompt
+            : JarvisPrompts.systemPrompt(for: keepFormat)
         var copy = LLMRequestPayload(
-            systemPrompt: payload.systemPrompt,
+            systemPrompt: rewrittenPrompt,
             messages: payload.messages,
             tier: payload.tier,
-            modelID: modelID(for: payload.tier),
+            modelID: fallbackModel,
             apiKey: apiKey,
             customBaseURL: customBaseURL,
-            reasoningEffort: payload.reasoningEffort
+            reasoningEffort: payload.reasoningEffort,
+            wireFormat: keepFormat
         )
         copy.toolChoiceAuto = payload.toolChoiceAuto
         return copy

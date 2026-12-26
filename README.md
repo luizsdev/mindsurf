@@ -128,7 +128,7 @@ On one M4 Pro with 24 GB, over 16 real voice requests, the median time from the 
 You need Swift 6.2 or later and the macOS 26 SDK or later.
 
 ```zsh
-./scripts/swiftpm.sh test
+./scripts/fast_test.sh --all
 MINDSURF_OUTPUT_DIR="$PWD/build/mine" MINDSURF_SIGN_IDENTITY=- ./scripts/build_app.sh
 open build/mine/Mindsurf.app
 ```
@@ -137,4 +137,4 @@ open build/mine/Mindsurf.app
 
 ## Licence and credits
 
-Mindsurf is released under the [MIT licence](LICENSE). It is based on [Benson](https://github.com/kenveroworks/benson) and adapts parts of [Freefall](https://github.com/walidboulanouar/freefall) and [OpenSky](https://github.com/saadkamal/opensky). It uses [FluidAudio](https://github.com/FluidInference/FluidAudio) and Earlybird. Full notices are in [Notices](Notices) and [Resources/LICENSES](Resources/LICENSES).
+Mindsurf is released under the [MIT licence](LICENSE). It is based on [Benson](https://github.com/kenveroworks/benson) and adapts parts of [Freefall](https://github.com/walidboulanouar/freefall) and [OpenSky](https://github.com/saadkamal/opensky). It uses [FluidAudio](https://github.com/FluidInference/FluidAudio), [WindowDelta](https://github.com/luizsdev/WindowDelta), and Earlybird. Full notices are in [Notices](Notices) and [Resources/LICENSES](Resources/LICENSES).

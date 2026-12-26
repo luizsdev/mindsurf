@@ -3634,7 +3634,9 @@ public final class WakeAndSTTManager {
             ? CFAbsoluteTimeGetCurrent() - lastOwnCommandHandedOffAt
             : nil
         if fromOpenSession, AppState.shared.useLocalAddresseeFilter,
-           !TargetIntent.interrupt(note), !OpenMicAddressee.allowsSteering(note, secondsSinceOwnCommand: sinceOwnCommand) {
+           !TargetIntent.interrupt(note), !TargetIntent.cancelsJob(note),
+           !(AppState.shared.isLiveMode ? OpenMicAddressee.allowsLiveSteering(note, secondsSinceOwnCommand: sinceOwnCommand)
+                : OpenMicAddressee.allowsSteering(note, secondsSinceOwnCommand: sinceOwnCommand)) {
             AppState.shared.appendLog("Live: ignored unrelated speech during a task")
             return
         }

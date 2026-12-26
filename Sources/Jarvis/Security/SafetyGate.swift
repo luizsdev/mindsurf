@@ -72,19 +72,23 @@ public struct SafetyOutboundContext: Sendable, Equatable {
     public var guardUnrequestedLinks: Bool
     /// Exact URLs returned by `web_search` in this session. An attacker cannot put session data into those.
     public var searchResultURLs: Set<String>
+    /// Address of the page in front, when a browser is. Many chats never say what they are in the title.
+    public var pageURL: String
 
     public init(
         recentTypedText: String = "",
         windowTitle: String = "",
         confirmSends: Bool = true,
         guardUnrequestedLinks: Bool = true,
-        searchResultURLs: Set<String> = []
+        searchResultURLs: Set<String> = [],
+        pageURL: String = ""
     ) {
         self.recentTypedText = recentTypedText
         self.windowTitle = windowTitle
         self.confirmSends = confirmSends
         self.guardUnrequestedLinks = guardUnrequestedLinks
         self.searchResultURLs = searchResultURLs
+        self.pageURL = pageURL
     }
 }
 
@@ -816,7 +820,10 @@ public final class SafetyGate {
 
         case "ax_press", "ocr_click", "press", "click", "double_click":
             // Inspect BOTH the real OS-resolved AX element title AND the LLM-provided label/target
-            let candidates = [targetElementTitle, action.label, action.target]
+            // An icon without a name is judged by what the planner says it is. With a name, the description is left
+            // out: it mentions what is around the target ("upvote arrow of the post How to delete ...").
+            let unnamed = (targetElementTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let candidates = [targetElementTitle, action.label, action.target, unnamed ? Self.described(action.target_text) : nil]
                 .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
             for rawCandidate in candidates {
@@ -841,7 +848,7 @@ public final class SafetyGate {
                     }
                     let isGuardedSend = outbound.confirmSends
                         && containsWholePhrase("send", in: low)
-                        && isMessagingContext(app: effectiveApp, windowTitle: outbound.windowTitle)
+                        && isMessagingContext(app: effectiveApp, windowTitle: outbound.windowTitle, browserURL: outbound.pageURL)
                     return SafetyRisk(
                         reason: webTainted
                             ? "Irreversible, privileged, or outbound UI action requested after web content"
@@ -992,6 +999,19 @@ public final class SafetyGate {
         "instagram.com/direct"
     ]
 
+    /// The part of a description that says what the thing is, without where it is or what it belongs to:
+    /// "blue send icon to the right of the message box" gives "blue send icon".
+    nonisolated static func described(_ text: String?) -> String? {
+        guard let text else { return nil }
+        let places: Set<String> = ["of", "in", "on", "at", "for", "with", "from", "next", "beside", "near", "under", "above", "below", "titled", "named"]
+        let words = text.split(whereSeparator: \.isWhitespace)
+        let end = words.indices.first { i in
+            let word = words[i].lowercased()
+            return i > 0 && (places.contains(word) || (word == "to" && i + 1 < words.count && words[i + 1].lowercased() == "the"))
+        } ?? words.count
+        return String(words[..<end].joined(separator: " ").prefix(36))
+    }
+
     public nonisolated static func isMessagingContext(
         app: String,
         windowTitle: String,
@@ -1027,7 +1047,7 @@ public final class SafetyGate {
         webTainted: Bool = false
     ) -> SafetyRisk? {
         let typed = outbound.recentTypedText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !typed.isEmpty, isMessagingContext(app: app, windowTitle: outbound.windowTitle) else { return nil }
+        guard !typed.isEmpty, isMessagingContext(app: app, windowTitle: outbound.windowTitle, browserURL: outbound.pageURL) else { return nil }
         let title = outbound.windowTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let place = title.isEmpty ? app : "\(app): \(title.prefix(44))"
         let reason = webTainted

@@ -140,6 +140,33 @@ public final class ModernSpeechEngine {
         }
     }
 
+    /// Ordered, deduplicated locale candidates for macOS 26+ `SpeechTranscriber`.
+    /// Prefers the user's macOS languages (mapping bare `pt`/`en` to `pt-BR`/`en-US`) and always
+    /// includes `en-US` and `pt-BR` fallbacks.
+    public static func candidateLocaleIdentifiers(preferredLanguages: [String] = Locale.preferredLanguages) -> [String] {
+        var result: [String] = []
+        func appendUnique(_ id: String) {
+            let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            if !result.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+                result.append(trimmed)
+            }
+        }
+        for lang in preferredLanguages {
+            let normalized = lang.replacingOccurrences(of: "_", with: "-")
+            let lower = normalized.lowercased()
+            appendUnique(normalized)
+            if lower.hasPrefix("pt") {
+                appendUnique("pt-BR")
+            } else if lower.hasPrefix("en") {
+                appendUnique("en-US")
+            }
+        }
+        appendUnique("en-US")
+        appendUnique("pt-BR")
+        return result
+    }
+
     /// Start macOS 26 `SpeechAnalyzer` + `SpeechTranscriber`. Returns `false` if unavailable so caller
     /// can fall back seamlessly to legacy `SFSpeechRecognizer`.
     public func start(
@@ -151,9 +178,17 @@ public final class ModernSpeechEngine {
         await stop()
 
         guard SpeechTranscriber.isAvailable else { return false }
-        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en-US")) else {
+        var resolvedLocale: Locale?
+        for candidate in Self.candidateLocaleIdentifiers() {
+            if let supported = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: candidate)) {
+                resolvedLocale = supported
+                break
+            }
+        }
+        guard let locale = resolvedLocale else {
             return false
         }
+        AppState.shared.appendLog("ModernSpeechEngine using locale \(locale.identifier)")
 
         // Omit `.fastResults` so Apple's transformer keeps maximum accuracy on names/proper nouns;
         // `.volatileResults` still streams live partials in real time, and `.audioTimeRange` enables exact CMTime slicing on reset!

@@ -21,6 +21,16 @@ struct Build61Tests {
         #expect(DrawingSurface.mayDraw(in: 20, planned: nil, isDrawingApp: false))
     }
 
+    @Test func marksSurviveARefusedPressAndStayWithTheirApp() {
+        #expect(!MarkPolicy.goesAfterPress(failed: true, waiting: false))
+        #expect(!MarkPolicy.goesAfterPress(failed: false, waiting: true))
+        #expect(MarkPolicy.goesAfterPress(failed: false, waiting: false))
+        #expect(MarkPolicy.mayDraw(planned: 10, front: 10, own: 1))
+        #expect(!MarkPolicy.mayDraw(planned: 10, front: 20, own: 1))
+        #expect(MarkPolicy.mayDraw(planned: 10, front: 1, own: 1))
+        #expect(MarkPolicy.mayDraw(planned: nil, front: 20, own: 1))
+    }
+
     @Test func strokeStepsDecodeAndRejectBadPoints() throws {
         let step = try JarvisPrompts.decodeActionStep(from: Data(#"{"op":"stroke","points":[[1,2],[30,40.5]]}"#.utf8))
         #expect(Stroke.points(step.points) == [CGPoint(x: 1, y: 2), CGPoint(x: 30, y: 40.5)])

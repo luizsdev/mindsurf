@@ -206,6 +206,52 @@ extension TargetIntent {
             && rect.map { $0.insetBy(dx: -1, dy: -1).contains(frame) } == true
     }
 
+    /// The page moved a little or the control was redrawn at another size: same kind, same name, still under the
+    /// point. Without a name the two places must be nearly the same.
+    static func onlyMoved(role: String, title: String, rect: CGRect?, toRole: String, toTitle: String, frame: CGRect) -> Bool {
+        guard let rect, !role.isEmpty, role == toRole, title == toTitle else { return false }
+        let shared = rect.intersection(frame), smaller = min(rect.width * rect.height, frame.width * frame.height)
+        // A list has many controls with one name ("Delete" on every row). One that moved a whole row is another one.
+        return !shared.isNull && smaller > 0 && shared.width * shared.height >= smaller * (title.isEmpty ? 0.8 : 0.5)
+    }
+
+    /// A browser may name the text of a link or button first and the control, or the box around its text, a moment
+    /// later. The names must agree. A part or box without a name must be about as small as the other, so a panel
+    /// that has just opened over the page is never taken for it. The caller checks the safety of both names again.
+    static func wraps(role: String, title: String, rect: CGRect?, toRole: String, toTitle: String, frame: CGRect) -> Bool {
+        let inner: Set<String> = ["AXStaticText", "AXImage", "AXHeading", "AXGroup", "AXGenericElement"]
+        let parts = inner.union(["AXLink"])
+        // A control and what is drawn inside it. Two different controls are never one target.
+        guard let rect, (parts.contains(role) && parts.contains(toRole))
+                || (inner.contains(role) && pressables.contains(toRole)) || (pressables.contains(role) && inner.contains(toRole))
+        else { return false }
+        let shared = rect.intersection(frame), smaller = min(rect.width * rect.height, frame.width * frame.height)
+        guard !shared.isNull, smaller > 0, shared.width * shared.height >= smaller * 0.8 else { return false }
+        let old = NamedClick.key(title), new = NamedClick.key(toTitle)
+        if old.isEmpty {
+            return !new.isEmpty && inner.contains(role) && frame.height <= max(60, rect.height * 2) && frame.width <= max(200, rect.width * 3)
+        }
+        if new.isEmpty { return !pressables.contains(toRole) && frame.height <= max(60, rect.height * 2) && frame.width <= max(200, rect.width * 3) }
+        return old == new || (min(old.count, new.count) >= 4 && (old.contains(new) || new.contains(old)))
+    }
+
+    static let pressables: Set<String> = ["AXButton", "AXMenuButton", "AXPopUpButton", "AXMenuItem", "AXRadioButton", "AXTab"]
+
+    static func presses(_ role: String) -> Bool {
+        pressables.contains(role) || ["AXCheckBox", "AXLink", "AXSwitch", "AXDisclosureTriangle"].contains(role)
+    }
+
+    /// Text or an icon inside a button that repeats the button's own press. A named part must belong to its name.
+    static func isPart(named part: String, of control: String) -> Bool {
+        let part = NamedClick.key(part)
+        return part.isEmpty || NamedClick.key(control).contains(part)
+    }
+
+    /// "Cancel it" while something is running. Asked only then, because on its own it may name a button.
+    static func cancelsJob(_ text: String) -> Bool {
+        ["cancel", "cancel it", "cancel that", "cancel this", "cancela", "cancela isso", "cancele", "cancelar"].contains(LiveSpeech.request(text))
+    }
+
     /// Refused before any input was sent, because the description of the target was out of date.
     static func unsentAndStale(_ detail: String) -> Bool {
         detail.hasPrefix("AX element #") || ["no live proof", "role changed", "title changed", "frame changed",

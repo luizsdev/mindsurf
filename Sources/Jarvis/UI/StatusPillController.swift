@@ -627,6 +627,82 @@ private struct DarkGlassPillBackdrop: NSViewRepresentable {
     }
 }
 
+/// GPU-composited Core Animation pulse dot shown inside the caption while Mindsurf is thinking or acting.
+private struct ActiveAccentDot: NSViewRepresentable {
+    var isAnimating: Bool
+
+    func makeNSView(context: Context) -> DotView { DotView() }
+    func updateNSView(_ view: DotView, context: Context) { view.setAnimating(isAnimating) }
+
+    final class DotView: NSView {
+        private let halo = CALayer()
+        private let core = CALayer()
+        private var animating = false
+
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            wantsLayer = true
+            let blue = NSColor(srgbRed: 0.027, green: 0.235, blue: 0.949, alpha: 1).cgColor
+            let cyan = NSColor(srgbRed: 0.0, green: 0.72, blue: 1.0, alpha: 0.45).cgColor
+            halo.backgroundColor = cyan
+            halo.cornerRadius = 4
+            halo.opacity = 0
+            core.backgroundColor = blue
+            core.cornerRadius = 3
+            layer?.addSublayer(halo)
+            layer?.addSublayer(core)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func layout() {
+            super.layout()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            let center = CGPoint(x: bounds.midX, y: bounds.midY)
+            halo.bounds = CGRect(x: 0, y: 0, width: 8, height: 8)
+            halo.position = center
+            core.bounds = CGRect(x: 0, y: 0, width: 6, height: 6)
+            core.position = center
+            CATransaction.commit()
+        }
+
+        func setAnimating(_ active: Bool) {
+            guard active != animating else { return }
+            animating = active
+            halo.removeAllAnimations()
+            core.removeAllAnimations()
+            guard active else {
+                halo.opacity = 0
+                core.opacity = 1
+                return
+            }
+            let pulseScale = CABasicAnimation(keyPath: "transform.scale")
+            pulseScale.fromValue = 0.85
+            pulseScale.toValue = 1.65
+            let pulseFade = CABasicAnimation(keyPath: "opacity")
+            pulseFade.fromValue = 0.85
+            pulseFade.toValue = 0.0
+            let haloGroup = CAAnimationGroup()
+            haloGroup.animations = [pulseScale, pulseFade]
+            haloGroup.duration = 1.25
+            haloGroup.repeatCount = .infinity
+            haloGroup.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            halo.add(haloGroup, forKey: "pulse")
+
+            let breathe = CABasicAnimation(keyPath: "opacity")
+            breathe.fromValue = 1.0
+            breathe.toValue = 0.65
+            breathe.duration = 0.625
+            breathe.autoreverses = true
+            breathe.repeatCount = .infinity
+            breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            core.add(breathe, forKey: "breathe")
+        }
+    }
+}
+
 // MARK: - Status mark + Mini-PiP + Confirm
 
 struct SkydiveStatusWidgetView: View {
@@ -794,7 +870,16 @@ struct SkydiveStatusWidgetView: View {
                 .accessibilityAction(named: compact ? "End Live" : "Stop") { compact ? endLive() : stop(recording) }
             if tells || isHovering || reduceMotion {
                 caption(label, compact: compact, recording: recording, working: working)
-                    .transition(reduceMotion ? .identity : .offset(y: -8).combined(with: .opacity).combined(with: .scale(scale: 0.9, anchor: .top)))
+                    .transition(
+                        reduceMotion
+                            ? .identity
+                            : .asymmetric(
+                                insertion: .offset(y: -6).combined(with: .opacity).combined(with: .scale(scale: 0.92, anchor: .top))
+                                    .animation(MindsurfMotion.press),
+                                removal: .offset(y: -4).combined(with: .opacity).combined(with: .scale(scale: 0.96, anchor: .top))
+                                    .animation(MindsurfMotion.liveOut)
+                            )
+                    )
             }
         }
         .onHover { isHovering = $0 }
@@ -819,8 +904,16 @@ struct SkydiveStatusWidgetView: View {
     }
 
     private func caption(_ label: String, compact: Bool, recording: Bool, working: Bool) -> some View {
-        HStack(spacing: 6) {
-            if recording { Circle().fill(Color(red: 1, green: 0.30, blue: 0.30)).frame(width: 8, height: 8) }
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let showWorkingPulse = working && !recording && !isErrorState && !appState.pausedByUserTakeover
+        return HStack(spacing: 6) {
+            if recording {
+                Circle().fill(Color(red: 1, green: 0.30, blue: 0.30)).frame(width: 8, height: 8)
+            } else if showWorkingPulse {
+                ActiveAccentDot(isAnimating: visibility.isVisible && !reduceMotion)
+                    .frame(width: 8, height: 8)
+                    .accessibilityHidden(true)
+            }
             Text(label)
                 .contentTransition(.opacity)
                 .font(.system(size: 12.5, weight: .semibold))
@@ -844,7 +937,7 @@ struct SkydiveStatusWidgetView: View {
         .frame(height: 28)
         .background(.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .strokeBorder(Porcelain.blue.opacity(appState.steeringNotedFlash ? 1 : 0.22), lineWidth: 1))
+            .strokeBorder(Porcelain.blue.opacity(appState.steeringNotedFlash ? 1 : (showWorkingPulse ? 0.36 : 0.22)), lineWidth: 1))
         .shadow(color: Porcelain.ink.opacity(0.16), radius: 4, y: 2)
         .frame(maxWidth: 300)
     }

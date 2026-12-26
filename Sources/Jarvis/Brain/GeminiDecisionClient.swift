@@ -163,7 +163,37 @@ public final class GeminiDecisionClient: @unchecked Sendable {
         )
     }
 
-    // MARK: - 3. Semantic AX Element Picker via `choice` (~120–170 ms)
+    // MARK: - 3. Semantic AX Element Picker via `choice` + parallel `noul` existence guard (~120–170 ms)
+
+    public static let minExistenceConfidence: Double = 0.55
+
+    public static func buildChooseAXNodeQuestions(criteria: [String: String]) -> [String: Any] {
+        [
+            "element_id": [
+                "type": "choice",
+                "instructions": "Select the single macOS accessibility element that best matches the requested UI target, or `none` if no listed element matches.",
+                "criteria": criteria
+            ],
+            "target_exists": [
+                "type": "noul",
+                "instructions": "Does one of the listed accessibility elements genuinely match `requested_target`? Answer 1 if a genuine match is listed, or 0 if none match."
+            ]
+        ]
+    }
+
+    public static func resolveChooseAXNode(
+        answers: [String: Any],
+        minExistence: Double = minExistenceConfidence
+    ) -> (choice: String, confidence: Double)? {
+        if let exists = extractNoul(from: answers, key: "target_exists"), exists < minExistence {
+            return nil
+        }
+        guard let picked = extractChoice(from: answers, key: "element_id"),
+              picked.choice != "none" else {
+            return nil
+        }
+        return picked
+    }
 
     public func chooseBestAXNode(
         targetDescription: String,
@@ -176,20 +206,13 @@ public final class GeminiDecisionClient: @unchecked Sendable {
         for el in capped {
             criteria["id_\(el.id)"] = "\(el.role): \(PrivacyRedactor.redactText(el.title).prefix(60))"
         }
-        let questions: [String: Any] = [
-            "element_id": [
-                "type": "choice",
-                "instructions": "Select the single macOS accessibility element that best matches the requested UI target, or `none` if no listed element matches.",
-                "criteria": criteria
-            ]
-        ]
+        let questions = Self.buildChooseAXNodeQuestions(criteria: criteria)
         let body = Self.buildTextDecisionBody(
             input: "Requested UI target: \(targetDescription)",
             questions: questions
         )
         guard let resp = await sendRawBody(body, apiKey: apiKey).result else { return nil }
-        guard let picked = Self.extractChoice(from: resp.answers, key: "element_id"),
-              picked.choice != "none" else {
+        guard let picked = Self.resolveChooseAXNode(answers: resp.answers) else {
             return nil
         }
         return JevChoiceResult(

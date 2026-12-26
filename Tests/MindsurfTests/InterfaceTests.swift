@@ -26,7 +26,8 @@ extension MindsurfTests {
                 #expect(stage.contains([shape.front, shape.back].filter { !$0.edge.isEmpty }.reduce(CGRect.null) { $0.union($1.edge.boundingBox) }))
             }
             let shape = ribbon.shape(), working = mood == .thinking || mood == .acting
-            #expect((shape.front.sparks.isEmpty && shape.back.sparks.isEmpty) != working)
+            let hasComet = shape.front.comet.contains(where: { !$0.isEmpty }) || shape.back.comet.contains(where: { !$0.isEmpty })
+            #expect(hasComet == working)
             #expect((shape.glow > 0.5) == working)
         }
         #expect(ribbon.isQuiet)

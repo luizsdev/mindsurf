@@ -68,6 +68,8 @@ public struct VoiceTurnTiming: Codable, Equatable, Sendable {
     public var feedbackFor: Int?
     /// Which local intent the request matched, such as "post" or "tabsRight". Never the words.
     public var intent: String?
+    /// Why each further look at the screen was needed, in order. `calls` has the model calls themselves.
+    public var rounds: [String]?
 }
 
 /// Records per-stage timestamps for each turn (speech end, commit, STT done, first token, first
@@ -218,6 +220,9 @@ public final class StageTimingRecorder: @unchecked Sendable {
 
     enum Work: String {
         case ax, screenshot, planner, httpHeaders, action, verifyClick, settle, media
+        case ocr, encode, triage, frameRate, clickResult, pageLoad
+        /// Holo looking for one target.
+        case grounding
     }
 
     struct Span: Sendable {
@@ -274,6 +279,14 @@ public final class StageTimingRecorder: @unchecked Sendable {
                   Date().timeIntervalSince(last.endedSpeakingAt) < 60 else { return }
             st.active?.feedback = verdict
             st.active?.feedbackFor = last.id
+        }
+    }
+
+    func noteRound(_ reason: String) {
+        state.withLock { st in
+            guard var turn = st.active, (turn.rounds?.count ?? 0) < 64 else { return }
+            turn.rounds = (turn.rounds ?? []) + [reason]
+            st.active = turn
         }
     }
 

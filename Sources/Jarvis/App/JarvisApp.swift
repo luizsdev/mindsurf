@@ -129,6 +129,9 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
 
         OpenAIClient.shared.useFastMode = state.useOpenAIFastMode
 
+        // Only experimental builds carry the Holo helper. There it finds the targets from the start.
+        if HoloVision.bundled { HoloVision.shared.setEnabled(true) }
+
         Task {
             // Loading recognition weights does not allocate an input graph or install a tap.
             if state.pushToTalkTrigger != .off && state.sttMode.usesEarlybirdTriggerWhenAvailable {
@@ -234,21 +237,23 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
 
         // Run lightweight 2 FPS SCStream ring buffer while awake, dynamically boosting to 12 FPS strictly during `.acting` / settle,
         // plus opt-in C9 RAM-only System Audio Ear (purged immediately on sleep or toggle-off!).
-        state.$isSessionAwake
+        // A typed request runs without a voice session. It needs the buffer too: without it no click can be seen to work.
+        let working = state.$phase.map { [.thinking, .acting, .confirming].contains($0) }.removeDuplicates()
+        state.$isSessionAwake.combineLatest(working)
             .combineLatest(state.$enablePrivacyShield, state.$excludedPrivacyApps)
             .combineLatest(state.$enableSystemAudioEar, state.$systemAudioBufferSeconds)
             .receive(on: RunLoop.main)
             .sink { combined, audioEar, audioSecs in
-                let (isAwake, privacyOn, _) = combined
+                let ((isAwake, isWorking), privacyOn, _) = combined
                 if !audioEar {
                     ScreenVisionEngine.shared.purgeSystemAudioBuffer()
                 }
-                if isAwake {
+                if isAwake || isWorking {
                     let excluded = privacyOn ? AppState.shared.excludedAppNameSet() : Set<String>()
                     ScreenVisionEngine.shared.startLiveBuffer(
                         privacyShieldEnabled: privacyOn,
                         excludedAppNames: excluded,
-                        captureSystemAudio: audioEar,
+                        captureSystemAudio: isAwake && audioEar,
                         audioBufferSeconds: audioSecs
                     )
                 } else {
@@ -366,10 +371,13 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
 
         // Auto-clear HUD annotations when the user switches away from or quits the annotated app.
         let wsCenter = NSWorkspace.shared.notificationCenter
+        FrontApp.shared.note(NSWorkspace.shared.frontmostApplication)
         wsCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)
             .receive(on: RunLoop.main)
             .sink { note in
-                let pid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
+                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                FrontApp.shared.note(app)
+                let pid = app?.processIdentifier
                 AppState.shared.handleWorkspaceAppChanged(activePID: pid)
             }
             .store(in: &cancellables)

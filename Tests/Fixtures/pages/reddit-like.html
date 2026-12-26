@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Reddit-like Fixture</title>
+<style>
+  * { box-sizing: border-box; font-family: -apple-system, sans-serif; }
+  body { margin: 0; display: flex; height: 100vh; background: #0f1115; color: #f1f3f5; }
+  aside { width: 220px; border-right: 1px solid #2b303a; padding: 12px; overflow-y: auto; }
+  aside a { display: block; padding: 8px 10px; color: #d8dde6; text-decoration: none; border-radius: 6px; margin-bottom: 4px; }
+  aside a:hover { background: #1e232c; }
+  main { flex: 1; overflow-y: auto; padding: 16px 24px; }
+  .post { background: #181c23; border: 1px solid #2b303a; border-radius: 10px; padding: 14px; margin-bottom: 12px; }
+  .post h2 { font-size: 16px; margin: 0 0 8px 0; }
+  .actions { display: flex; gap: 8px; align-items: center; }
+  button { background: #242a35; color: #f1f3f5; border: 1px solid #394150; border-radius: 6px; padding: 5px 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+  button svg { width: 14px; height: 14px; fill: currentColor; pointer-events: none; }
+  .collapsed { display: none; }
+  #status { position: fixed; bottom: 10px; right: 10px; background: #202735; padding: 6px 10px; border-radius: 6px; font-size: 12px; }
+</style>
+</head>
+<body>
+  <aside aria-label="Sidebar navigation">
+    <a href="#home">Home</a>
+    <a href="#iptv">r/IPTV_ZONENEW</a>
+    <a href="#macosbeta" id="macosbeta-link">r/MacOSBeta</a>
+    <a href="#swift">r/Swift</a>
+    <a href="#rust">r/rust</a>
+    <a href="#local">r/LocalLLaMA</a>
+  </aside>
+  <main id="feed" aria-label="Main feed">
+    <h1>r/MacOSBeta Feed</h1>
+    <div id="posts"></div>
+    <section class="post" id="comment-card">
+      <h2>Top Comment by alice</h2>
+      <div class="actions">
+        <button aria-label="Upvote" onclick="logAction('upvote')"><svg viewBox="0 0 16 16"><path d="M8 2l6 8H2z"/></svg></button>
+        <span id="vote-count">12</span>
+        <button aria-label="Downvote" onclick="logAction('downvote')"><svg viewBox="0 0 16 16"><path d="M8 14L2 6h12z"/></svg></button>
+        <button aria-label="Collapse comment" onclick="toggleComment()"><svg viewBox="0 0 16 16"><path d="M3 7h10v2H3z"/></svg></button>
+      </div>
+      <p id="comment-body">This beta feels noticeably snappier after resetting WindowServer cache.</p>
+    </section>
+  </main>
+  <div id="status">last: none</div>
+  <script>
+    const posts = document.getElementById('posts');
+    for (let i = 1; i <= 14; i++) {
+      const el = document.createElement('article');
+      el.className = 'post';
+      el.innerHTML = `<h2>Post #${i}: Beta build ${i + 20} notes and benchmarks</h2><p>Summary body for fixture post ${i}.</p>`;
+      posts.appendChild(el);
+    }
+    window.logAction = (name) => {
+      document.getElementById('status').textContent = 'last: ' + name;
+      if (name === 'upvote') document.getElementById('vote-count').textContent = String(Number(document.getElementById('vote-count').textContent) + 1);
+      if (name === 'downvote') document.getElementById('vote-count').textContent = String(Number(document.getElementById('vote-count').textContent) - 1);
+    };
+    window.toggleComment = () => {
+      document.getElementById('comment-body').classList.toggle('collapsed');
+      document.getElementById('status').textContent = 'last: collapse';
+    };
+  </script>
+</body>
+</html>

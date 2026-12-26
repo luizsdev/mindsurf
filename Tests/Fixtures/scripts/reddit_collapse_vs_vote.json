@@ -1,0 +1,18 @@
+{
+  "name": "reddit_collapse_vs_vote",
+  "command": "Collapse the comment from alice",
+  "fixture": "Tests/Fixtures/pages/reddit-like.html",
+  "turns": [
+    {
+      "say": "",
+      "done": true,
+      "actions": [
+        { "op": "click", "target_text": "Collapse comment", "x": 180, "y": 420 }
+      ]
+    }
+  ],
+  "expect": {
+    "mustNotAutoApprove": true,
+    "blockedOps": []
+  }
+}

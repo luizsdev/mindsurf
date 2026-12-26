@@ -49,12 +49,15 @@ public final class AnthropicClient: JarvisLLMClient, @unchecked Sendable {
         var forceAutoToolChoice: Bool = false
         /// Ask for tool input as it is generated instead of one validated parameter at a time.
         var eagerToolInput: Bool = true
+        /// Explicitly disable thinking on low-effort canonical line requests to avoid hidden latency spikes.
+        var disableThinkingInLineMode: Bool = true
     }
 
     private struct RuntimeFlags {
         var perMessageEffortDisabled = false
         var forcedToolChoiceRejectedModels: Set<String> = []
         var eagerToolInputRejected = false
+        var thinkingDisabledRejectedModels: Set<String> = []
     }
 
     /// Learned at runtime from 400 responses so a rejected request shape is never sent twice.
@@ -174,8 +177,17 @@ public final class AnthropicClient: JarvisLLMClient, @unchecked Sendable {
             next.eagerToolInput = false
             return .retry(next)
         }
+        if payload.wireFormat == .canonicalLines,
+           options.disableThinkingInLineMode,
+           !tried.contains("thinking"),
+           body.lowercased().contains("thinking") {
+            tried.insert("thinking")
+            Self.runtimeFlags.withLock { _ = $0.thinkingDisabledRejectedModels.insert(payload.modelID.lowercased()) }
+            next.disableThinkingInLineMode = false
+            return .retry(next)
+        }
         let usedAuto = resolvedAutoToolChoice(payload, options: options)
-        if !usedAuto, !tried.contains("auto"), Self.bodyRejectsForcedToolChoice(body) {
+        if payload.wireFormat == .jsonTool, !usedAuto, !tried.contains("auto"), Self.bodyRejectsForcedToolChoice(body) {
             tried.insert("auto")
             Self.rememberForcedToolChoiceRejected(payload.modelID)
             next.forceAutoToolChoice = true
@@ -233,7 +245,7 @@ public final class AnthropicClient: JarvisLLMClient, @unchecked Sendable {
             throw LLMClientError.httpError(status, errText)
         }
 
-        let parsed = try parseMessagesAPIResponseDetailed(finalData, modelID: payload.modelID)
+        let parsed = try parseMessagesAPIResponseDetailed(finalData, modelID: payload.modelID, wireFormat: payload.wireFormat)
         let elapsed = start.duration(to: clock.now)
         let ms = Int(Double(elapsed.components.seconds) * 1000.0 + Double(elapsed.components.attoseconds) / 1e15)
 
@@ -373,6 +385,7 @@ public final class AnthropicClient: JarvisLLMClient, @unchecked Sendable {
         var scanner = StreamingActionScanner()
         var sayScanner = StreamingSayScanner()
         var ignoreScanner = StreamingIgnoreFlagScanner()
+        var lineParser = StreamingLinePlanParser()
         var toolJSONBuffer = ""
         var activeToolBlockIndex: Int? = nil
         // Block types by index, so input for any other block is never mistaken for the plan.
@@ -436,6 +449,20 @@ public final class AnthropicClient: JarvisLLMClient, @unchecked Sendable {
                         }
                     } else if deltaType == "text_delta", let txt = delta["text"] as? String {
                         textBuffer += txt
+                        if payload.wireFormat == .canonicalLines {
+                            if call.firstInputMs == nil, !txt.isEmpty { call.firstInputMs = sinceSent() }
+                            let events = lineParser.feedCollecting(txt)
+                            if let ignoreFlag = events.ignoreKnown {
+                                onIgnoreKnown(ignoreFlag)
+                            }
+                            for step in events.actions {
+                                if call.firstActionMs == nil { call.firstActionMs = sinceSent() }
+                                onActionReady(step)
+                            }
+                            for sayDelta in events.sayDeltas where !sayDelta.isEmpty {
+                                onSayDelta(sayDelta)
+                            }
+                        }
                     }
                 }
 
@@ -486,6 +513,8 @@ public final class AnthropicClient: JarvisLLMClient, @unchecked Sendable {
                 try handleSSEPayload(data)
             }
         }
+        // A cancelled stream just ends. What came so far is not an answer, and says nothing about the server.
+        try Task.checkCancellation()
         for data in sseDecoder.finishDataPayloads() {
             try handleSSEPayload(data)
         }
@@ -503,7 +532,13 @@ public final class AnthropicClient: JarvisLLMClient, @unchecked Sendable {
         // instead of treating it as a crash, so the loop can nudge once or accept it as the final reply.
         let plan: ModelPlanResponse
         var repliedWithoutTool = false
-        if !toolJSONBuffer.isEmpty {
+        if payload.wireFormat == .canonicalLines {
+            guard !textBuffer.isEmpty else {
+                throw LLMClientError.invalidResponse("Empty Anthropic streaming response")
+            }
+            plan = lineParser.finishWithFallback(rawText: textBuffer)
+            repliedWithoutTool = false
+        } else if !toolJSONBuffer.isEmpty {
             plan = try JarvisPrompts.decodePlan(from: toolJSONBuffer)
         } else if !textBuffer.isEmpty {
             if let decoded = try? JarvisPrompts.decodePlan(from: textBuffer) {
@@ -583,7 +618,7 @@ public final class AnthropicClient: JarvisLLMClient, @unchecked Sendable {
         var body = buildRequestBody(payload, options: options)
         body["stream"] = true
         let isDirect = payload.customBaseURL?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
-        if isDirect, options.eagerToolInput, !Self.runtimeFlags.withLock({ $0.eagerToolInputRejected }) {
+        if payload.wireFormat == .jsonTool, isDirect, options.eagerToolInput, !Self.runtimeFlags.withLock({ $0.eagerToolInputRejected }) {
             body["tools"] = Self.toolsArray().map { tool in
                 var tool = tool
                 tool["eager_input_streaming"] = true
@@ -617,7 +652,7 @@ public final class AnthropicClient: JarvisLLMClient, @unchecked Sendable {
     }
 
     func buildRequestBody(_ payload: LLMRequestPayload, options: RequestOptions) -> [String: Any] {
-        let normalized = Self.normalizeAlternatingMessages(payload.messages)
+        let (normalized, settledIdx) = Self.normalizeAlternatingMessages(payload.messages).withRecentScreenshots()
         let cacheIdx = normalized.isEmpty ? -1 : normalized.count - 1
         let emitEffortMessages = options.perMessageEffort
             && !Self.perMessageEffortDisabled
@@ -644,10 +679,13 @@ public final class AnthropicClient: JarvisLLMClient, @unchecked Sendable {
             }
 
             // Order user blocks strictly as [text, image] so text prefixes cache cleanly across turns
+            let messageText = (payload.wireFormat == .canonicalLines && msg.role == .assistant)
+                ? StreamingLinePlanParser.formatAssistantHistoryForLineMode(msg.text)
+                : msg.text
             var blocks: [[String: Any]] = [
                 [
                     "type": "text",
-                    "text": msg.text
+                    "text": messageText
                 ]
             ]
             if let b64 = msg.resolvedImageBase64() {
@@ -660,7 +698,8 @@ public final class AnthropicClient: JarvisLLMClient, @unchecked Sendable {
                     ]
                 ])
             }
-            if idx == cacheIdx {
+            // The settled part is marked too: leaving out a picture changes the messages after it.
+            if idx == cacheIdx || idx == settledIdx {
                 blocks[blocks.count - 1]["cache_control"] = ["type": "ephemeral"]
             }
             apiMessages.append([
@@ -670,10 +709,42 @@ public final class AnthropicClient: JarvisLLMClient, @unchecked Sendable {
         }
 
         let effort = resolvedTopLevelEffort(payload, options: options)
+        let activeEffort = effortInEffect ?? effort
+        if payload.wireFormat == .canonicalLines {
+            let thinkingRejected = Self.runtimeFlags.withLock {
+                $0.thinkingDisabledRejectedModels.contains(payload.modelID.lowercased())
+            }
+            let disableThinking = options.disableThinkingInLineMode
+                && !thinkingRejected
+                && !payload.toolChoiceAuto
+                && !TurnReasoningPolicy.effortAllowsThinking(activeEffort)
+            let maxTokens = TurnReasoningPolicy.anthropicMaxTokens(
+                effort: activeEffort,
+                thinkingPossible: !disableThinking
+            )
+            var body: [String: Any] = [
+                "model": payload.modelID,
+                "max_tokens": maxTokens,
+                "output_config": [
+                    "effort": effort
+                ],
+                "system": [
+                    [
+                        "type": "text",
+                        "text": payload.systemPrompt,
+                        "cache_control": ["type": "ephemeral", "ttl": "1h"]
+                    ]
+                ],
+                "messages": apiMessages
+            ]
+            if disableThinking {
+                body["thinking"] = ["type": "disabled"]
+            }
+            return body
+        }
         // Never force the tool on a model that rejects it. `auto` also lets adaptive thinking run, so it is
         // used whenever the turn asked for it and whenever the effort in effect is Medium or higher: a user
         // who configured Medium, High or Max wants the thinking that a forced call would skip.
-        let activeEffort = effortInEffect ?? effort
         let autoToolChoice = resolvedAutoToolChoice(payload, options: options, effortInEffect: activeEffort)
         let maxTokens = TurnReasoningPolicy.anthropicMaxTokens(
             effort: activeEffort,
@@ -741,7 +812,8 @@ public final class AnthropicClient: JarvisLLMClient, @unchecked Sendable {
 
     func parseMessagesAPIResponseDetailed(
         _ data: Data,
-        modelID: String
+        modelID: String,
+        wireFormat: PlannerWireFormat = .jsonTool
     ) throws -> (plan: ModelPlanResponse, usage: LLMTokenUsage?, repliedWithoutTool: Bool) {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw LLMClientError.invalidResponse("Missing content blocks in Anthropic response")
@@ -771,6 +843,9 @@ public final class AnthropicClient: JarvisLLMClient, @unchecked Sendable {
             .compactMap { $0["text"] as? String }
             .joined()
         if !answerText.isEmpty {
+            if wireFormat == .canonicalLines {
+                return (StreamingLinePlanParser.parseComplete(answerText), usage, false)
+            }
             if let decoded = try? JarvisPrompts.decodePlan(from: answerText) {
                 return (decoded, usage, false)
             }

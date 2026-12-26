@@ -83,6 +83,16 @@ enum LivePointerIntent: Equatable, Sendable {
             .contains(TargetIntent.role(role))
     }
 
+    /// The person named a control, the place carries another name, and the named one is listed somewhere else.
+    func namedElsewhere(title: String, point: CGPoint, nodes: [AXNodeSnapshot]) -> Bool {
+        guard case .named(let keys, _) = self else { return false }
+        // "Inbox 3 unread" is the Inbox. "Don't Save" is not Save.
+        let words = LiveSpeech.words(title)
+        guard !words.indices.contains(where: { keys.contains(NamedClick.key(words[...$0].joined(separator: " "))) }) else { return false }
+        let same = nodes.filter { $0.isEnabled != false && $0.w > 2 && $0.h > 2 && Self.interactive($0.role) && keys.contains(NamedClick.key($0.title)) }
+        return !same.isEmpty && !same.contains { CGRect(x: $0.x, y: $0.y, width: $0.w, height: $0.h).contains(point) }
+    }
+
     func agrees(title: String, role: String, pid: pid_t, front: pid_t?, nodes: [AXNodeSnapshot]) -> Bool {
         switch self {
         case .refuse: return false

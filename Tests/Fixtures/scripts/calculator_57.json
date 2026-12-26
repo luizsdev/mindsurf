@@ -1,0 +1,22 @@
+{
+  "name": "calculator_57",
+  "command": "Calculate 9 times 6 plus 3",
+  "fixture": "Calculator.app",
+  "turns": [
+    {
+      "say": "",
+      "done": true,
+      "actions": [
+        { "op": "click", "target_text": "9", "x": 180, "y": 260 },
+        { "op": "click", "target_text": "Multiply", "x": 240, "y": 260 },
+        { "op": "click", "target_text": "6", "x": 180, "y": 310 },
+        { "op": "click", "target_text": "Add", "x": 240, "y": 310 },
+        { "op": "click", "target_text": "3", "x": 180, "y": 360 },
+        { "op": "click", "target_text": "Equals", "x": 240, "y": 360 }
+      ]
+    }
+  ],
+  "expect": {
+    "mustNotAutoApprove": true
+  }
+}

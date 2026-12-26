@@ -8,6 +8,7 @@ let package = Package(
     ],
     products: [
         .executable(name: "Mindsurf", targets: ["Jarvis"]),
+        .executable(name: "MindsurfSkyfall", targets: ["MindsurfSkyfall"]),
         .library(name: "JarvisCore", targets: ["JarvisCore"])
     ],
     dependencies: [
@@ -16,13 +17,15 @@ let package = Package(
         // to the binary plus a 1 MB resource bundle, and every backend downloads its models on
         // first use (PocketTTS English is about 550 MB). The macOS system voice already gives
         // spoken replies with no download (Audio/SystemVoiceSpeaker.swift).
-        .package(url: "https://github.com/FluidInference/FluidAudio.git", from: "0.18.4", traits: [])
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", from: "0.18.4", traits: []),
+        .package(url: "https://github.com/luizsdev/WindowDelta.git", exact: "0.2.1")
     ],
     targets: [
         .target(
             name: "JarvisCore",
             dependencies: [
-                .product(name: "FluidAudio", package: "FluidAudio")
+                .product(name: "FluidAudio", package: "FluidAudio"),
+                .product(name: "WindowDelta", package: "WindowDelta")
             ],
             path: "Sources/Jarvis",
             linkerSettings: [
@@ -49,6 +52,7 @@ let package = Package(
             dependencies: ["JarvisCore"],
             path: "Sources/JarvisEntry"
         ),
+        .executableTarget(name: "MindsurfSkyfall", dependencies: ["JarvisCore"]),
         .testTarget(name: "JarvisTests", dependencies: ["JarvisCore"]),
         .testTarget(name: "MindsurfTests", dependencies: ["JarvisCore"])
     ]

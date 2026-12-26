@@ -1391,6 +1391,43 @@ public final class AccessibilityEngine: @unchecked Sendable {
         return nil
     }
 
+    /// True while the page in the front window says it is still loading. Nil when the app does not say.
+    func pageIsLoading(_ pid: pid_t) -> Bool? {
+        guard pid > 0, isTrusted(prompt: false), let window = CloseShortcut.focusedWindow(pid) else { return nil }
+        let give = CFAbsoluteTimeGetCurrent() + 0.12
+        var queue = [window], next = 0
+        while next < queue.count, next < 300, CFAbsoluteTimeGetCurrent() < give {
+            let element = queue[next]
+            next += 1
+            AXUIElementSetMessagingTimeout(element, 0.08)
+            if stringAttr(element, kAXRoleAttribute) == "AXWebArea" {
+                if let loaded = Self.extractBool(Self.axValue(element, "AXLoaded")) { return !loaded }
+                if let progress = Self.axValue(element, "AXLoadingProgress") as? NSNumber { return progress.doubleValue < 1 }
+                return nil
+            }
+            queue += (Self.axValue(element, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+        }
+        return nil
+    }
+
+    /// Frames of the elements around a point of `pid`'s window, from the inside out.
+    func holders(at point: CGPoint, pid: pid_t) -> [CGRect] {
+        guard pid > 0, isTrusted(prompt: false) else { return [] }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.1)
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success else { return [] }
+        let give = CFAbsoluteTimeGetCurrent() + 0.08
+        var frames: [CGRect] = []
+        while let element = hit, frames.count < 24, CFAbsoluteTimeGetCurrent() < give {
+            AXUIElementSetMessagingTimeout(element, 0.05)
+            if let frame = frameAttr(element) { frames.append(frame) }
+            guard let parent = Self.axValue(element, kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
+            hit = (parent as! AXUIElement)
+        }
+        return frames
+    }
+
     public func cachedNodes() -> [AXNodeSnapshot] {
         lock.withLock { snapshotCache.values.sorted { $0.id < $1.id } }
     }
@@ -1450,9 +1487,69 @@ public final class AccessibilityEngine: @unchecked Sendable {
         let bundleID = runningApp?.bundleIdentifier ?? ""
         let attrs = multiAttrs(resolvedEl, AXStaticAttrs.shared.hitTestAttrs, count: AXStaticAttrs.shared.hitTestCount)
         let role = attrs[0] as? String ?? ""
-        let title = Self.firstNonEmptyStrings(attrs[1], attrs[2], attrs[3], attrs[4]) ?? ""
+        // The icon inside a button often has no name of its own. The button around it does.
+        let title = Self.firstNonEmptyStrings(attrs[1], attrs[2], attrs[3], attrs[4]) ?? owner(of: resolvedEl, role: role)?.ownName ?? ""
         let frame = frameAttr(resolvedEl)
         return (appName, bundleID, title, role, pid, frame)
+    }
+
+    /// Hit-tests `globalPoint` and walks up to `AXNeighborhood.maxAncestorDepth` parent hops so
+    /// unnamed SVG icons inside buttons inherit owning button identity, vote safety, and send semantics.
+    public func hitTestNeighborhood(
+        at globalPoint: CGPoint
+    ) -> (appName: String, bundleID: String, pid: pid_t, context: AXNeighborhoodContext)? {
+        guard isTrusted(prompt: false) else { return nil }
+        let sysWide = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(sysWide, 0.15)
+        var el: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(sysWide, Float(globalPoint.x), Float(globalPoint.y), &el) == .success,
+              let el else {
+            return nil
+        }
+        var resolvedEl = el
+        var pid: pid_t = 0
+        AXUIElementGetPid(resolvedEl, &pid)
+
+        if pid == getpid(),
+           !PopoverMetricsState.isPointInsideOpenSettingsPopover(globalPoint),
+           !Self.isPointInsideActiveConfirmationCard(globalPoint),
+           let front = NSWorkspace.shared.frontmostApplication,
+           front.processIdentifier != getpid() {
+            let frontPID = front.processIdentifier
+            let frontAppEl = AXUIElementCreateApplication(frontPID)
+            AXUIElementSetMessagingTimeout(frontAppEl, 0.15)
+            var underEl: AXUIElement?
+            if AXUIElementCopyElementAtPosition(frontAppEl, Float(globalPoint.x), Float(globalPoint.y), &underEl) == .success,
+               let underEl {
+                resolvedEl = underEl
+                pid = frontPID
+            } else {
+                let empty = AXNeighborhood.resolve(chain: [])
+                return (front.localizedName ?? "", front.bundleIdentifier ?? "", frontPID, empty)
+            }
+        }
+
+        let runningApp = NSRunningApplication(processIdentifier: pid)
+        let appName = runningApp?.localizedName ?? ""
+        let bundleID = runningApp?.bundleIdentifier ?? ""
+
+        var chain: [AXElementSummary] = []
+        var cursor: AXUIElement? = resolvedEl
+        for _ in 0..<AXNeighborhood.maxAncestorDepth {
+            guard let node = cursor else { break }
+            AXUIElementSetMessagingTimeout(node, 0.08)
+            let attrs = multiAttrs(node, AXStaticAttrs.shared.hitTestAttrs, count: AXStaticAttrs.shared.hitTestCount)
+            let role = attrs[0] as? String ?? ""
+            if role == "AXApplication" { break }
+            let title = attrs[1] as? String ?? ""
+            let desc = attrs[2] as? String ?? ""
+            let val = (attrs[3] as? String) ?? (attrs[4] as? String) ?? ""
+            let frame = frameAttr(node) ?? .zero
+            chain.append(AXElementSummary(role: role, title: title, description: desc, value: val, frame: frame))
+            if ["AXWebArea", "AXWindow", "AXScrollArea"].contains(role) { break }
+            cursor = Self.asAXElement(Self.axValue(node, kAXParentAttribute))
+        }
+        return (appName, bundleID, pid, AXNeighborhood.resolve(chain: chain))
     }
 
     /// Raises the window owning the Accessibility element at `point` via `kAXRaiseAction` (even when its owning
@@ -1751,6 +1848,26 @@ public final class AccessibilityEngine: @unchecked Sendable {
         guard let focused = Self.asAXElement(Self.axValue(app, kAXFocusedUIElementAttribute)) else { return false }
         AXUIElementSetMessagingTimeout(focused, 0.10)
         return Self.isSearchField(focused, anyTextField: anyTextField)
+    }
+
+    /// The keyboard is in a search field or outside the page, as in a browser's address bar. Return there sends no message.
+    func typesOutsideMessage(_ pid: pid_t) -> Bool {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.10)
+        guard isTrusted(prompt: false), let focused = Self.asAXElement(Self.axValue(app, kAXFocusedUIElementAttribute)) else { return false }
+        AXUIElementSetMessagingTimeout(focused, 0.10)
+        if Self.isSearchField(focused, anyTextField: false) { return true }
+        guard ["AXTextField", "AXComboBox"].contains(stringAttr(focused, kAXRoleAttribute) ?? "") else { return false }
+        var element = focused
+        for _ in 0..<80 {
+            guard let parent = Self.asAXElement(Self.axValue(element, kAXParentAttribute)) else { return false }
+            AXUIElementSetMessagingTimeout(parent, 0.05)
+            let role = stringAttr(parent, kAXRoleAttribute) ?? ""
+            if role == "AXWebArea" || role.isEmpty { return false }
+            if role == "AXWindow" { return true }
+            element = parent
+        }
+        return false
     }
 
     /// What the focused search field holds. Nil when it is not a search field or the app does not say.
@@ -2677,6 +2794,13 @@ extension AccessibilityEngine {
         error == .actionUnsupported || error == .notImplemented
     }
 
+    struct Owner: Equatable, Sendable {
+        let role: String, title: String, frame: CGRect
+        /// The name also speaks for an icon inside, as in a small Upvote button. A link, a row or a card may hold
+        /// other things to press, such as a bin icon, and its name says nothing about them.
+        var ownName: String? { role != "AXLink" && !title.isEmpty && frame.width <= 200 && frame.height <= 64 ? title : nil }
+    }
+
     struct ClickProof: @unchecked Sendable {
         let element: AXUIElement
         let window: AXUIElement?
@@ -2687,6 +2811,8 @@ extension AccessibilityEngine {
         let frame: CGRect
 
         var destination: String? = nil
+        /// The button, link or switch this element is drawn inside. A click here presses that one.
+        var owner: Owner? = nil
 
         func matches(_ other: Self) -> Bool {
             guard destination == other.destination, pid == other.pid, front == other.front, role == other.role,
@@ -2697,6 +2823,31 @@ extension AccessibilityEngine {
             default: return false
             }
         }
+    }
+
+    private func accessibleName(_ el: AXUIElement) -> String {
+        for key in [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute] {
+            if let text = stringAttr(el, key), !text.isEmpty { return text }
+        }
+        return ""
+    }
+
+    /// The nearest pressable control around an icon or text. Nil when the element is such a control itself.
+    private func owner(of el: AXUIElement, role: String) -> Owner? {
+        guard !TargetIntent.presses(role) else { return nil }
+        var node = el
+        for _ in 0..<6 {
+            guard let parent = Self.asAXElement(Self.axValue(node, kAXParentAttribute)) else { return nil }
+            AXUIElementSetMessagingTimeout(parent, 0.08)
+            let kind = stringAttr(parent, kAXRoleAttribute) ?? ""
+            if ["", "AXWebArea", "AXWindow", "AXScrollArea", "AXApplication"].contains(kind) { return nil }
+            if TargetIntent.presses(kind) {
+                let name = accessibleName(parent)
+                return Owner(role: kind, title: name.isEmpty ? stringAttr(parent, kAXHelpAttribute) ?? "" : name, frame: frameAttr(parent) ?? .zero)
+            }
+            node = parent
+        }
+        return nil
     }
 
     private func refuse(_ why: String) -> ClickProof? {
@@ -2726,13 +2877,17 @@ extension AccessibilityEngine {
             guard AXUIElementGetPid(el, &owner) == .success, pid == owner else { return nil }
             // Gecko exposes the link's own AXPress on static text as well.
             // Still require the actual link ancestor, never a similarly named sibling.
-            let link = stringAttr(el, kAXRoleAttribute) == "AXLink"
+            let kind = stringAttr(el, kAXRoleAttribute) ?? ""
+            let link = kind == "AXLink"
+            let name = TargetIntent.pressables.contains(kind) ? accessibleName(el) : nil
             let expectedURL = link ? Self.axValue(el, "AXURL") : nil
             var child = hit
-            for depth in 0..<4 {
+            for depth in 0..<8 {
                 let role = stringAttr(child,kAXRoleAttribute) ?? ""
-                guard (["AXGroup","AXGenericElement"] + (depth == 0 ? ["AXStaticText","AXImage"] : [])).contains(role),
-                      !supportsPressAction(child) || (link && depth == 0 && role == "AXStaticText"
+                guard (["AXGroup","AXGenericElement","AXHeading"] + (depth == 0 ? ["AXStaticText","AXImage"] : [])).contains(role),
+                      // Chrome gives the box around a link's text the link's own press too.
+                      !supportsPressAction(child) || (name.map { TargetIntent.isPart(named: accessibleName(child), of: $0) } ?? false)
+                          || (link && (role == "AXStaticText" ? depth == 0 : role != "AXImage")
                           && expectedURL != nil
                           && Self.extractBool(Self.axValue(child, kAXEnabledAttribute)) != false
                           && Self.axValue(child, "AXURL").map { value in expectedURL.map { CFEqual(value, $0) } == true } != false),
@@ -2758,8 +2913,10 @@ extension AccessibilityEngine {
         if let w = v[7], CFGetTypeID(w as CFTypeRef) == AXUIElementGetTypeID() { window = (w as! AXUIElement) }
         let rawURL = role == "AXLink" ? Self.axValue(el, "AXURL") : nil
         let destination = (rawURL as? URL)?.absoluteString ?? rawURL as? String
+        let around = owner(of: el, role: role)
         return ClickProof(element: el, window: window, pid: pid, front: NSWorkspace.shared.frontmostApplication?.processIdentifier,
-                          role: role, title: Self.firstNonEmptyStrings(v[1], v[2], v[3], v[4]) ?? "", frame: frame, destination: destination)
+                          role: role, title: Self.firstNonEmptyStrings(v[1], v[2], v[3], v[4]) ?? around?.ownName ?? "", frame: frame,
+                          destination: destination, owner: around)
     }
 }
 

@@ -524,7 +524,7 @@ public enum OpenMicAddressee {
         "enter", "submit", "focus", "fill", "log", "sign", "share", "rename", "duplicate", "print",
         "skip", "rewind", "reopen", "toggle", "increase", "decrease", "lower", "raise", "answer",
         "message", "email", "call", "text", "dictate", "compose", "draft", "book", "schedule", "order",
-        "buy", "compare", "list", "count", "sort", "filter", "export", "import", "attach", "upload"
+        "buy", "compare", "collapse", "uncollapse", "unhide", "list", "count", "sort", "filter", "export", "import", "attach", "upload"
     ]
 
     private static let requestLeads: [String] = [
@@ -586,7 +586,8 @@ public enum OpenMicAddressee {
         let first = tokens[idx]
 
         if requestLeads.contains(where: { rest.hasPrefix($0 + " ") }) { return .addressed }
-        if commandVerbs.contains(first) { return .addressed }
+        // "Expand the replies" is a command. "We want to expand the team" is not, so it stays out of the list.
+        if commandVerbs.contains(first) || first == "expand" { return .addressed }
         if LiveSpeech.intent(tokens) != .other { return .addressed }
         // Correction lead-ins right before a command ("actually no, click on that video", "wait open that").
         let correctionLeadIns: Set<String> = ["actually", "no", "nope", "nah", "wait", "sorry", "instead"]
@@ -713,6 +714,37 @@ public enum OpenMicAddressee {
                 }
             }
             return false
+        }
+    }
+
+    /// Live corrections often come as several short sentences ("No, in that session. Don't send it. Go back.").
+    /// One that reads as a command, or forbids one, is enough, unless the whole thing is plainly side conversation.
+    static func allowsLiveSteering(
+        _ raw: String,
+        secondsSinceOwnCommand: Double?,
+        lexicon: VoiceLexicon.Resolved = VoiceLexicon.active
+    ) -> Bool {
+        if allowsSteering(raw, secondsSinceOwnCommand: secondsSinceOwnCommand, lexicon: lexicon) { return true }
+        // "Like, hide his answer."
+        let fillers = lexicon.leadInWords.union(["like", "just", "listen", "bro", "man", "dude"])
+        // Only verbs that hardly start anything else: "just call me" and "man look at the time" are side talk.
+        let screenVerbs: Set<String> = ["open", "close", "click", "scroll", "hide", "expand", "collapse", "uncollapse", "unhide", "select", "undo", "press", "tap"]
+        let said = words(raw).drop(while: fillers.contains)
+        if said.count >= 2, said.count <= 10, let verb = said.first, screenVerbs.contains(verb),
+           !WakeAndSTTManager.looksLikeThirdPersonOrHypothetical(raw) { return true }
+        guard assess(raw, lexicon: lexicon) != .sideChatter,
+              !WakeAndSTTManager.looksLikeThirdPersonOrHypothetical(raw) else { return false }
+        // "You missed." is about what Mindsurf just did.
+        let all = words(raw)
+        // "You want some coffee?" is not.
+        let aside: Set<String> = ["want", "need", "know", "are", "have", "can", "could", "should", "would", "will", "like", "think", "see", "guys"]
+        if (2...4).contains(all.count), all[0] == "you", !raw.contains("?"),
+           !aside.contains(all[1]) || all.dropFirst(2).contains(where: commandVerbs.contains) { return true }
+        return raw.split(whereSeparator: { ".,;:!?\n".contains($0) }).contains { part in
+            let clause = words(String(part))
+            guard clause.count >= 2 else { return false }
+            if ["don't", "dont", "never"].contains(clause[0]), commandVerbs.contains(clause[1]) { return true }
+            return assess(String(part), lexicon: lexicon) == .addressed
         }
     }
 

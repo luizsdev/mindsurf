@@ -141,7 +141,8 @@ public final class SpeechEnhancerController {
 
     // MARK: - Lifecycle & Download
 
-    /// Starts/stops `SystemAudioLoopback` and loads/unloads `LocalVqeManager` lazily (never silently downloads).
+    /// Starts/stops `SystemAudioLoopback` and activates CoreML `LocalVqeManager` if downloaded,
+    /// otherwise activates the built-in zero-download Accelerate `KalmanEchoCanceller`.
     public func setEnabled(_ enabled: Bool) {
         let effective = enabled && SystemAudioLoopback.isSupported
         audioState.withLock { $0.enabled = effective }
@@ -151,29 +152,43 @@ public final class SpeechEnhancerController {
         applyEnabledTransition(effective)
     }
 
+    /// Pure bridge helper for deterministic testing of `alignedReference` + `KalmanEchoCanceller`.
+    public nonisolated static func enhanceWithKalman(
+        _ aec: KalmanEchoCanceller,
+        mic: [Float],
+        referenceWindow: [Float],
+        delaySamples: Int
+    ) -> [Float] {
+        let alignedRef = alignedReference(reference: referenceWindow, delaySamples: delaySamples, count: mic.count)
+        return aec.process(mic: mic, ref: alignedRef)
+    }
+
     private func applyEnabledTransition(_ enabled: Bool) {
         loadTask?.cancel()
         loadTask = nil
 
         if enabled {
             isModelInstalled = Self.isModelCachedOnDisk()
-            guard isModelInstalled else {
-                onStateChanged?()
-                return
-            }
             let modelDir = Self.cachedModelDirectory()
             loadTask = Task { @MainActor [weak self] in
                 guard let self else { return }
-                let loaded = await self.worker.loadFromLocalDirectory(modelDir)
-                guard !Task.isCancelled else { return }
-                guard loaded, self.isEnabled else {
+                if self.isModelInstalled {
+                    let loaded = await self.worker.loadFromLocalDirectory(modelDir)
+                    guard !Task.isCancelled else { return }
+                    if loaded && self.isEnabled {
+                        await self.activateRuntimePipeline()
+                        return
+                    }
                     if loaded {
                         await self.worker.unload()
+                        self.audioState.withLock { $0.isReady = false }
+                        self.onStateChanged?()
+                        return
                     }
-                    self.audioState.withLock { $0.isReady = false }
-                    self.onStateChanged?()
-                    return
                 }
+                guard !Task.isCancelled, self.isEnabled else { return }
+                await self.worker.activateBuiltInKalman()
+                self.statusNote = "Built-in Kalman echo cancellation active (zero download)."
                 await self.activateRuntimePipeline()
             }
         } else {
@@ -548,6 +563,7 @@ private actor SpeechEnhancerWorker {
     private let config: LocalVqeConfig
     private var manager: LocalVqeManager?
     private var stream: LocalVqeStream?
+    private let kalman = KalmanEchoCanceller(partitions: 12, hopSize: SpeechEnhancerController.hopSize)
     private var consumerTask: Task<Void, Never>?
 
     private var micHistory: [Float] = []
@@ -599,10 +615,20 @@ private actor SpeechEnhancerWorker {
         }
     }
 
+    func activateBuiltInKalman() {
+        stream = nil
+        manager = nil
+        kalman.reset()
+        micHistory.removeAll(keepingCapacity: true)
+        estimatedDelaySamples = 480
+        lastDelayEstimateTime = 0
+    }
+
     func resetState() async {
         micHistory.removeAll(keepingCapacity: true)
         estimatedDelaySamples = 480
         lastDelayEstimateTime = 0
+        kalman.reset()
         if let stream {
             try? await stream.reset()
         }
@@ -613,21 +639,20 @@ private actor SpeechEnhancerWorker {
         consumerTask = nil
         stream = nil
         manager = nil
+        kalman.reset()
         micHistory.removeAll(keepingCapacity: false)
         estimatedDelaySamples = 480
         lastDelayEstimateTime = 0
     }
 
     private func process(_ job: SpeechEnhanceJob) async {
-        guard let stream else {
-            job.onOutput(job.mic)
-            return
-        }
-
         if job.needsReset {
             micHistory.removeAll(keepingCapacity: true)
             lastDelayEstimateTime = 0
-            try? await stream.reset()
+            kalman.reset()
+            if let stream {
+                try? await stream.reset()
+            }
         }
 
         micHistory.append(contentsOf: job.mic)
@@ -654,16 +679,21 @@ private actor SpeechEnhancerWorker {
             count: job.mic.count
         )
 
-        do {
-            let enhanced = try await stream.enhance(mic: job.mic, reference: alignedRef)
-            if !enhanced.isEmpty {
-                job.onOutput(enhanced)
+        if let stream {
+            do {
+                let enhanced = try await stream.enhance(mic: job.mic, reference: alignedRef)
+                if !enhanced.isEmpty {
+                    job.onOutput(enhanced)
+                    return
+                }
+            } catch {
+                // Fall through to built-in Kalman AEC on transient inference error.
+                lastDelayEstimateTime = 0
             }
-        } catch {
-            // Fail open to unmodified mic audio on transient inference error.
-            lastDelayEstimateTime = 0
-            job.onOutput(job.mic)
         }
+
+        let cancelled = kalman.process(mic: job.mic, ref: alignedRef)
+        job.onOutput(cancelled.isEmpty ? job.mic : cancelled)
     }
 }
 

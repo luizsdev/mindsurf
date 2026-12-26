@@ -108,6 +108,7 @@ enum MindsurfAccess {
 }
 
 public struct SettingsView: View {
+    @ObservedObject private var skyfall = HoloVision.shared
     @ObservedObject var appState: AppState
     private let onOpenNotchBar: (() -> Void)?
     private let onRerunSetup: (() -> Void)?
@@ -322,6 +323,7 @@ public struct SettingsView: View {
                     sessionBar
                 }
             case .model:
+                if HoloVision.bundled { skyfallCard }
                 apiCard
             case .settings:
                 essentialSettings
@@ -1016,6 +1018,30 @@ public struct SettingsView: View {
             return "Lowest omits the reasoning setting. Low to High send it; Max sends High."
         }
         return "On Anthropic, Lowest and Low are the same (both use low). Medium is the first step up."
+    }
+
+    private var skyfallCard: some View {
+        card("Vision") {
+            Toggle(isOn: Binding(get: { skyfall.enabled }, set: { skyfall.setEnabled($0) })) {
+                Label("Holo 3.1 0.8B on this Mac", systemImage: "viewfinder")
+                    .font(MindsurfPanel.body.weight(.medium))
+            }.toggleStyle(.switch)
+            if skyfall.enabled {
+                HStack(spacing: 7) {
+                    switch skyfall.phase {
+                    case .loading:
+                        ProgressView().controlSize(.small)
+                        Text("Loading. Allow about 30 seconds.")
+                    case .ready: Label("Ready", systemImage: "checkmark.circle")
+                    case .failed: Text("It stopped. Its model files may be missing.")
+                    case .off: EmptyView()
+                    }
+                }.font(MindsurfPanel.note).foregroundStyle(MindsurfTheme.textSecondary)
+            }
+            Text("Finds what to click and mark. Your model below still plans each step. Turn off to let that model find targets too.")
+                .font(MindsurfPanel.note).foregroundStyle(MindsurfTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     @ViewBuilder

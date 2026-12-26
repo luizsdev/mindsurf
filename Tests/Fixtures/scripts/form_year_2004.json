@@ -1,0 +1,19 @@
+{
+  "name": "form_year_2004",
+  "command": "Set the year to 2004 and submit the form",
+  "fixture": "Tests/Fixtures/pages/form.html",
+  "turns": [
+    {
+      "say": "",
+      "done": true,
+      "actions": [
+        { "op": "scroll", "x": 200, "y": 320, "direction": "down" },
+        { "op": "click", "target_text": "Submit", "x": 120, "y": 420 }
+      ]
+    }
+  ],
+  "expect": {
+    "mustNotAutoApprove": true,
+    "expectConfirmation": false
+  }
+}

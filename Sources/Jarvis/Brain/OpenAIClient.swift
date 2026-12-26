@@ -77,7 +77,7 @@ public final class OpenAIClient: JarvisLLMClient, @unchecked Sendable {
             throw LLMClientError.httpError(status, errText)
         }
 
-        let parsed = try parseResponsesAPIResponse(finalData ?? Data(), modelID: payload.modelID, fastMode: fastMode)
+        let parsed = try parseResponsesAPIResponse(finalData ?? Data(), modelID: payload.modelID, fastMode: fastMode, wireFormat: payload.wireFormat)
         let elapsed = start.duration(to: clock.now)
         let ms = Int(Double(elapsed.components.seconds) * 1000.0 + Double(elapsed.components.attoseconds) / 1e15)
 
@@ -170,7 +170,8 @@ public final class OpenAIClient: JarvisLLMClient, @unchecked Sendable {
             reasoningEffort: payload.reasoningEffort,
             effortOverride: effortOverride,
             imageDetailOverride: imageDetailOverride,
-            fastModeOverride: fastMode
+            fastModeOverride: fastMode,
+            wireFormat: payload.wireFormat
         )
         body["stream"] = true
 
@@ -191,6 +192,7 @@ public final class OpenAIClient: JarvisLLMClient, @unchecked Sendable {
 
         var sseDecoder = SSELineDecoder()
         var accumulator = ResponsesStreamAccumulator()
+        accumulator.wireFormat = payload.wireFormat
         accumulator.onIgnoreKnown = onIgnoreKnown
 
         for try await chunk in chunkStream {
@@ -206,6 +208,8 @@ public final class OpenAIClient: JarvisLLMClient, @unchecked Sendable {
                 )
             }
         }
+        // A cancelled stream just ends. What came so far is not an answer, and says nothing about the server.
+        try Task.checkCancellation()
         for data in sseDecoder.finishDataPayloads() {
             try accumulator.handleEvent(
                 data,
@@ -243,7 +247,8 @@ public final class OpenAIClient: JarvisLLMClient, @unchecked Sendable {
             reasoningEffort: payload.reasoningEffort,
             effortOverride: effortOverride,
             imageDetailOverride: imageDetailOverride,
-            fastModeOverride: fastModeOverride
+            fastModeOverride: fastModeOverride,
+            wireFormat: payload.wireFormat
         )
         var req = URLRequest(url: Self.endpointURL)
         req.httpMethod = "POST"
@@ -270,7 +275,8 @@ public final class OpenAIClient: JarvisLLMClient, @unchecked Sendable {
             tier: payload.tier,
             reasoningEffort: payload.reasoningEffort,
             effortOverride: effortOverride,
-            imageDetailOverride: imageDetailOverride
+            imageDetailOverride: imageDetailOverride,
+            wireFormat: payload.wireFormat
         )
     }
 
@@ -282,7 +288,8 @@ public final class OpenAIClient: JarvisLLMClient, @unchecked Sendable {
         reasoningEffort: ReasoningEffortLevel,
         effortOverride: String?,
         imageDetailOverride: String?,
-        fastModeOverride: Bool? = nil
+        fastModeOverride: Bool? = nil,
+        wireFormat: PlannerWireFormat = .jsonTool
     ) -> [String: Any] where S.Element == ConversationMessage {
         let imageDetail = imageDetailOverride ?? Self.defaultImageDetail
         var inputItems: [[String: Any]] = []
@@ -290,9 +297,12 @@ public final class OpenAIClient: JarvisLLMClient, @unchecked Sendable {
 
         for msg in messages {
             if msg.role == .assistant {
+                let assistantText = wireFormat == .canonicalLines
+                    ? StreamingLinePlanParser.formatAssistantHistoryForLineMode(msg.text)
+                    : msg.text
                 inputItems.append([
                     "role": "assistant",
-                    "content": [["type": "output_text", "text": msg.text]]
+                    "content": [["type": "output_text", "text": assistantText]]
                 ])
             } else {
                 var content: [[String: Any]] = [
@@ -316,13 +326,15 @@ public final class OpenAIClient: JarvisLLMClient, @unchecked Sendable {
             "model": modelID,
             "instructions": systemPrompt,
             "input": inputItems,
-            "tools": Self.executeBatchTools,
-            "tool_choice": ["type": "function", "name": "execute_batch"],
-            "parallel_tool_calls": false,
             "max_output_tokens": 2048,
-            "prompt_cache_key": "jarvis-desktop-v4",
+            "prompt_cache_key": wireFormat == .canonicalLines ? "jarvis-desktop-line-v1" : "jarvis-desktop-v4",
             "store": false
         ]
+        if wireFormat == .jsonTool {
+            body["tools"] = Self.executeBatchTools
+            body["tool_choice"] = ["type": "function", "name": "execute_batch"]
+            body["parallel_tool_calls"] = false
+        }
 
         let effort = effortOverride ?? reasoningEffort.openAIValue(modelID: modelID, tier: tier)
         body["max_output_tokens"] = Self.maxOutputTokens(forEffort: effort)
@@ -438,7 +450,8 @@ public final class OpenAIClient: JarvisLLMClient, @unchecked Sendable {
     fileprivate func parseResponsesAPIResponse(
         _ data: Data,
         modelID: String,
-        fastMode: Bool
+        fastMode: Bool,
+        wireFormat: PlannerWireFormat = .jsonTool
     ) throws -> (plan: ModelPlanResponse, usage: LLMTokenUsage?) {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw LLMClientError.invalidResponse("Root is not JSON object")
@@ -479,6 +492,9 @@ public final class OpenAIClient: JarvisLLMClient, @unchecked Sendable {
                 if let content = item["content"] as? [[String: Any]] {
                     for part in content {
                         if let txt = part["text"] as? String, !txt.isEmpty {
+                            if wireFormat == .canonicalLines {
+                                return (StreamingLinePlanParser.parseComplete(txt), usage)
+                            }
                             if let decoded = try? JarvisPrompts.decodePlan(from: txt) {
                                 return (decoded, usage)
                             }
@@ -490,6 +506,9 @@ public final class OpenAIClient: JarvisLLMClient, @unchecked Sendable {
         }
 
         if let outText = root["output_text"] as? String, !outText.isEmpty {
+            if wireFormat == .canonicalLines {
+                return (StreamingLinePlanParser.parseComplete(outText), usage)
+            }
             if let decoded = try? JarvisPrompts.decodePlan(from: outText) {
                 return (decoded, usage)
             }
@@ -530,6 +549,8 @@ struct ResponsesStreamAccumulator {
     private var scanner = StreamingActionScanner()
     private var sayScanner = StreamingSayScanner()
     private var ignoreScanner = StreamingIgnoreFlagScanner()
+    private var lineParser = StreamingLinePlanParser()
+    var wireFormat: PlannerWireFormat = .jsonTool
     /// Fired at most once when the plan's top-level `ignore` flag has streamed in.
     var onIgnoreKnown: (@Sendable (Bool) -> Void)?
     private var argBuffer = ""
@@ -591,6 +612,20 @@ struct ResponsesStreamAccumulator {
         case "response.output_text.delta":
             if let delta = event["delta"] as? String {
                 textBuffer += delta
+                if wireFormat == .canonicalLines {
+                    let events = lineParser.feedCollecting(delta)
+                    if let ignoreFlag = events.ignoreKnown {
+                        onIgnoreKnown?(ignoreFlag)
+                    }
+                    for step in events.actions {
+                        emittedStreamingOutput = true
+                        onActionReady(step)
+                    }
+                    for sayDelta in events.sayDeltas where !sayDelta.isEmpty {
+                        emittedStreamingOutput = true
+                        onSayDelta(sayDelta)
+                    }
+                }
             }
         case "response.refusal.delta":
             sawRefusal = true
@@ -637,33 +672,39 @@ struct ResponsesStreamAccumulator {
         }
     }
 
-    func finalize(
+    mutating func finalize(
         using client: OpenAIClient,
         modelID: String,
         fastMode: Bool
     ) throws -> (plan: ModelPlanResponse, usage: LLMTokenUsage?) {
         var resolvedUsage = usage
         let plan: ModelPlanResponse
-        if !argBuffer.isEmpty {
+        if wireFormat == .canonicalLines && !sawRefusal && !textBuffer.isEmpty {
+            plan = lineParser.finishWithFallback(rawText: textBuffer)
+        } else if !argBuffer.isEmpty {
             plan = try JarvisPrompts.decodePlan(from: argBuffer)
         } else if sawRefusal {
             throw LLMClientError.refusal(refusalBuffer.trimmingCharacters(in: .whitespacesAndNewlines))
         } else if let completedObj,
                   let data = try? JSONSerialization.data(withJSONObject: completedObj) {
             do {
-                let parsed = try client.parseResponsesAPIResponse(data, modelID: modelID, fastMode: fastMode)
+                let parsed = try client.parseResponsesAPIResponse(data, modelID: modelID, fastMode: fastMode, wireFormat: wireFormat)
                 plan = parsed.plan
                 if resolvedUsage == nil { resolvedUsage = parsed.usage }
             } catch let refusalErr as LLMClientError {
                 if case .refusal = refusalErr { throw refusalErr }
                 if !textBuffer.isEmpty {
-                    plan = (try? JarvisPrompts.decodePlan(from: textBuffer)) ?? ModelPlanResponse(say: textBuffer, actions: [], done: true)
+                    plan = wireFormat == .canonicalLines
+                        ? lineParser.finishWithFallback(rawText: textBuffer)
+                        : ((try? JarvisPrompts.decodePlan(from: textBuffer)) ?? ModelPlanResponse(say: textBuffer, actions: [], done: true))
                 } else {
                     throw refusalErr
                 }
             }
         } else if !textBuffer.isEmpty {
-            plan = (try? JarvisPrompts.decodePlan(from: textBuffer)) ?? ModelPlanResponse(say: textBuffer, actions: [], done: true)
+            plan = wireFormat == .canonicalLines
+                ? lineParser.finishWithFallback(rawText: textBuffer)
+                : ((try? JarvisPrompts.decodePlan(from: textBuffer)) ?? ModelPlanResponse(say: textBuffer, actions: [], done: true))
         } else {
             throw LLMClientError.invalidResponse("Empty OpenAI streaming response")
         }

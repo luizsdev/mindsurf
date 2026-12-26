@@ -155,7 +155,11 @@ struct LiveGuard {
     }
 
     static func social(_ label: String) -> String? {
-        let words = LiveSpeech.words(label)
+        var words = LiveSpeech.words(label)
+        // "12 Likes. Like" is the like button. "12 Likes" alone is a link to who liked it.
+        if words.count > 2, words[0].contains(where: \.isNumber), ["like","likes","repost","reposts","retweets","curtidas"].contains(words[1]) {
+            words.removeFirst(2)
+        }
         guard let first = words.first else { return nil }
         switch first {
         case "follow", "seguir": return "follow"
@@ -165,6 +169,10 @@ struct LiveGuard {
         case "like", "curtir": return "like"
         case "unlike", "descurtir": return "unlike"
         case "repost", "retweet": return "repost"
+        case "upvote", "upvoted": return "upvote"
+        case "downvote", "downvoted": return "downvote"
+        case "voto" where words.starts(with: ["voto","positivo"]): return "upvote"
+        case "voto" where words.starts(with: ["voto","negativo"]): return "downvote"
         case "deixar" where words.starts(with: ["deixar","de","seguir"]): return "unfollow"
         default: return nil
         }
@@ -176,6 +184,17 @@ struct LiveGuard {
               !command.contains("?") || LiveSpeech.words(command).starts(with: ["can","you"]) else { return true }
         let request = LiveSpeech.request(command)
         if ["click " + op, "press " + op, "click the " + op + " button"].contains(request) { return false }
+        // "Click the like button on the second post", "curte esse post". "Click the follow up email" is not one.
+        var asked = LiveSpeech.words(command).drop { ["can", "could", "you", "please", "now"].contains($0) }
+        if let verb = asked.first, ["click", "press", "tap", "hit", "clica", "clique", "aperta", "aperte"].contains(verb) {
+            asked = asked.dropFirst().drop { ["on", "the", "no", "na", "em", "botão", "de"].contains($0) }
+            if asked.first.map({ social($0) == op || $0 == op }) == true,
+               asked.dropFirst().first.map({ ["button", "icon", "on", "for", "of", "under", "no", "na", "do", "da", "desse", "nesse"].contains($0) }) ?? true { return false }
+        }
+        let portuguese = ["curte": "like", "curta": "like", "segue": "follow", "siga": "follow"]
+        if let verb = asked.first, portuguese[verb] == op { return false }
+        // "Click the upvote button on the second post", "dá um upvote nesse".
+        if op == "upvote" || op == "downvote" { return !asksToVote(op, LiveSpeech.words(command)) }
         guard !["following","subscribed","seguindo"].contains(request),
               !request.hasPrefix("following "), !request.hasPrefix("subscribed "),
               !request.hasPrefix("follow up"), !request.hasPrefix("follow the link"),
@@ -183,6 +202,15 @@ struct LiveGuard {
         if op == "follow" && ["follow the instructions","follow these steps","follow along","follow my",
                              "follow the steps","follow me to","follow the directions"].contains(where:request.hasPrefix) { return true }
         return social(request) != op
+    }
+
+    /// "Upvote this", "dá um voto positivo", "vota pra cima".
+    private static func asksToVote(_ op: String, _ words: [String]) -> Bool {
+        let stem = op == "upvote" ? "upvot" : "downvot"
+        if words.contains(where: { $0.hasPrefix(stem) && $0 != op + "d" && $0 != op + "s" }) { return true }
+        let way = op == "upvote" ? ["positivo", "positivamente", "cima", "up"] : ["negativo", "negativamente", "baixo", "down"]
+        guard let vote = words.firstIndex(where: { ["voto", "vota", "vote", "votar"].contains($0) }) else { return false }
+        return words[(vote + 1)...].prefix(3).contains(where: way.contains)
     }
 
     static func correction(_ text: String, previous: String, age: Double) -> String? {

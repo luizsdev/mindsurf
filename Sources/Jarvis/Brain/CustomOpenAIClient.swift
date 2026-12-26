@@ -169,7 +169,8 @@ public final class CustomOpenAIClient: JarvisLLMClient, @unchecked Sendable {
         let parsed = try parseChatCompletionsResponse(
             finalData,
             modelID: payload.modelID,
-            isLocalEndpoint: isLocal
+            isLocalEndpoint: isLocal,
+            wireFormat: payload.wireFormat
         )
         let elapsed = start.duration(to: clock.now)
         let ms = Int(Double(elapsed.components.seconds) * 1000.0 + Double(elapsed.components.attoseconds) / 1e15)
@@ -278,6 +279,7 @@ public final class CustomOpenAIClient: JarvisLLMClient, @unchecked Sendable {
         var scanner = StreamingActionScanner()
         var sayScanner = StreamingSayScanner()
         var ignoreScanner = StreamingIgnoreFlagScanner()
+        var lineParser = StreamingLinePlanParser()
         var argBuffer = ""
         var textBuffer = ""
         var usage: LLMTokenUsage?
@@ -319,6 +321,18 @@ public final class CustomOpenAIClient: JarvisLLMClient, @unchecked Sendable {
                 }
                 if let contentChunk = delta["content"] as? String {
                     textBuffer += contentChunk
+                    if payload.wireFormat == .canonicalLines {
+                        let events = lineParser.feedCollecting(contentChunk)
+                        if let ignoreFlag = events.ignoreKnown {
+                            onIgnoreKnown(ignoreFlag)
+                        }
+                        for step in events.actions {
+                            onActionReady(step)
+                        }
+                        for sayDelta in events.sayDeltas where !sayDelta.isEmpty {
+                            onSayDelta(sayDelta)
+                        }
+                    }
                 }
             }
         }
@@ -329,12 +343,16 @@ public final class CustomOpenAIClient: JarvisLLMClient, @unchecked Sendable {
                 try handleSSEPayload(data)
             }
         }
+        // A cancelled stream just ends. What came so far is not an answer, and says nothing about the server.
+        try Task.checkCancellation()
         for data in sseDecoder.finishDataPayloads() {
             try handleSSEPayload(data)
         }
 
         let plan: ModelPlanResponse
-        if !argBuffer.isEmpty {
+        if payload.wireFormat == .canonicalLines && !textBuffer.isEmpty {
+            plan = lineParser.finishWithFallback(rawText: textBuffer)
+        } else if !argBuffer.isEmpty {
             plan = try JarvisPrompts.decodePlan(from: argBuffer)
         } else if !textBuffer.isEmpty {
             plan = (try? JarvisPrompts.decodePlan(from: textBuffer)) ?? ModelPlanResponse(say: textBuffer, actions: [], done: true)
@@ -469,11 +487,14 @@ public final class CustomOpenAIClient: JarvisLLMClient, @unchecked Sendable {
             ]
         ]
 
-        for msg in payload.messages {
+        for msg in payload.messages.withRecentScreenshots().messages {
             if msg.role == .assistant {
+                let assistantText = payload.wireFormat == .canonicalLines
+                    ? StreamingLinePlanParser.formatAssistantHistoryForLineMode(msg.text)
+                    : msg.text
                 apiMessages.append([
                     "role": "assistant",
-                    "content": msg.text
+                    "content": assistantText
                 ])
             } else if let b64 = msg.resolvedImageBase64() {
                 let parts: [[String: Any]] = [
@@ -508,8 +529,10 @@ public final class CustomOpenAIClient: JarvisLLMClient, @unchecked Sendable {
         var body: [String: Any] = [
             "model": payload.modelID,
             "messages": apiMessages,
-            "max_tokens": (payload.reasoningEffort == .high || payload.reasoningEffort == .max) ? 4096 : 2048,
-            "tools": [
+            "max_tokens": (payload.reasoningEffort == .high || payload.reasoningEffort == .max) ? 4096 : 2048
+        ]
+        if payload.wireFormat == .jsonTool {
+            body["tools"] = [
                 [
                     "type": "function",
                     "function": [
@@ -518,9 +541,9 @@ public final class CustomOpenAIClient: JarvisLLMClient, @unchecked Sendable {
                         "parameters": JarvisPrompts.executeBatchJSONSchema
                     ]
                 ]
-            ],
-            "tool_choice": toolChoice
-        ]
+            ]
+            body["tool_choice"] = toolChoice
+        }
         if payload.customBaseURL == Gemini.baseURL {
             // Thinking counts as output here, so the plan needs more room.
             body["max_tokens"] = 8192
@@ -530,7 +553,12 @@ public final class CustomOpenAIClient: JarvisLLMClient, @unchecked Sendable {
         } else if includeReasoningEffort, let effort = payload.reasoningEffort.customOpenAIValue(isLocal: isLocal) {
             body["reasoning_effort"] = effort
         }
-        if includeThinkingToggle && payload.reasoningEffort == .lowest && ModelCoordinateSpace.supportsThinkingToggle(modelID: payload.modelID) {
+        // These reason at length on Cerebras unless told not to, and it asks clients not to send Qwen's own switch.
+        let isCerebras = payload.customBaseURL.flatMap { URL(string: $0)?.host } == "api.cerebras.ai"
+        if isCerebras, includeReasoningEffort, payload.reasoningEffort == .lowest, ["qwen", "inkling"].contains(where: payload.modelID.lowercased().contains) {
+            body["reasoning_effort"] = "none"
+        }
+        if includeThinkingToggle && !isCerebras && payload.reasoningEffort == .lowest && ModelCoordinateSpace.supportsThinkingToggle(modelID: payload.modelID) {
             body["chat_template_kwargs"] = ["enable_thinking": false]
         }
         return body
@@ -539,7 +567,8 @@ public final class CustomOpenAIClient: JarvisLLMClient, @unchecked Sendable {
     public func parseChatCompletionsResponse(
         _ data: Data,
         modelID: String,
-        isLocalEndpoint: Bool = false
+        isLocalEndpoint: Bool = false,
+        wireFormat: PlannerWireFormat = .jsonTool
     ) throws -> (plan: ModelPlanResponse, usage: LLMTokenUsage?) {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choices = root["choices"] as? [[String: Any]],
@@ -565,6 +594,9 @@ public final class CustomOpenAIClient: JarvisLLMClient, @unchecked Sendable {
         }
 
         if let content = message["content"] as? String, !content.isEmpty {
+            if wireFormat == .canonicalLines {
+                return (StreamingLinePlanParser.parseComplete(content), usage)
+            }
             if let decoded = try? JarvisPrompts.decodePlan(from: content) {
                 return (decoded, usage)
             }

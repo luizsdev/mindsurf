@@ -146,6 +146,9 @@ public final class InputInjector: @unchecked Sendable {
 
     private let tapState = OSAllocatedUnfairLock(initialState: TapState())
     private let lifecycleLock = NSLock()
+    private let clickPlace = OSAllocatedUnfairLock<CGPoint?>(initialState: nil)
+    /// Where Mindsurf last clicked and left the pointer.
+    var lastClickPlace: CGPoint? { clickPlace.withLock { $0 } }
     private let clipboardRestore = ClipboardRestoreState()
     /// Reused HID event source (avoids repeated `CGEventSourceCreate` allocations across mouse/key bursts).
     /// Zero suppression interval ensures physical user input isn't blocked for 250 ms after synthetic events/warps.
@@ -886,7 +889,7 @@ public final class InputInjector: @unchecked Sendable {
                 if n < clickCount { usleep(24_000) }
             } else { return n > 1 }
         }
-        if preserving { usleep(25_000) }
+        if preserving { usleep(25_000) } else { clickPlace.withLock { $0 = point } }
         return true
     }
 

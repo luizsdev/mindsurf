@@ -8,6 +8,9 @@ public enum WaitPolicy {
     public static let maxTimeoutMs = 15000
     public static let pollIntervalMs = 200
 
+    /// Nothing on screen changed for a while, and there was time for something to.
+    static func isQuiet(elapsedMs: Int, changedAtMs: Int) -> Bool { elapsedMs >= 1500 && elapsedMs - changedAtMs >= 1000 }
+
     public static func clampedTimeout(_ requested: Int?, defaultMs: Int) -> Int {
         min(max(requested ?? defaultMs, minTimeoutMs), maxTimeoutMs)
     }

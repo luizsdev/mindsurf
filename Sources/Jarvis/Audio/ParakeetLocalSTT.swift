@@ -553,13 +553,15 @@ public final class ParakeetLocalSTT {
         let vocab: [CustomVocabularyTerm]
         let vocabKey: String
         if version.isV3Family {
+            let baseNames = Self.liveNames.withLock { $0 } ?? []
+            let combinedNames = baseNames + PersonalVocabulary.combinedExtraNames()
             vocab = Self.buildCustomVocabulary(
                 wakeWord: wakeWord,
                 memorySnippet: memorySnippet,
                 frontmostApp: frontmostApp,
                 windowTitle: windowTitle,
                 extraTerms: extraTerms,
-                names: Self.liveNames.withLock { $0 } ?? []
+                names: combinedNames
             )
             vocabKey = vocab.map { term in
                 let aliasPart = (term.aliases ?? []).joined(separator: ",")
