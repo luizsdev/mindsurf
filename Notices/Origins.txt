@@ -2,6 +2,7 @@ Mindsurf for macOS
 
 Based on Benson, Copyright (c) 2026 Kenvero, MIT.
 https://github.com/kenveroworks/benson/tree/9d8bb4eaaa78f5383149c2489ba1525a64429029
+Later Benson setup behavior (voice pack downloads in the background; setup does not wait) was adapted from the current MIT sources.
 The app code, tests, scripts, voice resources and original HUD reference
 were adapted from this snapshot. The original MIT notice is in LICENSE in the
 repository and Benson-MIT.txt in the application.
@@ -9,7 +10,7 @@ repository and Benson-MIT.txt in the application.
 Includes adaptations of Freefall, Copyright (c) 2026 Freefall contributors, MIT.
 https://github.com/walidboulanouar/freefall/tree/67d375713405aab12cea4bc5eadab121d822af71
 The local early transcription guard draws on src/freefall/audio/early.py.
-The browser command grammar draws on src/freefall/instant.py. Stop during
+The browser command grammar draws on src/freefall/instant.py, including page-scroll phrases. Stop during
 spoken feedback draws on src/freefall/live/agent.py.
 The ChatGPT plan provider adapts the local Codex app-server transport and
 tool isolation in src/freefall/providers/chatgpt.py. See Freefall-MIT.txt.

@@ -141,6 +141,7 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
             ) {
                 EarlybirdLocalSTT.shared.warmLoadIfAvailable()
             }
+            OnboardingWindowController.resumeBackgroundVoicePackIfNeeded(state)
             WakeAndSTTManager.shared.refreshPermissionStatus()
             state.permissions.accessibility = AccessibilityEngine.shared.isTrusted(prompt: false)
             state.permissions.screenRecording = ScreenVisionEngine.shared.hasScreenRecordingPermission()
