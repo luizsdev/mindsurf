@@ -25,6 +25,13 @@ final class AppLifecyclePolicyTests: XCTestCase {
         XCTAssertTrue(KeyboardAbortPolicy.shouldAct(.init(phase: .sleeping, isReplyStreaming: true)))
     }
 
+    func testEarlybirdWarmsAtLaunchWithoutPushToTalk() {
+        XCTAssertTrue(SpeechWarmupPolicy.shouldWarmEarlybirdAtLaunch(sttUsesEarlybird: true, weightsOnDisk: true))
+        XCTAssertFalse(SpeechWarmupPolicy.shouldWarmEarlybirdAtLaunch(sttUsesEarlybird: false, weightsOnDisk: true))
+        XCTAssertFalse(SpeechWarmupPolicy.shouldWarmEarlybirdAtLaunch(sttUsesEarlybird: true, weightsOnDisk: false))
+        XCTAssertTrue(SpeechWarmupPolicy.shouldPrewarmOnLiveStart())
+    }
+
     // MARK: - Carbon kill switch and keyboard confirm
 
     func testAbortHotkeyRegistersThroughCarbonExceptDoubleEscOnly() {
@@ -437,12 +444,5 @@ final class OnboardingVoiceStepTests: XCTestCase {
             ),
             "Finish Setup"
         )
-    }
-
-    func testEarlybirdWarmsAtLaunchWithoutPushToTalk() {
-        XCTAssertTrue(SpeechWarmupPolicy.shouldWarmEarlybirdAtLaunch(sttUsesEarlybird: true, weightsOnDisk: true))
-        XCTAssertFalse(SpeechWarmupPolicy.shouldWarmEarlybirdAtLaunch(sttUsesEarlybird: false, weightsOnDisk: true))
-        XCTAssertFalse(SpeechWarmupPolicy.shouldWarmEarlybirdAtLaunch(sttUsesEarlybird: true, weightsOnDisk: false))
-        XCTAssertTrue(SpeechWarmupPolicy.shouldPrewarmOnLiveStart())
     }
 }
