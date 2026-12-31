@@ -1286,7 +1286,7 @@ struct OnboardingRootView: View {
             return note
         }
         if requiresSilero {
-            return "Built-in speech works now. Silero VAD + \(appState.parakeetModelChoice.shortName) download in the background."
+            return "Built-in speech works now. Silero VAD + \(appState.parakeetModelChoice.shortName) download together in the background."
         }
         return "Built-in speech works now. \(appState.parakeetModelChoice.shortName) downloads in the background."
     }
