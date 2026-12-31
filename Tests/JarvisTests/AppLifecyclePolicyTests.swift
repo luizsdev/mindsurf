@@ -25,6 +25,26 @@ final class AppLifecyclePolicyTests: XCTestCase {
         XCTAssertTrue(KeyboardAbortPolicy.shouldAct(.init(phase: .sleeping, isReplyStreaming: true)))
     }
 
+    func testEarlybirdWarmsAtLaunchWithoutPushToTalk() {
+        XCTAssertTrue(SpeechWarmupPolicy.shouldWarmEarlybirdAtLaunch(sttUsesEarlybird: true, weightsOnDisk: true))
+        XCTAssertFalse(SpeechWarmupPolicy.shouldWarmEarlybirdAtLaunch(sttUsesEarlybird: false, weightsOnDisk: true))
+        XCTAssertFalse(SpeechWarmupPolicy.shouldWarmEarlybirdAtLaunch(sttUsesEarlybird: true, weightsOnDisk: false))
+        XCTAssertTrue(SpeechWarmupPolicy.shouldPrewarmOnLiveStart())
+    }
+
+    func testSystemAudioCaptureRunsOnlyWhileTheMicrophoneIsOn() {
+        XCTAssertFalse(SpeechEnhancerController.shouldCaptureSystemAudio(microphoneOn: false, enhancerActive: true))
+        XCTAssertTrue(SpeechEnhancerController.shouldCaptureSystemAudio(microphoneOn: true, enhancerActive: true))
+        XCTAssertFalse(SpeechEnhancerController.shouldCaptureSystemAudio(microphoneOn: true, enhancerActive: false))
+        XCTAssertFalse(SpeechEnhancerController.shouldCaptureSystemAudio(microphoneOn: false, enhancerActive: false))
+    }
+
+    func testScrollSettlesBeforeTheNextAction() {
+        XCTAssertTrue(ScrollSettlePolicy.shouldSettleBeforeNextAction(previousOp: "scroll", hasNextAction: true))
+        XCTAssertFalse(ScrollSettlePolicy.shouldSettleBeforeNextAction(previousOp: "scroll", hasNextAction: false))
+        XCTAssertFalse(ScrollSettlePolicy.shouldSettleBeforeNextAction(previousOp: "click", hasNextAction: true))
+    }
+
     // MARK: - Carbon kill switch and keyboard confirm
 
     func testAbortHotkeyRegistersThroughCarbonExceptDoubleEscOnly() {
@@ -349,10 +369,8 @@ final class AppLifecyclePolicyTests: XCTestCase {
 
 final class OnboardingVoiceStepTests: XCTestCase {
 
-    /// First-run offline setup requires downloading the missing voice-pack models for the active
-    /// STT/VAD configuration before finishing, while Apple Speech and cloud modes exempt Parakeet
-    /// and disabling Smart Speech Detection exempts Silero VAD.
-    func testVoiceStepRequiresMissingPackBeforeFinishing() {
+    /// Setup finishes on the built-in speech engine. A missing voice pack downloads afterward.
+    func testVoiceStepFinishesWithoutWaitingForThePack() {
         XCTAssertEqual(
             OnboardingWindowController.voiceStepPrimaryTitle(
                 sttMode: .earlybird,
@@ -360,7 +378,7 @@ final class OnboardingVoiceStepTests: XCTestCase {
                 isSileroVADInstalled: false,
                 isDownloading: false
             ),
-            "Download Voice Pack"
+            "Finish Setup"
         )
         XCTAssertEqual(
             OnboardingWindowController.voiceStepPrimaryTitle(
@@ -369,7 +387,7 @@ final class OnboardingVoiceStepTests: XCTestCase {
                 isSileroVADInstalled: true,
                 isDownloading: true
             ),
-            "Downloading Voice Pack…"
+            "Finish Setup"
         )
         XCTAssertEqual(
             OnboardingWindowController.voiceStepPrimaryTitle(
@@ -379,7 +397,7 @@ final class OnboardingVoiceStepTests: XCTestCase {
                 isDownloading: false,
                 hasDownloadError: true
             ),
-            "Retry Voice Pack Download"
+            "Finish Setup"
         )
         XCTAssertEqual(
             OnboardingWindowController.voiceStepPrimaryTitle(
@@ -416,7 +434,7 @@ final class OnboardingVoiceStepTests: XCTestCase {
                 isSileroVADInstalled: false,
                 isDownloading: false
             ),
-            "Download Voice Pack"
+            "Finish Setup"
         )
         XCTAssertEqual(
             OnboardingWindowController.voiceStepPrimaryTitle(

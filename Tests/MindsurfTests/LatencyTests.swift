@@ -144,4 +144,102 @@ extension MindsurfTests {
         #expect(VoiceEndpointPolicy.targetSilenceMs(for: "find on this page", context: live) == 300)
         #expect(VoiceEndpointPolicy.targetSilenceMs(for: "refresh this page", context: live) == 540)
     }
+
+    @Test func testPageScrollsStayLocalAndCommitSoon() {
+        let live = VoiceEndpointPolicy.Context(usingEarlybird: true, isLiveSession: true)
+        for text in ["scroll down a page", "scroll up a page", "scroll down half a page", "scroll down two pages"] {
+            let plan = WakeAndSTTManager.parseLiveScroll(from: text, lastDirection: nil, inScrollFlow: false)
+            #expect(plan?.isPureScroll == true, "\(text)")
+            #expect(WakeAndSTTManager.shouldSkipCloudRefine(for: text), "\(text)")
+        }
+        #expect(WakeAndSTTManager.parseLiveScroll(from: "scroll down a page", lastDirection: nil, inScrollFlow: false)?.steps
+                == [.init(direction: .down, magnitude: .large)])
+        #expect(WakeAndSTTManager.parseLiveScroll(from: "scroll a page down", lastDirection: nil, inScrollFlow: false)?.steps
+                == [.init(direction: .down, magnitude: .large)])
+        #expect(WakeAndSTTManager.parseLiveScroll(from: "scroll down half a page", lastDirection: nil, inScrollFlow: false)?.steps
+                == [.init(direction: .down, magnitude: .normal)])
+        #expect(WakeAndSTTManager.parseLiveScroll(from: "scroll down two pages", lastDirection: nil, inScrollFlow: false)?.steps.count == 2)
+        #expect(WakeAndSTTManager.parseLiveScroll(from: "scroll down a page and click the first result", lastDirection: nil, inScrollFlow: false)?.isPureScroll == false)
+        #expect(EasyRequest.simplify("scroll down a page") == "page down")
+        #expect(EasyRequest.isWhole("scroll down a page"))
+        #expect(VoiceEndpointPolicy.targetSilenceMs(for: "page down", context: live) == 300)
+        #expect(VoiceEndpointPolicy.targetSilenceMs(for: "scroll down a page", context: live) == 300)
+    }
+
+    @MainActor @Test(.timeLimit(.minutes(1)))
+    func testMicrophoneTapIsShorterAndKeepsTheNewestLevel() async {
+        #expect(MicrophoneOpen.tapBufferFrames == 512)
+        let relay = MicLevelRelay()
+        let (levels, sink) = AsyncStream<Float>.makeStream()
+        defer { sink.finish() }
+        // Both updates precede the main-actor delivery, so only the second should arrive.
+        relay.publish(0.2) { sink.yield($0) }
+        relay.publish(0.8) { sink.yield($0) }
+        var iterator = levels.makeAsyncIterator()
+        let delivered = await iterator.next()
+        #expect(delivered == 0.8)
+    }
+
+    @Test func testBlockedMicrophoneDoesNotBlockReplacement() async throws {
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        let first = MicrophoneOpen()
+        let stopped = DispatchSemaphore(value: 0)
+        stopped.signal()
+        do {
+            try await first.start(after: stopped, timeout: 0.1) {
+                release.wait()
+            }
+            Issue.record("Blocked start should time out")
+        } catch is MicrophoneOpen.Timeout {}
+        try await confirmation("Replacement started before the first open returned") { started in
+            stopped.signal()
+            try await MicrophoneOpen().start(after: stopped) {
+                started()
+            }
+        }
+        #expect(!first.acceptsAudio)
+    }
+
+    @Test func testTapShutdownMustFinishBeforeOpeningMicrophone() async {
+        await confirmation("No start while tap is active", expectedCount: 0) { started in
+            _ = await #expect(throws: (any Error).self) {
+                try await MicrophoneOpen().start(after: DispatchSemaphore(value: 0), timeout: 0.05) {
+                    started()
+                }
+            }
+        }
+    }
+
+    @Test func testReleaseBeforeDeferredOpenAndRapidRepress() throws {
+        var capture = CaptureLifetime()
+        let released = capture.reserve()
+        _ = capture.end()
+        let pressed = capture.reserve()
+        let stale = capture.beginOpen(for: released)
+        #expect(stale == nil)
+        let firstOpen = capture.beginOpen(for: pressed)
+        let first = try #require(firstOpen)
+        _ = capture.end()
+        let next = capture.reserve()
+        let nextOpen = capture.beginOpen(for: next)
+        let replacement = try #require(nextOpen)
+        let staleCompletion = capture.finish(first)
+        #expect(!staleCompletion)
+        #expect(capture.opening === replacement)
+    }
+
+    @Test func testStoppingLiveInvalidatesRouteRebuild() throws {
+        var capture = CaptureLifetime()
+        let live = capture.reserve()
+        let initial = capture.beginOpen(for: live)
+        _ = capture.finish(try #require(initial))
+        let routeOpen = capture.beginOpen(for: live)
+        let rebuild = try #require(routeOpen)
+        _ = capture.end()
+        let completed = capture.finish(rebuild)
+        #expect(!completed)
+        #expect(capture.epoch != live)
+        #expect(capture.opening == nil)
+    }
 }

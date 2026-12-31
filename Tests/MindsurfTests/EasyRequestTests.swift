@@ -8,7 +8,8 @@ import Testing
                               ("pause this video for me", "pause video"), ("go to the top of the page", "scroll to top"),
                               ("Zoom in a little bit", "zoom in"), ("turn on dark mode", "dark mode on"), ("undo it please", "undo that"),
                               ("reopen the last tab", "reopen tab"), ("new tab please", "new tab"), ("Open Notes for me, please.", "Open Notes"),
-                              ("what time is it right now", "what time is it")] {
+                              ("what time is it right now", "what time is it"),
+                              ("scroll down a page", "page down"), ("go up a page please", "page up")] {
             #expect(EasyRequest.simplify(text) == known, "\(text)")
         }
         for text in ["type thanks", "Type see you now", "don't turn the volume down", "search for now", "remember to say thank you",

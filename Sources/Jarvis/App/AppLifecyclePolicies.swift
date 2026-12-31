@@ -219,3 +219,24 @@ enum VoiceInputMode: Equatable, Sendable {
         return earlybird || hasText ? 140 : 180
     }
 }
+
+/// When recognition weights and the model connection are loaded so the first
+/// command does not wait. Live is the main voice path, so warmup does not
+/// depend on the push-to-talk shortcut being on.
+enum SpeechWarmupPolicy {
+    static func shouldWarmEarlybirdAtLaunch(sttUsesEarlybird: Bool, weightsOnDisk: Bool) -> Bool {
+        sttUsesEarlybird && weightsOnDisk
+    }
+
+    /// Opening Live is the last quiet moment before the first request.
+    static func shouldPrewarmOnLiveStart() -> Bool { true }
+}
+
+/// After a scroll, the next step must see the screen in its new place. A click judged
+/// against the pre-scroll picture can miss an answer that already arrived, or treat
+/// leftover scroll motion as the click (Benson waits for that look; MindSurf settles pixels).
+enum ScrollSettlePolicy {
+    static func shouldSettleBeforeNextAction(previousOp: String, hasNextAction: Bool) -> Bool {
+        hasNextAction && previousOp == "scroll"
+    }
+}

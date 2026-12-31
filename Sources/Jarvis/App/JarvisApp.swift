@@ -134,9 +134,14 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
 
         Task {
             // Loading recognition weights does not allocate an input graph or install a tap.
-            if state.pushToTalkTrigger != .off && state.sttMode.usesEarlybirdTriggerWhenAvailable {
+            // Live does not need the talk shortcut, so warmup follows the speech mode only.
+            if SpeechWarmupPolicy.shouldWarmEarlybirdAtLaunch(
+                sttUsesEarlybird: state.sttMode.usesEarlybirdTriggerWhenAvailable,
+                weightsOnDisk: EarlybirdLocalSTT.isAvailableOnDisk()
+            ) {
                 EarlybirdLocalSTT.shared.warmLoadIfAvailable()
             }
+            OnboardingWindowController.resumeBackgroundVoicePackIfNeeded(state)
             WakeAndSTTManager.shared.refreshPermissionStatus()
             state.permissions.accessibility = AccessibilityEngine.shared.isTrusted(prompt: false)
             state.permissions.screenRecording = ScreenVisionEngine.shared.hasScreenRecordingPermission()

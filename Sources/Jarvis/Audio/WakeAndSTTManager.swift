@@ -808,6 +808,7 @@ private enum AudioCallbackBridge {
     static func installTap(
         on inputNode: AVAudioInputNode,
         format: AVAudioFormat,
+        attempt: MicrophoneOpen,
         box: AudioRequestBox,
         onLevel: @escaping @Sendable (Float) -> Void,
         onAcousticSilence: @escaping @Sendable (AcousticPause) -> Void,
@@ -815,7 +816,8 @@ private enum AudioCallbackBridge {
         onEarlybirdIdleSilence: @escaping @Sendable () -> Void
     ) {
         inputNode.removeTap(onBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+        inputNode.installTap(onBus: 0, bufferSize: MicrophoneOpen.tapBufferFrames, format: format) { buffer, _ in
+            guard attempt.acceptsAudio else { return }
             box.append(
                 buffer,
                 onLevel: onLevel,
@@ -1174,8 +1176,9 @@ public final class WakeAndSTTManager {
     /// Canonical 24 kHz mono Float32 format for the shared AEC-referenced TTS playback node.
     public nonisolated static let ttsPlaybackFormat = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
 
-    private let audioEngine = AVAudioEngine()
-    private let ttsPlayerNode = AVAudioPlayerNode()
+    private var audioEngine = AVAudioEngine()
+    private let micLevelRelay = MicLevelRelay()
+    private var ttsPlayerNode = AVAudioPlayerNode()
     private var ttsGraphConnected = false
     private let requestBox = AudioRequestBox()
     private var inputMode: VoiceInputMode = .off {
@@ -1185,7 +1188,8 @@ public final class WakeAndSTTManager {
             }
         }
     }
-    private var inputEpoch: UInt64 = 0
+    private var capture = CaptureLifetime()
+    private var inputEpoch: UInt64 { capture.epoch }
     private var backendStartTask: Task<Void, Never>?
     private var recognizer: SFSpeechRecognizer?
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
@@ -1516,7 +1520,32 @@ public final class WakeAndSTTManager {
         return (now - lastSelfReconfigureAt) < selfReconfigureDebounceSeconds
     }
 
-    private func installAudioEngineTapAndStart() -> AVAudioFormat? {
+    /// Capture rebuilds that cannot await still start Core Audio off the main thread, with the same timeout.
+    private func installAudioEngineTapAndStartWaiting() -> AVAudioFormat? {
+        let attempt = MicrophoneOpen()
+        installTapForCurrentEngine(attempt)
+        guard activeInputFormat != nil else { return nil }
+        do {
+            try attempt.startWaiting(audioEngine, after: SpeechEnhancerController.shared.stopTapForMicrophone())
+            attempt.accept()
+            SpeechEnhancerController.shared.microphone(isOn: true)
+            clearMicFailure()
+            return activeInputFormat
+        } catch {
+            if error is MicrophoneOpen.Timeout {
+                abandonEngine(attempt)
+                AppState.shared.appendLog("AudioEngine start timed out")
+            } else {
+                audioEngine.inputNode.removeTap(onBus: 0)
+                AppState.shared.appendLog("AudioEngine start error: \(error.localizedDescription)")
+            }
+            return nil
+        }
+    }
+
+    /// Builds the input tap and records the format. Starting the engine is separate so it can leave the main thread.
+    private func installTapForCurrentEngine(_ attempt: MicrophoneOpen) {
+        observeAudioConfiguration()
         if !audioEngine.isRunning {
             audioEngine.reset()
         }
@@ -1530,7 +1559,8 @@ public final class WakeAndSTTManager {
             format = inputNode.inputFormat(forBus: 0)
         }
         guard format.sampleRate > 0, format.channelCount > 0 else {
-            return nil
+            activeInputFormat = nil
+            return
         }
 
         activeInputFormat = format
@@ -1540,9 +1570,10 @@ public final class WakeAndSTTManager {
         AudioCallbackBridge.installTap(
             on: inputNode,
             format: format,
+            attempt: attempt,
             box: requestBox,
-            onLevel: { level in
-                Task { @MainActor in
+            onLevel: { [micLevelRelay] level in
+                micLevelRelay.publish(level) { level in
                     if PopoverMetricsState.shared.isVisible {
                         AppState.shared.micLevel = level
                     }
@@ -1569,16 +1600,50 @@ public final class WakeAndSTTManager {
                 }
             }
         )
+    }
 
+    private func installAudioEngineTapAndStart(epoch: UInt64) async -> AVAudioFormat? {
+        guard let attempt = capture.beginOpen(for: epoch) else { return nil }
+        installTapForCurrentEngine(attempt)
+        guard let format = activeInputFormat else {
+            _ = capture.finish(attempt)
+            return nil
+        }
+        let engine = audioEngine
         do {
-            audioEngine.prepare()
-            try audioEngine.start()
+            try await attempt.start(after: SpeechEnhancerController.shared.stopTapForMicrophone()) {
+                engine.prepare()
+                try engine.start()
+            }
+            guard capture.finish(attempt) else { return nil }
+            attempt.accept()
+            SpeechEnhancerController.shared.microphone(isOn: true)
             clearMicFailure()
             return format
         } catch {
-            inputNode.removeTap(onBus: 0)
-            AppState.shared.appendLog("AudioEngine start error: \(error.localizedDescription)")
+            guard capture.finish(attempt) else { return nil }
+            if error is MicrophoneOpen.Timeout {
+                abandonEngine(attempt)
+                AppState.shared.appendLog("AudioEngine start timed out")
+            } else {
+                engine.inputNode.removeTap(onBus: 0)
+                AppState.shared.appendLog("AudioEngine start error: \(error.localizedDescription)")
+            }
             return nil
+        }
+    }
+
+    private func abandonEngine(_ attempt: MicrophoneOpen) {
+        attempt.discard(audioEngine)
+        audioEngine = AVAudioEngine()
+        ttsPlayerNode = AVAudioPlayerNode()
+        ttsGraphConnected = false
+        voiceProcessingEnabled = false
+        pendingDisableVoiceProcessing = false
+        activeInputFormat = nil
+        if let configObserver {
+            NotificationCenter.default.removeObserver(configObserver)
+            self.configObserver = nil
         }
     }
 
@@ -1586,7 +1651,8 @@ public final class WakeAndSTTManager {
     /// FaceTime/Zoom/Discord call and switching 48 kHz A2DP -> 8 kHz / 16 kHz HFP) with debounced retries so
     /// Jarvis NEVER goes permanently deaf mid-call!
     private func handleAudioConfigurationChange() {
-        guard isRunning, inputMode != .off else { return }
+        guard isRunning, inputMode != .off, capture.opening == nil else { return }
+        let epoch = inputEpoch
         // The notification is delivered asynchronously, after the voice-processing toggle that
         // caused it has finished, so a boolean "reconfiguring" flag is already false by then.
         // A timestamp recognises it as our own echo.
@@ -1648,8 +1714,9 @@ public final class WakeAndSTTManager {
                     }
                 }
 
-                if let newFormat = self.installAudioEngineTapAndStart() {
-                    self.isRunning = true
+                let format = await self.installAudioEngineTapAndStart(epoch: epoch)
+                guard !Task.isCancelled, self.inputEpoch == epoch, self.isRunning, self.inputMode == .live else { return }
+                if let newFormat = format {
                     SpeechEnhancerController.shared.resetDelayAndState()
                     AppState.shared.appendLog("Audio route rebuilt (\(Int(newFormat.sampleRate))Hz, \(newFormat.channelCount)ch)")
                     self.rewireActiveSpeechBackend(for: newFormat)
@@ -1676,39 +1743,36 @@ public final class WakeAndSTTManager {
         }
     }
 
-    @discardableResult
-    private func startListening(for mode: VoiceInputMode) -> Bool {
+    private func reserveListening(for mode: VoiceInputMode) -> UInt64? {
         let state = AppState.shared
         guard !isRunning, inputMode == .off,
               mode.canOpen(microphone: state.permissions.microphone, locked: state.isListeningPausedForLock,
-                           live: state.isLiveMode, confirming: state.phase == .confirming) else { return false }
+                           live: state.isLiveMode, confirming: state.phase == .confirming) else { return nil }
         inputMode = mode
-        inputEpoch &+= 1
         isRunning = true
+        return capture.reserve()
+    }
+
+    private func startListening(for mode: VoiceInputMode, epoch: UInt64) async -> Bool {
+        guard inputEpoch == epoch, inputMode == mode, isRunning else { return false }
+        let state = AppState.shared
         requestBox.markCommandCommitted()
         requestBox.resetVAD()
         SileroVADController.shared.resetStreamState()
         lastProcessedTranscriptLength = 0
         latestEarlybirdUpdate = nil
 
-        if configObserver == nil {
-            configObserver = NotificationCenter.default.addObserver(
-                forName: .AVAudioEngineConfigurationChange,
-                object: audioEngine,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor in
-                    self?.handleAudioConfigurationChange()
-                }
+        guard let format = await installAudioEngineTapAndStart(epoch: epoch) else {
+            if inputEpoch == epoch {
+                isRunning = false
+                inputMode = .off
+                SpeechEnhancerController.shared.microphone(isOn: false)
+                reportMicFailure("Check the microphone in Voice settings, then try again.")
             }
-        }
-
-        guard let format = installAudioEngineTapAndStart() else {
-            isRunning = false
-            inputMode = .off
-            reportMicFailure("Check the microphone in Voice settings, then try again.")
             return false
         }
+        // The key can be released, or Live ended, while Core Audio is still opening.
+        guard isRunning, inputEpoch == epoch, inputMode == mode else { return false }
         if mode == .enrollment { return true }
         if state.sttMode.usesEarlybirdTriggerWhenAvailable && EarlybirdLocalSTT.isAvailableOnDisk() {
             startEarlybirdBackend(fallbackFormat: format)
@@ -1854,10 +1918,20 @@ public final class WakeAndSTTManager {
         AppState.shared.appendLog("Apple Speech active (\(Int(sampleRate)) Hz)")
     }
 
+    private func observeAudioConfiguration() {
+        guard configObserver == nil else { return }
+        configObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: audioEngine, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.handleAudioConfigurationChange() }
+        }
+    }
+
     public func stopListening() {
         let state = AppState.shared
-        let hadInput = isRunning || audioEngine.isRunning
-        inputEpoch &+= 1
+        let pending = capture.end()
+        if let pending { abandonEngine(pending) }
+        let hadInput = pending == nil && (isRunning || audioEngine.isRunning)
         backendStartTask?.cancel()
         backendStartTask = nil
         inputMode = .off
@@ -1935,6 +2009,7 @@ public final class WakeAndSTTManager {
         requestBox.set(nil)
         recognitionRequest?.endAudio()
         recognitionRequest = nil
+        SpeechEnhancerController.shared.microphone(isOn: false)
         if hadInput {
             audioEngine.inputNode.removeTap(onBus: 0)
             audioEngine.stop()
@@ -1989,7 +2064,7 @@ public final class WakeAndSTTManager {
     /// VoiceProcessingIO AEC is active, so `AUVoiceIO` receives the exact far-end TTS reference signal.
     /// Returns `nil` when AEC isn't active (e.g. headphones/Bluetooth or engine stopped).
     public var sharedTTSPlayerNode: AVAudioPlayerNode? {
-        guard isRunning, voiceProcessingEnabled, ttsGraphConnected,
+        guard capture.opening == nil, isRunning, voiceProcessingEnabled, ttsGraphConnected,
               ttsPlayerNode.engine === audioEngine, audioEngine.isRunning else {
             return nil
         }
@@ -2105,6 +2180,7 @@ public final class WakeAndSTTManager {
     /// Skips `AUVoiceIO` on headphones/Bluetooth (where echo is absent and VPIO degrades A2DP),
     /// and returns `false` if unavailable so caller safely falls back to `setOutputSpeechMuted(true)`.
     public func setTTSBargeInActive(_ active: Bool) -> Bool {
+        guard capture.opening == nil else { return false }
         if active {
             guard isRunning, inputMode == .live else { return false }
             pendingDisableVoiceProcessing = false
@@ -2135,7 +2211,7 @@ public final class WakeAndSTTManager {
                     audioEngine.connect(audioEngine.mainMixerNode, to: audioEngine.outputNode, format: nil)
                     voiceProcessingEnabled = true
                     updateVoiceProcessingDucking(active: true)
-                    if let fmt = installAudioEngineTapAndStart() {
+                    if let fmt = installAudioEngineTapAndStartWaiting() {
                         activeInputFormat = fmt
                         rewireActiveSpeechBackend(for: fmt)
                     } else {
@@ -2147,7 +2223,7 @@ public final class WakeAndSTTManager {
                             try? audioEngine.outputNode.setVoiceProcessingEnabled(false)
                         }
                         voiceProcessingEnabled = false
-                        if let rollbackFmt = installAudioEngineTapAndStart() {
+                        if let rollbackFmt = installAudioEngineTapAndStartWaiting() {
                             activeInputFormat = rollbackFmt
                             rewireActiveSpeechBackend(for: rollbackFmt)
                         }
@@ -2162,7 +2238,7 @@ public final class WakeAndSTTManager {
                         try? audioEngine.outputNode.setVoiceProcessingEnabled(false)
                     }
                     voiceProcessingEnabled = false
-                    if let rollbackFmt = installAudioEngineTapAndStart() {
+                    if let rollbackFmt = installAudioEngineTapAndStartWaiting() {
                         activeInputFormat = rollbackFmt
                         rewireActiveSpeechBackend(for: rollbackFmt)
                     }
@@ -2213,7 +2289,7 @@ public final class WakeAndSTTManager {
     }
 
     private func disableVoiceProcessingNow() {
-        guard voiceProcessingEnabled else { return }
+        guard voiceProcessingEnabled, capture.opening == nil else { return }
         pendingDisableVoiceProcessing = false
         isReconfiguringForAEC = true
         lastSelfReconfigureAt = CFAbsoluteTimeGetCurrent()
@@ -2232,7 +2308,7 @@ public final class WakeAndSTTManager {
             try? audioEngine.outputNode.setVoiceProcessingEnabled(false)
         }
         voiceProcessingEnabled = false
-        if isRunning, let fmt = installAudioEngineTapAndStart() {
+        if isRunning, let fmt = installAudioEngineTapAndStartWaiting() {
             activeInputFormat = fmt
             rewireActiveSpeechBackend(for: fmt)
         }
@@ -2260,14 +2336,17 @@ public final class WakeAndSTTManager {
         if DarianTTSPlayer.shared.isSpeaking {
             DarianTTSPlayer.shared.stop(unmuteImmediately: true, skipEchoTail: true)
         }
-        guard startListening(for: .pushToTalk) else { return }
-        capturedViaPushToTalk = true
-        pttModeAtCapture = state.pushToTalkMode
-        activateCommandCapture(initialCommand: "", asSteering: false, manualTrigger: true, baseline: "")
-        silenceTimer?.cancel()
-        silenceTimer = nil
-        state.liveStatusText = (pttModeAtCapture == .smartDictation) ? "Dictating" : "Listening"
-        StatusPillController.shared.syncNow(appState: state)
+        guard let epoch = reserveListening(for: .pushToTalk) else { return }
+        Task { @MainActor [weak self] in
+            guard let self, await self.startListening(for: .pushToTalk, epoch: epoch) else { return }
+            self.capturedViaPushToTalk = true
+            self.pttModeAtCapture = state.pushToTalkMode
+            self.activateCommandCapture(initialCommand: "", asSteering: false, manualTrigger: true, baseline: "")
+            self.silenceTimer?.cancel()
+            self.silenceTimer = nil
+            state.liveStatusText = (self.pttModeAtCapture == .smartDictation) ? "Dictating" : "Listening"
+            StatusPillController.shared.syncNow(appState: state)
+        }
     }
 
     public func endPushToTalkCapture() {
@@ -2289,7 +2368,9 @@ public final class WakeAndSTTManager {
     /// transcription. Its PCM snapshot and queued final decoder step are still needed.
     private func releasePushToTalkInput() {
         guard inputMode == .pushToTalk else { return }
-        inputEpoch &+= 1
+        let pending = capture.end()
+        if let pending { abandonEngine(pending) }
+        SpeechEnhancerController.shared.microphone(isOn: false)
         backendStartTask?.cancel()
         backendStartTask = nil
         routeChangeTask?.cancel()
@@ -2300,8 +2381,10 @@ public final class WakeAndSTTManager {
         capturedViaManualTrigger = false
         usingEarlybird = false
         activeInputFormat = nil
-        audioEngine.inputNode.removeTap(onBus: 0)
-        audioEngine.stop()
+        if pending == nil {
+            audioEngine.inputNode.removeTap(onBus: 0)
+            audioEngine.stop()
+        }
         requestBox.setEarlybirdFeed(nil)
         requestBox.resetVAD()
         stopAppleSpeechBackend()
@@ -2399,10 +2482,10 @@ public final class WakeAndSTTManager {
         let deviceUID = SpeakerVerifierController.currentDefaultInputDeviceUID()
         let verifier = SpeakerVerifierController.shared
         guard SpeakerVerifierController.isSupportedOnThisOS, !isEnrollingSpeaker,
-              inputMode == .off, startListening(for: .enrollment) else {
+              let epoch = reserveListening(for: .enrollment),
+              await startListening(for: .enrollment, epoch: epoch) else {
             return (verifier.pendingEnrollmentCount(deviceID: deviceUID), false)
         }
-        let epoch = inputEpoch
         isEnrollingSpeaker = true
         defer {
             isEnrollingSpeaker = false
@@ -2473,20 +2556,30 @@ public final class WakeAndSTTManager {
         } else {
             guard inputMode == .off, !isEnrollingSpeaker, state.canStartLive else { return }
             state.beginLiveSession()
-            guard startListening(for: .live) else {
+            guard let epoch = reserveListening(for: .live) else {
                 state.isSessionAwake = false
+                StatusPillController.shared.syncNow(appState: state)
                 return
             }
-            // Pay CLI startup during the initial pause before a first command.
-            // Local handshake and empty thread only. No screenshot, model turn or draft.
-            if state.isLiveMode && state.providerChoice == .codex && state.codexEnabled {
-                Task { @MainActor in
-                    guard state.isLiveMode, state.providerChoice == .codex, state.codexEnabled else { return }
-                    try? await CodexPlanner.shared.warm(prepareTurn: true)
+            StatusPillController.shared.syncNow(appState: state)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                guard await self.startListening(for: .live, epoch: epoch) else {
+                    guard self.inputEpoch == epoch else { return }
+                    state.isSessionAwake = false
+                    StatusPillController.shared.syncNow(appState: state)
+                    return
                 }
+                // Pay model TLS, local speech weights and CLI startup during the pause
+                // before the first command. No screenshot, model turn or draft.
+                if SpeechWarmupPolicy.shouldPrewarmOnLiveStart() {
+                    JarvisOrchestrator.shared.prewarmActiveProvider()
+                }
+                self.resetOpenSessionIdleTimer()
+                state.appendLog("Live started")
+                StatusPillController.shared.syncNow(appState: state)
             }
-            resetOpenSessionIdleTimer()
-            state.appendLog("Live started")
+            return
         }
         StatusPillController.shared.syncNow(appState: state)
     }
@@ -4665,6 +4758,30 @@ public final class WakeAndSTTManager {
             return idx + phrase.count
         }
 
+        /// Freefall instant.py page scrolls: "scroll down a page", "half a page", "two pages".
+        func consumePage(at idx: Int) -> (mag: LiveScrollMagnitude, count: Int, nextIdx: Int)? {
+            if let n = match(["half", "a", "page"], at: idx) ?? match(["half", "page"], at: idx)
+                ?? match(["half", "a", "screen"], at: idx) ?? match(["half", "the", "page"], at: idx) {
+                return (.normal, 1, n)
+            }
+            let counts: [( [String], Int )] = [
+                (["two", "pages"], 2), (["2", "pages"], 2),
+                (["three", "pages"], 3), (["3", "pages"], 3)
+            ]
+            for (phrase, count) in counts {
+                if let n = match(phrase, at: idx) { return (.large, count, n) }
+            }
+            let ones: [[String]] = [
+                ["a", "full", "page"], ["a", "whole", "page"], ["a", "full", "screen"],
+                ["one", "page"], ["1", "page"], ["a", "page"], ["the", "page"],
+                ["one", "screen"], ["a", "screen"], ["page"], ["screen"]
+            ]
+            for phrase in ones {
+                if let n = match(phrase, at: idx) { return (.large, 1, n) }
+            }
+            return nil
+        }
+
         func consumeModifier(at idx: Int) -> (mag: LiveScrollMagnitude, nextIdx: Int)? {
             if let n = match(["all", "the", "way"], at: idx) { return (.extreme, n) }
             if let n = match(["quite", "a", "lot"], at: idx) { return (.large, n) }
@@ -4748,6 +4865,19 @@ public final class WakeAndSTTManager {
                     continue
                 }
 
+                // "scroll a page down" / "scroll half a page up" (Freefall page grammar, amount before the direction).
+                if let page = consumePage(at: verbEnd) {
+                    let after = page.nextIdx
+                    if let n = match(["down"], at: after) ?? match(["up"], at: after) {
+                        let dir: LiveScrollDirection = words[after] == "up" ? .up : .down
+                        currentDir = dir
+                        for _ in 0..<page.count {
+                            steps.append(LiveScrollStep(direction: dir, magnitude: page.mag))
+                        }
+                        i = n
+                        continue
+                    }
+                }
                 let preMod = consumeModifier(at: verbEnd)
                 let dirPos = preMod?.nextIdx ?? verbEnd
                 var side = dirPos
@@ -4769,6 +4899,13 @@ public final class WakeAndSTTManager {
 
                 if let d = parsedDir {
                     currentDir = d.dir
+                    if let page = consumePage(at: d.nextIdx) {
+                        for _ in 0..<page.count {
+                            steps.append(LiveScrollStep(direction: d.dir, magnitude: page.mag))
+                        }
+                        i = page.nextIdx
+                        continue
+                    }
                     if let mod = preMod {
                         steps.append(LiveScrollStep(direction: d.dir, magnitude: mod.mag))
                         i = d.nextIdx

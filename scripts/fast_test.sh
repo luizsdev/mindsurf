@@ -39,7 +39,31 @@ else
   SDK_PATH="$(xcrun --show-sdk-path)"
 fi
 
-LIB_DEV="$developer/Library/Developer"
+if [[ "$MODE" != "jarvis" ]]; then
+# Command Line Tools keep Testing under Library/Developer. Full Xcode keeps the
+# macOS frameworks under the platform SDK and the macros plugin in the toolchain.
+if [[ -d "$developer/Library/Developer/Frameworks/Testing.framework" ]]; then
+  FRAMEWORKS_DIR="$developer/Library/Developer/Frameworks"
+  INTEROP_DIR="$developer/Library/Developer/usr/lib"
+elif [[ -d "$developer/Platforms/MacOSX.platform/Developer/Library/Frameworks/Testing.framework" ]]; then
+  FRAMEWORKS_DIR="$developer/Platforms/MacOSX.platform/Developer/Library/Frameworks"
+  INTEROP_DIR="$developer/Platforms/MacOSX.platform/Developer/usr/lib"
+else
+  echo "Testing.framework not found under $developer" >&2
+  exit 1
+fi
+TESTING_PLUGIN=""
+for candidate in \
+  "$developer/usr/lib/swift/host/plugins/testing/libTestingMacros.dylib" \
+  "$developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing/libTestingMacros.dylib"
+do
+  if [[ -f "$candidate" ]]; then TESTING_PLUGIN="$candidate"; break; fi
+done
+if [[ -z "$TESTING_PLUGIN" ]]; then
+  echo "Swift Testing macros plugin not found under $developer" >&2
+  exit 1
+fi
+fi
 CACHE_DIR="$ROOT_DIR/.build/test-cache"
 mkdir -p "$CACHE_DIR/mindsurf-objs" "$CACHE_DIR/jarvis-objs" "$CACHE_DIR/shim"
 
@@ -135,16 +159,16 @@ if [[ "$MODE" == "all" || "$MODE" == "mindsurf" ]]; then
     -module-name MindsurfChecks \
     -output-file-map "$MINDSURF_OFM" \
     -sdk "$SDK_PATH" -target arm64-apple-macosx14.0 \
-    -F "$LIB_DEV/Frameworks" \
-    -load-plugin-library "$developer/usr/lib/swift/host/plugins/testing/libTestingMacros.dylib" \
+    -F "$FRAMEWORKS_DIR" \
+    -load-plugin-library "$TESTING_PLUGIN" \
     -I "$BIN/Modules" -I "$WRAPPERS/MachTaskSelfWrapper/include" -I "$WRAPPERS/FastClusterWrapper/include" \
     "${MINDSURF_FILES[@]}"
 
   MINDSURF_OBJS=("$CACHE_DIR"/mindsurf-objs/*.o(N))
   swiftc -swift-version 6 -sdk "$SDK_PATH" -target arm64-apple-macosx14.0 \
-    -F "$LIB_DEV/Frameworks" \
-    -Xlinker -rpath -Xlinker "$LIB_DEV/Frameworks" \
-    -Xlinker -rpath -Xlinker "$LIB_DEV/usr/lib" \
+    -F "$FRAMEWORKS_DIR" \
+    -Xlinker -rpath -Xlinker "$FRAMEWORKS_DIR" \
+    -Xlinker -rpath -Xlinker "$INTEROP_DIR" \
     -Xlinker -rpath -Xlinker "$CACHE_DIR" \
     -L"$CACHE_DIR" -lJarvisTestDeps -lc++ \
     "${MINDSURF_OBJS[@]}" \

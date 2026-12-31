@@ -58,6 +58,10 @@ enum EasyRequest {
             ("scroll to top", ["scroll to the top", "go to the top", "go to the top of the page", "scroll to the top of the page",
                                "go back to the top", "scroll back to the top"]),
             ("scroll to bottom", ["scroll to the bottom", "go to the bottom", "go to the bottom of the page", "scroll to the bottom of the page"]),
+            ("page down", ["scroll down a page", "scroll down one page", "scroll down a full page", "go down a page",
+                           "scroll a page down"]),
+            ("page up", ["scroll up a page", "scroll up one page", "scroll up a full page", "go up a page",
+                         "scroll a page up"]),
             ("refresh page", ["refresh it", "refresh this", "reload it", "reload this"]),
             ("go back", ["go back to the previous page", "go back to the last page", "go back one page", "go to the previous page"]),
             ("dark mode on", ["turn on dark mode", "turn dark mode on", "go to dark mode"]),
@@ -109,7 +113,7 @@ enum EasyRequest {
         "volume up", "volume down", "mute audio", "unmute audio", "brightness up", "brightness down", "pause video", "play video", "pause music",
         "play music", "next song", "previous song", "minimize window", "maximize window", "full screen", "exit full screen",
         "switch to the next tab", "switch to the previous tab", "reopen tab", "new tab", "zoom in", "zoom out", "refresh page", "dark mode on",
-        "dark mode off"
+        "dark mode off", "page down", "page up"
     ]
 
     /// A known wording that nobody goes on from, so Live can act on a short pause. "Copy this" and "go to the top" can continue

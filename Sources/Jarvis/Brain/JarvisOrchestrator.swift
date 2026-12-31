@@ -7223,6 +7223,7 @@ public final class JarvisOrchestrator {
             let privacyOn = state.enablePrivacyShield
             let excludedApps = privacyOn ? state.excludedAppNameSet() : Set<String>()
             var pendingSettleNs: UInt64 = 0
+            var pendingScrollSettle = false
             var lastActionFinishedAt: CFAbsoluteTime = 0
             var boostedHighFPS = false
             var didClearInlineDrawings = false
@@ -7245,6 +7246,17 @@ public final class JarvisOrchestrator {
                 if !orchestrator.steeringQueue.isEmpty {
                     haltedForPostStream = true
                     break
+                }
+
+                // After a scroll, look again once the screen is still, so the next click is judged
+                // against the new layout rather than the picture from before the scroll.
+                if executedCount > 0 && pendingScrollSettle {
+                    pendingScrollSettle = false
+                    pendingSettleNs = 0
+                    await orchestrator.settleScreenAfterScroll()
+                    guard !haltedForPostStream, !Task.isCancelled, orchestrator.isTaskStillCurrent(taskID) else {
+                        break
+                    }
                 }
 
                 // B9: Apply inter-action settle sleep strictly BEFORE action index >= 1 (subtracting elapsed SSE wait)
@@ -7607,10 +7619,15 @@ public final class JarvisOrchestrator {
 
                 if exec.waitedForROI {
                     pendingSettleNs = 0
+                    pendingScrollSettle = false
                 } else {
                     pendingSettleNs = (action.op == "hotkey" || action.op == "click" || action.op == "double_click")
                         ? 65_000_000
                         : 20_000_000
+                    pendingScrollSettle = ScrollSettlePolicy.shouldSettleBeforeNextAction(
+                        previousOp: action.op,
+                        hasNextAction: true
+                    )
                 }
                 lastActionFinishedAt = CFAbsoluteTimeGetCurrent()
             }
@@ -7683,6 +7700,19 @@ public final class JarvisOrchestrator {
             )
         }
         return .empty
+    }
+
+    /// Waits until smooth-scroll motion has stopped, then drops the buffered frame so the next
+    /// step looks at the screen after the scroll. Benson does the same look before judging a press.
+    fileprivate func settleScreenAfterScroll() async {
+        let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+        let settleWin = await Self.focusedWindowHintOffMain(for: pid)?.frame
+        ScreenVisionEngine.shared.invalidateBufferedFrame()
+        await ScreenVisionEngine.shared.waitForScrollSettle(
+            windowFrame: settleWin,
+            cursorGlobalPoint: InputInjector.shared.currentMouseLocation(),
+            maxWaitMs: 380
+        )
     }
 
     private nonisolated static func isScreenMutatingOp(_ op: String) -> Bool {
@@ -8173,7 +8203,10 @@ public final class JarvisOrchestrator {
             lastClickChangedNothing = isClickForFocusGuard && exec.roiUnchanged
 
             // Skip settle sleep on the final action of a batch or when ROI verification already waited 90 ms.
-            if idx < actions.count - 1 && !exec.waitedForROI {
+            // A scroll is different: the next step needs the screen after the scroll, not 20 ms into it.
+            if ScrollSettlePolicy.shouldSettleBeforeNextAction(previousOp: action.op, hasNextAction: idx < actions.count - 1) {
+                await settleScreenAfterScroll()
+            } else if idx < actions.count - 1 && !exec.waitedForROI {
                 let settleNs: UInt64 = (action.op == "hotkey" || action.op == "click" || action.op == "double_click")
                     ? 65_000_000
                     : 20_000_000

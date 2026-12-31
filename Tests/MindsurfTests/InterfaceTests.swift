@@ -67,8 +67,8 @@ extension MindsurfTests {
         try #require(bitmap.representation(using:.png,properties:[:])).write(to:folder.appendingPathComponent("Porcelain.png"))
         for step in 0...4 {
             let page = OnboardingRootView(appState: state, initialStep: step, onClose: {})
-            try await render(page.setupContent, "step\(step)", 460, 536, popover: false)
-            try await render(page.setupContent, "step\(step)Light", 460, 536, popover: false)
+            try await render(page.setupContent, "step\(step)", 460, 600, popover: false)
+            try await render(page.setupContent, "step\(step)Light", 460, 600, popover: false)
         }
         state.permissions.microphone = true
         let view = SettingsView(appState: state)
@@ -336,8 +336,8 @@ extension MindsurfTests {
 
         var welcome = OnboardingRootView(appState: state, initialStep: 0, onClose: {})
         welcome.queriesSystem = false
-        try await stage.film(welcome, size: CGSize(width: 460, height: 536), popover: false, settle: 0, frames: 14, every: 0.12, to: folder, "welcome")
-        try await stage.film(welcome, size: CGSize(width: 460, height: 536), popover: false, settle: 1.8, frames: 10, every: 0.06, to: folder, "setup") {
+        try await stage.film(welcome, size: CGSize(width: 460, height: 600), popover: false, settle: 0, frames: 14, every: 0.12, to: folder, "welcome")
+        try await stage.film(welcome, size: CGSize(width: 460, height: 600), popover: false, settle: 1.8, frames: 10, every: 0.06, to: folder, "setup") {
             click(CGPoint(x: 230, y: $0.bounds.height - 87), in: $0)
         }
         var panel = SettingsView(appState: state)

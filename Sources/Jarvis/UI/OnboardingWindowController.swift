@@ -36,9 +36,8 @@ public final class OnboardingWindowController: NSObject, NSWindowDelegate {
         return needsSilero || needsParakeet
     }
 
-    /// Title of the voice step's main button.
-    /// First-run setup requires downloading any missing voice-pack models needed for the active
-    /// STT and VAD settings before finishing setup; once installed, the button finishes setup.
+    /// Title of the voice step's main button. Bundled Earlybird can hear the first command,
+    /// so setup finishes without waiting for the optional voice pack (Benson does the same).
     public nonisolated static func voiceStepPrimaryTitle(
         sttMode: STTProviderMode,
         isParakeetInstalled: Bool,
@@ -47,16 +46,42 @@ public final class OnboardingWindowController: NSObject, NSWindowDelegate {
         isDownloading: Bool,
         hasDownloadError: Bool = false
     ) -> String {
+        _ = (sttMode, isParakeetInstalled, isSileroVADInstalled, useSileroVAD, isDownloading, hasDownloadError)
+        return "Finish Setup"
+    }
+
+    private nonisolated static let pendingVoicePackKey = "mindsurf.onboarding.voicePackPending"
+
+    public nonisolated static var isVoicePackPendingFromSetup: Bool {
+        get { UserDefaults.standard.bool(forKey: pendingVoicePackKey) }
+        set { UserDefaults.standard.set(newValue, forKey: pendingVoicePackKey) }
+    }
+
+    /// Starts missing voice-pack downloads. Voice keeps using Earlybird until they finish.
+    public static func startMissingVoicePackDownloads(_ state: AppState) {
         let missing = needsVoicePack(
-            sttMode: sttMode,
-            isParakeetInstalled: isParakeetInstalled,
-            isSileroVADInstalled: isSileroVADInstalled,
-            useSileroVAD: useSileroVAD
+            sttMode: state.sttMode,
+            isParakeetInstalled: state.isParakeetInstalled,
+            isSileroVADInstalled: state.isSileroVADInstalled,
+            useSileroVAD: state.useSileroVAD
         )
-        if !missing { return "Finish Setup" }
-        if isDownloading { return "Downloading Voice Pack…" }
-        if hasDownloadError { return "Retry Voice Pack Download" }
-        return "Download Voice Pack"
+        guard missing else {
+            isVoicePackPendingFromSetup = false
+            return
+        }
+        isVoicePackPendingFromSetup = true
+        if state.useSileroVAD && !state.isSileroVADInstalled && !state.isSileroVADDownloading {
+            SileroVADController.shared.downloadAndLoad()
+        }
+        if (state.sttMode == .earlybird || state.sttMode == .parakeet) && !state.isParakeetInstalled && !state.isParakeetDownloading {
+            ParakeetLocalSTT.shared.downloadModel()
+        }
+    }
+
+    public static func resumeBackgroundVoicePackIfNeeded(_ state: AppState) {
+        guard state.hasCompletedOnboarding, isVoicePackPendingFromSetup else { return }
+        state.appendLog("Voice pack: resuming the download started during setup")
+        startMissingVoicePackDownloads(state)
     }
 
     /// Returns the initial onboarding step to auto-present on launch (`0` = Welcome, `3` = Voice Pack),
@@ -81,7 +106,7 @@ public final class OnboardingWindowController: NSObject, NSWindowDelegate {
         }
 
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 460, height: 536),
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 600),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -104,7 +129,7 @@ public final class OnboardingWindowController: NSObject, NSWindowDelegate {
             }
         )
         let hosting = NSHostingView(rootView: rootView)
-        hosting.frame = NSRect(x: 0, y: 0, width: 460, height: 536)
+        hosting.frame = NSRect(x: 0, y: 0, width: 460, height: 600)
         win.contentView = hosting
         win.center()
         win.makeKeyAndOrderFront(nil)
@@ -265,7 +290,8 @@ struct OnboardingRootView: View {
     }
 
     private var allPermsGranted: Bool {
-        appState.permissions.microphone && appState.permissions.accessibility && appState.permissions.screenRecording
+        appState.permissions.microphone && appState.permissions.accessibility
+            && appState.permissions.screenRecording && appState.permissions.inputMonitoring
     }
 
     private var effectiveSTTMode: STTProviderMode {
@@ -401,8 +427,8 @@ struct OnboardingRootView: View {
         VStack(spacing: 0) {
             Spacer()
 
-            LivingCloud(size: 140, mood: .breathing, entrance: true)
-                .padding(.bottom, 24)
+            LivingCloud(size: 128, mood: .breathing, entrance: true)
+                .padding(.bottom, 16)
 
             Text("Meet Mindsurf")
                 .font(.system(size: 27, weight: .semibold))
@@ -415,7 +441,7 @@ struct OnboardingRootView: View {
                 .foregroundStyle(p.textSecondary)
                 .multilineTextAlignment(.center)
                 .lineSpacing(3)
-                .padding(.top, 9)
+                .padding(.top, 8)
                 .padding(.horizontal, 12)
                 .arrives(8)
 
@@ -437,13 +463,14 @@ struct OnboardingRootView: View {
                 }
             }
             .frame(height: 88)
-            .padding(.top, 18)
+            .padding(.top, 12)
             .animation(reduceMotion ? nil : MindsurfMotion.settle, value: previewStage)
             .arrives(10)
 
-            Spacer()
+            Spacer(minLength: 12)
+                .frame(maxHeight: 20)
 
-            VStack(spacing: 10) {
+            VStack(spacing: 8) {
                 Button { go(to: 1) } label: {
                     Text("Get Started")
                         .font(.system(size: 14, weight: .semibold))
@@ -468,6 +495,8 @@ struct OnboardingRootView: View {
                 .buttonStyle(.plain)
             }
             .arrives(12)
+
+            Spacer()
         }
     }
 
@@ -831,6 +860,14 @@ struct OnboardingRootView: View {
                     onAllow: { requestScreenPermission() }
                 )
                 .arrives(3)
+                permissionRow(
+                    icon: "keyboard",
+                    title: "Input Monitoring",
+                    detail: "Use push to talk and double Escape",
+                    granted: appState.permissions.inputMonitoring,
+                    onAllow: { requestInputMonitoringPermission() }
+                )
+                .arrives(4)
             }
             .padding(.top, 24)
 
@@ -887,11 +924,20 @@ struct OnboardingRootView: View {
         refreshPermissions()
     }
 
+    private func requestInputMonitoringPermission() {
+        _ = InputInjector.requestInputMonitoringAccess()
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") {
+            NSWorkspace.shared.open(url)
+        }
+        refreshPermissions()
+    }
+
     private func refreshPermissions() {
         appState.permissions.microphone = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         appState.permissions.speechRecognition = SFSpeechRecognizer.authorizationStatus() == .authorized
         appState.permissions.accessibility = AccessibilityEngine.shared.isTrusted(prompt: false)
         appState.permissions.screenRecording = ScreenVisionEngine.shared.hasScreenRecordingPermission()
+        appState.permissions.inputMonitoring = InputInjector.hasInputMonitoringAccess()
         if appState.permissions.accessibility {
             InputInjector.shared.startHardwareMonitor()
         }
@@ -976,10 +1022,10 @@ struct OnboardingRootView: View {
             }
 
             footerNav(
-                backStep: (initialStep == 0 && !isVoicePackBusy) ? 2 : nil,
+                backStep: initialStep == 0 ? 2 : nil,
                 primaryTitle: primaryTitle,
-                primaryHighlighted: cloudKeyReady && !isVoicePackBusy,
-                primaryDisabled: !cloudKeyReady || isVoicePackBusy,
+                primaryHighlighted: cloudKeyReady,
+                primaryDisabled: !cloudKeyReady,
                 primaryAction: { finishVoiceSetup() }
             )
             .padding(.top, 6)
@@ -1019,7 +1065,7 @@ struct OnboardingRootView: View {
                         .foregroundStyle(MindsurfTheme.success)
                         .accessibilityLabel("Installed")
                 } else {
-                    Text(isVoicePackBusy ? "Downloading…" : "Required")
+                    Text(isVoicePackBusy ? "Downloading…" : "Recommended")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(p.badgeFg)
                         .padding(.horizontal, 8)
@@ -1068,7 +1114,7 @@ struct OnboardingRootView: View {
                     .foregroundStyle(MindsurfTheme.success)
                     .accessibilityLabel("Ready")
             } else {
-                Text(isVoicePackBusy ? "Downloading…" : "Required")
+                Text(isVoicePackBusy ? "Downloading…" : "Recommended")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(p.badgeFg)
                     .padding(.horizontal, 8)
@@ -1243,9 +1289,9 @@ struct OnboardingRootView: View {
             return note
         }
         if requiresSilero {
-            return "Silero VAD + \(appState.parakeetModelChoice.shortName) ($0 offline, one-time download)."
+            return "Built-in speech works now. Silero VAD + \(appState.parakeetModelChoice.shortName) download together in the background."
         }
-        return "\(appState.parakeetModelChoice.shortName) ($0 offline, one-time download)."
+        return "Built-in speech works now. \(appState.parakeetModelChoice.shortName) downloads in the background."
     }
 
     private func advanceIfVoicePackFinished() {
@@ -1274,17 +1320,10 @@ struct OnboardingRootView: View {
         if voiceModeEditedByUser {
             appState.sttMode = effectiveSTTMode
         }
-        if areRequiredVoiceModelsReady {
-            appState.hasCompletedOnboarding = true
-            go(to: 4)
-            return
-        }
-        if requiresSilero && !appState.isSileroVADInstalled && !appState.isSileroVADDownloading {
-            SileroVADController.shared.downloadAndLoad()
-        }
-        if requiresParakeet && !appState.isParakeetInstalled && !appState.isParakeetDownloading {
-            ParakeetLocalSTT.shared.downloadModel()
-        }
+        // Finish now. Earlybird is already on disk; the more accurate pack can arrive later.
+        OnboardingWindowController.startMissingVoicePackDownloads(appState)
+        appState.hasCompletedOnboarding = true
+        go(to: 4)
     }
 
     private func toggleLaunchAtLogin(_ enabled: Bool) {
