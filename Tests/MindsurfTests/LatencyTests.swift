@@ -165,4 +165,20 @@ extension MindsurfTests {
         #expect(VoiceEndpointPolicy.targetSilenceMs(for: "page down", context: live) == 300)
         #expect(VoiceEndpointPolicy.targetSilenceMs(for: "scroll down a page", context: live) == 300)
     }
+
+    @Test func testMicrophoneTapIsShorterAndKeepsTheNewestLevel() async {
+        #expect(MicrophoneOpen.tapBufferFrames == 512)
+        #expect(MicrophoneOpen.startTimeout == 2)
+        let relay = MicLevelRelay()
+        let seen = LevelBox()
+        relay.publish(0.2) { seen.values.append($0) }
+        relay.publish(0.8) { seen.values.append($0) }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        #expect(seen.values.last == 0.8)
+        #expect(seen.values.count <= 2)
+    }
+}
+
+private final class LevelBox: @unchecked Sendable {
+    var values: [Float] = []
 }

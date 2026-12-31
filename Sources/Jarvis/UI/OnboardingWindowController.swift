@@ -129,7 +129,7 @@ public final class OnboardingWindowController: NSObject, NSWindowDelegate {
             }
         )
         let hosting = NSHostingView(rootView: rootView)
-        hosting.frame = NSRect(x: 0, y: 0, width: 460, height: 536)
+        hosting.frame = NSRect(x: 0, y: 0, width: 460, height: 600)
         win.contentView = hosting
         win.center()
         win.makeKeyAndOrderFront(nil)

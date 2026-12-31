@@ -815,7 +815,7 @@ private enum AudioCallbackBridge {
         onEarlybirdIdleSilence: @escaping @Sendable () -> Void
     ) {
         inputNode.removeTap(onBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+        inputNode.installTap(onBus: 0, bufferSize: MicrophoneOpen.tapBufferFrames, format: format) { buffer, _ in
             box.append(
                 buffer,
                 onLevel: onLevel,
@@ -1174,7 +1174,8 @@ public final class WakeAndSTTManager {
     /// Canonical 24 kHz mono Float32 format for the shared AEC-referenced TTS playback node.
     public nonisolated static let ttsPlaybackFormat = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
 
-    private let audioEngine = AVAudioEngine()
+    private var audioEngine = AVAudioEngine()
+    private let micLevelRelay = MicLevelRelay()
     private let ttsPlayerNode = AVAudioPlayerNode()
     private var ttsGraphConnected = false
     private let requestBox = AudioRequestBox()
@@ -1516,7 +1517,28 @@ public final class WakeAndSTTManager {
         return (now - lastSelfReconfigureAt) < selfReconfigureDebounceSeconds
     }
 
-    private func installAudioEngineTapAndStart() -> AVAudioFormat? {
+    /// Capture rebuilds that cannot await still start Core Audio off the main thread, with the same timeout.
+    private func installAudioEngineTapAndStartWaiting() -> AVAudioFormat? {
+        installTapForCurrentEngine()
+        guard activeInputFormat != nil else { return nil }
+        do {
+            try MicrophoneOpen.startWaiting(audioEngine)
+            clearMicFailure()
+            return activeInputFormat
+        } catch {
+            audioEngine.inputNode.removeTap(onBus: 0)
+            if error is MicrophoneOpen.Timeout {
+                abandonStuckEngine()
+                AppState.shared.appendLog("AudioEngine start timed out")
+            } else {
+                AppState.shared.appendLog("AudioEngine start error: \(error.localizedDescription)")
+            }
+            return nil
+        }
+    }
+
+    /// Builds the input tap and records the format. Starting the engine is separate so it can leave the main thread.
+    private func installTapForCurrentEngine() {
         if !audioEngine.isRunning {
             audioEngine.reset()
         }
@@ -1530,7 +1552,8 @@ public final class WakeAndSTTManager {
             format = inputNode.inputFormat(forBus: 0)
         }
         guard format.sampleRate > 0, format.channelCount > 0 else {
-            return nil
+            activeInputFormat = nil
+            return
         }
 
         activeInputFormat = format
@@ -1541,8 +1564,8 @@ public final class WakeAndSTTManager {
             on: inputNode,
             format: format,
             box: requestBox,
-            onLevel: { level in
-                Task { @MainActor in
+            onLevel: { [micLevelRelay] level in
+                micLevelRelay.publish(level) { level in
                     if PopoverMetricsState.shared.isVisible {
                         AppState.shared.micLevel = level
                     }
@@ -1569,16 +1592,33 @@ public final class WakeAndSTTManager {
                 }
             }
         )
+    }
 
+    private func installAudioEngineTapAndStart() async -> AVAudioFormat? {
+        installTapForCurrentEngine()
+        guard let format = activeInputFormat else { return nil }
         do {
-            audioEngine.prepare()
-            try audioEngine.start()
+            try await MicrophoneOpen.start(audioEngine)
             clearMicFailure()
             return format
         } catch {
-            inputNode.removeTap(onBus: 0)
-            AppState.shared.appendLog("AudioEngine start error: \(error.localizedDescription)")
+            audioEngine.inputNode.removeTap(onBus: 0)
+            if error is MicrophoneOpen.Timeout {
+                abandonStuckEngine()
+                AppState.shared.appendLog("AudioEngine start timed out")
+            } else {
+                AppState.shared.appendLog("AudioEngine start error: \(error.localizedDescription)")
+            }
             return nil
+        }
+    }
+
+    /// A start that never answered keeps the old engine. Listening continues on a new one.
+    private func abandonStuckEngine() {
+        audioEngine = AVAudioEngine()
+        if let configObserver {
+            NotificationCenter.default.removeObserver(configObserver)
+            self.configObserver = nil
         }
     }
 
@@ -1648,7 +1688,7 @@ public final class WakeAndSTTManager {
                     }
                 }
 
-                if let newFormat = self.installAudioEngineTapAndStart() {
+                if let newFormat = await self.installAudioEngineTapAndStart() {
                     self.isRunning = true
                     SpeechEnhancerController.shared.resetDelayAndState()
                     AppState.shared.appendLog("Audio route rebuilt (\(Int(newFormat.sampleRate))Hz, \(newFormat.channelCount)ch)")
@@ -1677,7 +1717,7 @@ public final class WakeAndSTTManager {
     }
 
     @discardableResult
-    private func startListening(for mode: VoiceInputMode) -> Bool {
+    private func startListening(for mode: VoiceInputMode) async -> Bool {
         let state = AppState.shared
         guard !isRunning, inputMode == .off,
               mode.canOpen(microphone: state.permissions.microphone, locked: state.isListeningPausedForLock,
@@ -1703,10 +1743,19 @@ public final class WakeAndSTTManager {
             }
         }
 
-        guard let format = installAudioEngineTapAndStart() else {
-            isRunning = false
-            inputMode = .off
-            reportMicFailure("Check the microphone in Voice settings, then try again.")
+        let epoch = inputEpoch
+        guard let format = await installAudioEngineTapAndStart() else {
+            if inputEpoch == epoch {
+                isRunning = false
+                inputMode = .off
+                reportMicFailure("Check the microphone in Voice settings, then try again.")
+            }
+            return false
+        }
+        // The key can be released, or Live ended, while Core Audio is still opening.
+        guard isRunning, inputEpoch == epoch, inputMode == mode else {
+            audioEngine.inputNode.removeTap(onBus: 0)
+            audioEngine.stop()
             return false
         }
         if mode == .enrollment { return true }
@@ -2135,7 +2184,7 @@ public final class WakeAndSTTManager {
                     audioEngine.connect(audioEngine.mainMixerNode, to: audioEngine.outputNode, format: nil)
                     voiceProcessingEnabled = true
                     updateVoiceProcessingDucking(active: true)
-                    if let fmt = installAudioEngineTapAndStart() {
+                    if let fmt = installAudioEngineTapAndStartWaiting() {
                         activeInputFormat = fmt
                         rewireActiveSpeechBackend(for: fmt)
                     } else {
@@ -2147,7 +2196,7 @@ public final class WakeAndSTTManager {
                             try? audioEngine.outputNode.setVoiceProcessingEnabled(false)
                         }
                         voiceProcessingEnabled = false
-                        if let rollbackFmt = installAudioEngineTapAndStart() {
+                        if let rollbackFmt = installAudioEngineTapAndStartWaiting() {
                             activeInputFormat = rollbackFmt
                             rewireActiveSpeechBackend(for: rollbackFmt)
                         }
@@ -2162,7 +2211,7 @@ public final class WakeAndSTTManager {
                         try? audioEngine.outputNode.setVoiceProcessingEnabled(false)
                     }
                     voiceProcessingEnabled = false
-                    if let rollbackFmt = installAudioEngineTapAndStart() {
+                    if let rollbackFmt = installAudioEngineTapAndStartWaiting() {
                         activeInputFormat = rollbackFmt
                         rewireActiveSpeechBackend(for: rollbackFmt)
                     }
@@ -2232,7 +2281,7 @@ public final class WakeAndSTTManager {
             try? audioEngine.outputNode.setVoiceProcessingEnabled(false)
         }
         voiceProcessingEnabled = false
-        if isRunning, let fmt = installAudioEngineTapAndStart() {
+        if isRunning, let fmt = installAudioEngineTapAndStartWaiting() {
             activeInputFormat = fmt
             rewireActiveSpeechBackend(for: fmt)
         }
@@ -2260,14 +2309,17 @@ public final class WakeAndSTTManager {
         if DarianTTSPlayer.shared.isSpeaking {
             DarianTTSPlayer.shared.stop(unmuteImmediately: true, skipEchoTail: true)
         }
-        guard startListening(for: .pushToTalk) else { return }
-        capturedViaPushToTalk = true
-        pttModeAtCapture = state.pushToTalkMode
-        activateCommandCapture(initialCommand: "", asSteering: false, manualTrigger: true, baseline: "")
-        silenceTimer?.cancel()
-        silenceTimer = nil
-        state.liveStatusText = (pttModeAtCapture == .smartDictation) ? "Dictating" : "Listening"
-        StatusPillController.shared.syncNow(appState: state)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard await self.startListening(for: .pushToTalk) else { return }
+            self.capturedViaPushToTalk = true
+            self.pttModeAtCapture = state.pushToTalkMode
+            self.activateCommandCapture(initialCommand: "", asSteering: false, manualTrigger: true, baseline: "")
+            self.silenceTimer?.cancel()
+            self.silenceTimer = nil
+            state.liveStatusText = (self.pttModeAtCapture == .smartDictation) ? "Dictating" : "Listening"
+            StatusPillController.shared.syncNow(appState: state)
+        }
     }
 
     public func endPushToTalkCapture() {
@@ -2399,7 +2451,7 @@ public final class WakeAndSTTManager {
         let deviceUID = SpeakerVerifierController.currentDefaultInputDeviceUID()
         let verifier = SpeakerVerifierController.shared
         guard SpeakerVerifierController.isSupportedOnThisOS, !isEnrollingSpeaker,
-              inputMode == .off, startListening(for: .enrollment) else {
+              inputMode == .off, await startListening(for: .enrollment) else {
             return (verifier.pendingEnrollmentCount(deviceID: deviceUID), false)
         }
         let epoch = inputEpoch
@@ -2473,17 +2525,24 @@ public final class WakeAndSTTManager {
         } else {
             guard inputMode == .off, !isEnrollingSpeaker, state.canStartLive else { return }
             state.beginLiveSession()
-            guard startListening(for: .live) else {
-                state.isSessionAwake = false
-                return
+            StatusPillController.shared.syncNow(appState: state)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                guard await self.startListening(for: .live) else {
+                    state.isSessionAwake = false
+                    StatusPillController.shared.syncNow(appState: state)
+                    return
+                }
+                // Pay model TLS, local speech weights and CLI startup during the pause
+                // before the first command. No screenshot, model turn or draft.
+                if SpeechWarmupPolicy.shouldPrewarmOnLiveStart() {
+                    JarvisOrchestrator.shared.prewarmActiveProvider()
+                }
+                self.resetOpenSessionIdleTimer()
+                state.appendLog("Live started")
+                StatusPillController.shared.syncNow(appState: state)
             }
-            // Pay model TLS, local speech weights and CLI startup during the pause
-            // before the first command. No screenshot, model turn or draft.
-            if SpeechWarmupPolicy.shouldPrewarmOnLiveStart() {
-                JarvisOrchestrator.shared.prewarmActiveProvider()
-            }
-            resetOpenSessionIdleTimer()
-            state.appendLog("Live started")
+            return
         }
         StatusPillController.shared.syncNow(appState: state)
     }
