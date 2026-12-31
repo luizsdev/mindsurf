@@ -13,6 +13,7 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
     private var popover: NSPopover?
     private var cancellables: Set<AnyCancellable> = []
     private var memTimer: Task<Void, Never>?
+    private var playbackMonitor: Task<Void, Never>?
     private var appBeforePopover: NSRunningApplication?
     private var parakeetUnloadTask: Task<Void, Never>?
     private var lockObservers: [NSObjectProtocol] = []
@@ -244,16 +245,39 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
         // plus opt-in C9 RAM-only System Audio Ear (purged immediately on sleep or toggle-off!).
         // A typed request runs without a voice session. It needs the buffer too: without it no click can be seen to work.
         let working = state.$phase.map { [.thinking, .acting, .confirming].contains($0) }.removeDuplicates()
-        state.$isSessionAwake.combineLatest(working)
-            .combineLatest(state.$enablePrivacyShield, state.$excludedPrivacyApps)
-            .combineLatest(state.$enableSystemAudioEar, state.$systemAudioBufferSeconds)
+        let awakeOrWorking = state.$isSessionAwake.combineLatest(working)
+        awakeOrWorking.combineLatest(state.$isScreenRecording)
+            .map { session, recording in session.0 || session.1 || recording }
+            .removeDuplicates()
             .receive(on: RunLoop.main)
-            .sink { combined, audioEar, audioSecs in
+            .sink { [weak self] active in
+                self?.playbackMonitor?.cancel()
+                guard active else { return }
+                self?.playbackMonitor = Task {
+                    while !Task.isCancelled {
+                        let blocked = await ProtectedPlayback.shared.blocksCapture(refresh: true)
+                        if blocked, AppState.shared.isScreenRecording {
+                            await ScreenRecorderEngine.shared.stopRecording()
+                        }
+                        try? await Task.sleep(for: .milliseconds(400))
+                    }
+                }
+            }
+            .store(in: &cancellables)
+
+        // Re-evaluate current settings on resume, never revive a stream after sleep or opt-out.
+        let playbackChanges = NotificationCenter.default.publisher(for: ProtectedPlayback.didChange)
+            .map { _ in () }.prepend(())
+        awakeOrWorking
+            .combineLatest(state.$enablePrivacyShield, state.$excludedPrivacyApps)
+            .combineLatest(state.$enableSystemAudioEar, state.$systemAudioBufferSeconds, playbackChanges)
+            .receive(on: RunLoop.main)
+            .sink { combined, audioEar, audioSecs, _ in
                 let ((isAwake, isWorking), privacyOn, _) = combined
                 if !audioEar {
                     ScreenVisionEngine.shared.purgeSystemAudioBuffer()
                 }
-                if isAwake || isWorking {
+                if (isAwake || isWorking) && !ProtectedPlayback.shared.isOn {
                     let excluded = privacyOn ? AppState.shared.excludedAppNameSet() : Set<String>()
                     ScreenVisionEngine.shared.startLiveBuffer(
                         privacyShieldEnabled: privacyOn,
@@ -994,6 +1018,7 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
         CodexPlanner.terra.disconnect()
         memTimer?.cancel()
         memTimer = nil
+        playbackMonitor?.cancel()
         parakeetUnloadTask?.cancel()
         unlockResumeRetryTask?.cancel()
         unlockResumeRetryTask = nil

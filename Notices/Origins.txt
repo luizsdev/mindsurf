@@ -6,6 +6,7 @@ Later Benson setup behavior (voice pack downloads in the background; setup does 
 Microphone open also follows Benson's current MIT design: Core Audio start runs off the main thread, with a timeout if macOS does not answer.
 System-audio capture for echo cancellation follows Benson's current MIT lifetime: the tap runs only while the microphone is on.
 After a scroll, MindSurf settles the screen before the next step, the same moment Benson looks again so an immediate answer is not missed.
+Protected playback capture suspension and sensitive-site destination checks adapt Benson bac828ec9756fd09d0a88a4d4ae6e3efa1152788.
 The app code, tests, scripts, voice resources and original HUD reference
 were adapted from this snapshot. The original MIT notice is in LICENSE in the
 repository and Benson-MIT.txt in the application.
@@ -17,6 +18,13 @@ The browser command grammar draws on src/freefall/instant.py, including page-scr
 spoken feedback draws on src/freefall/live/agent.py.
 The ChatGPT plan provider adapts the local Codex app-server transport and
 tool isolation in src/freefall/providers/chatgpt.py. See Freefall-MIT.txt.
+Contextual scroll follow-ups and browser shortcuts adapt instant.py at fa158a33c32015ba89e0bc81e23e38678ca09824.
+
+Skyfall (https://github.com/PycKamil/skyfall/tree/2d6111a85f2353159caf272c586f59aff2857cc6), Copyright (c) 2026 Kamil Pyć, MIT, see Skyfall-MIT.txt.
+Named-control matching and role checks draw on SkyfallCore.
+
+openSkydive (https://github.com/ThinkFlowLab/openSkydive/tree/46cc04a3cdd92749ae00e3f7f809c9b96f93fa3d), Apache 2.0, see OpenSkydive-Apache-2.0.txt.
+Physical input takeover and double-Escape pairing were reimplemented for the native macOS event tap.
 
 The native app uses FluidAudio and bundled Earlybird weights and tokenizer.
 Additional upstream notices are in Resources/LICENSES in the source and in

@@ -92,7 +92,7 @@ enum EasyRequest {
 
     /// The request in the words the local fast path knows, or unchanged.
     static func simplify(_ text: String) -> String {
-        guard text.utf8.count <= 112, !text.contains(where: \.isNewline), !LiveSpeech.hasNegation(text) else { return text }
+        guard text.utf8.count <= 112, InstantSpeech.isSingleCommand(text), !LiveSpeech.hasNegation(text) else { return text }
         let edges = CharacterSet.whitespaces.union(CharacterSet(charactersIn: ".!?,;:"))
         guard let verb = lead(text), commandVerbs.contains(verb) else { return text }
         var rest = text.trimmingCharacters(in: edges)
@@ -147,10 +147,11 @@ enum EasyRequest {
 
     /// "Tab 3", "go to the second tab", "ir para aba 2", "última aba" -> 1...9 (Cmd+1..9).
     static func browserTabNumber(_ text: String) -> Int? {
-        guard text.utf8.count <= 64, !text.contains(where: \.isNewline), !LiveSpeech.hasNegation(text),
+        guard text.utf8.count <= 64, InstantSpeech.isSingleCommand(text), !LiveSpeech.hasNegation(text),
               !WakeAndSTTManager.looksLikeThirdPersonOrHypothetical(text) else { return nil }
         var body = LiveSpeech.request(text)
-        for prefix in ["go to ", "switch to ", "open ", "ir para ", "vai para ", "muda para ", "abre "] where body.hasPrefix(prefix) {
+        for prefix in ["go to ", "switch to ", "open ", "ir para ", "vai para ", "vá para ", "va para ", "muda para ",
+                       "mudar para ", "trocar para ", "abre "] where body.hasPrefix(prefix) {
             body.removeFirst(prefix.count)
             break
         }

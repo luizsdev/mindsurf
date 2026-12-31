@@ -1267,20 +1267,26 @@ public final class WakeAndSTTManager {
     private var liveDictatedWords: [String] = []
     private var liveDictationPrefixTyped = false
 
-    // Instant 0ms live-partial scrolling & 10-second Scroll Flow ("scroll down ... more ... more ... up")
+    // Instant live-partial scrolling and same-app Scroll Flow.
     private var liveScrolledStepCount = 0
     private var isLiveScrollingPure = false
     private var lastLiveScrollDirection: LiveScrollDirection?
     private var lastLiveScrollAt: CFAbsoluteTime = 0
+    private var lastLiveScrollPID: pid_t?
 
     /// Any scroll Mindsurf does, whoever planned it, can be continued with "more" or "up".
     func noteScroll(_ direction: LiveScrollDirection) {
         lastLiveScrollDirection = direction
         lastLiveScrollAt = CFAbsoluteTimeGetCurrent()
+        lastLiveScrollPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
     }
 
+    nonisolated static let scrollContextSeconds: TimeInterval = 15
+
     private var isInScrollFlow: Bool {
-        lastLiveScrollDirection != nil && (CFAbsoluteTimeGetCurrent() - lastLiveScrollAt) < 10.0
+        guard lastLiveScrollDirection != nil, let lastLiveScrollPID,
+              (0...Self.scrollContextSeconds).contains(CFAbsoluteTimeGetCurrent() - lastLiveScrollAt) else { return false }
+        return NSWorkspace.shared.frontmostApplication?.processIdentifier == lastLiveScrollPID
     }
 
     private var silenceTimer: Task<Void, Never>?
@@ -3398,7 +3404,7 @@ public final class WakeAndSTTManager {
     }
 
     /// Fires smooth scroll pulses IMMEDIATELY on live partials (0 ms silence wait!) as the user says
-    /// "scroll down", "more", "and more", "up", "a bit more", etc., keeping a 10-second Scroll Flow window.
+    /// "scroll down", "more", "up", "a bit more", etc., keeping a 15-second Scroll Flow window.
     private func processLiveScrollPartial(_ cmd: String, fullText: String) {
         guard !Self.looksLikeThirdPersonOrHypothetical(fullText) else {
             isLiveScrollingPure = false
@@ -3416,11 +3422,9 @@ public final class WakeAndSTTManager {
         isLiveScrollingPure = parsed.isPureScroll
         guard parsed.steps.count > liveScrolledStepCount else { return }
 
-        let now = CFAbsoluteTimeGetCurrent()
         for idx in liveScrolledStepCount..<parsed.steps.count {
             let step = parsed.steps[idx]
-            lastLiveScrollDirection = step.direction
-            lastLiveScrollAt = now
+            noteScroll(step.direction)
             onLiveScroll?(step)
         }
         liveScrolledStepCount = parsed.steps.count
@@ -4730,7 +4734,7 @@ public final class WakeAndSTTManager {
     // MARK: - Instant Live-Partial Scrolling Parser (Tested)
 
     /// Parses instant voice scroll commands and chained repeats ("scroll down", "scroll down a little bit",
-    /// "scroll down more and more and more", "page up", "scroll to the top", and 10s Scroll-Flow follow-ups
+    /// "scroll down more and more and more", "page up", "scroll to the top", and recent Scroll-Flow follow-ups
     /// like "more", "again", "a bit more", "up", "way down").
     /// Returns `isPureScroll: false` if non-scroll intent follows (e.g. "scroll down and click the second video")
     /// so Jarvis pre-scrolls live while STILL executing the follow-up goal on commit.
@@ -4739,15 +4743,9 @@ public final class WakeAndSTTManager {
         lastDirection: LiveScrollDirection?,
         inScrollFlow: Bool
     ) -> LiveScrollParseResult? {
-        let trimmed = rawCommand.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !looksLikeThirdPersonOrHypothetical(trimmed) else { return nil }
-
-        let punct = CharacterSet.punctuationCharacters.union(.symbols)
-        let words: [String] = trimmed
-            .lowercased()
-            .split(whereSeparator: { $0.isWhitespace })
-            .map { $0.trimmingCharacters(in: punct) }
-            .filter { !$0.isEmpty }
+        guard rawCommand.utf8.count <= 256, InstantSpeech.isSingleCommand(rawCommand),
+              !looksLikeThirdPersonOrHypothetical(rawCommand), !LiveSpeech.hasNegation(rawCommand) else { return nil }
+        let words = InstantSpeech.scrollWords(rawCommand)
         guard !words.isEmpty else { return nil }
 
         func match(_ phrase: [String], at idx: Int) -> Int? {
@@ -4758,31 +4756,33 @@ public final class WakeAndSTTManager {
             return idx + phrase.count
         }
 
-        /// Freefall instant.py page scrolls: "scroll down a page", "half a page", "two pages".
         func consumePage(at idx: Int) -> (mag: LiveScrollMagnitude, count: Int, nextIdx: Int)? {
-            if let n = match(["half", "a", "page"], at: idx) ?? match(["half", "page"], at: idx)
-                ?? match(["half", "a", "screen"], at: idx) ?? match(["half", "the", "page"], at: idx) {
-                return (.normal, 1, n)
+            var j = match(["by"], at: idx) ?? idx
+            guard j < words.count else { return nil }
+            let half = ["half", "meia"].contains(words[j])
+            var count = 1
+            if half {
+                j += 1
+                j = match(["of", "a"], at: j) ?? match(["a"], at: j) ?? match(["the"], at: j) ?? j
+            } else {
+                if let amount = InstantSpeech.count(words[j]) {
+                    count = amount
+                    j += 1
+                } else if ["a", "the"].contains(words[j]) {
+                    j += 1
+                }
+                if j < words.count, ["full", "whole", "entire"].contains(words[j]) { j += 1 }
             }
-            let counts: [( [String], Int )] = [
-                (["two", "pages"], 2), (["2", "pages"], 2),
-                (["three", "pages"], 3), (["3", "pages"], 3)
-            ]
-            for (phrase, count) in counts {
-                if let n = match(phrase, at: idx) { return (.large, count, n) }
+            guard j < words.count, ["page", "screen", "pages", "screens", "pagina", "paginas", "tela", "telas"].contains(words[j]) else {
+                return nil
             }
-            let ones: [[String]] = [
-                ["a", "full", "page"], ["a", "whole", "page"], ["a", "full", "screen"],
-                ["one", "page"], ["1", "page"], ["a", "page"], ["the", "page"],
-                ["one", "screen"], ["a", "screen"], ["page"], ["screen"]
-            ]
-            for phrase in ones {
-                if let n = match(phrase, at: idx) { return (.large, 1, n) }
-            }
-            return nil
+            j += 1
+            if j < words.count, ["inteira", "inteiras"].contains(words[j]) { j += 1 }
+            return (half ? .normal : .large, count, j)
         }
 
         func consumeModifier(at idx: Int) -> (mag: LiveScrollMagnitude, nextIdx: Int)? {
+            if let n = match(["um", "pouco"], at: idx) ?? match(["um", "pouquinho"], at: idx) { return (.small, n) }
             if let n = match(["all", "the", "way"], at: idx) { return (.extreme, n) }
             if let n = match(["quite", "a", "lot"], at: idx) { return (.large, n) }
             if let n = match(["a", "whole", "lot"], at: idx) { return (.large, n) }
@@ -4809,6 +4809,10 @@ public final class WakeAndSTTManager {
         // Skip optional polite openers ("I want you to", "I need you to", "please", "can you", "would you", "hey", "just")
         var i = 0
         while i < words.count {
+            if let n = match(["por", "favor"], at: i) ?? match(["voce", "pode"], at: i) ?? match(["pode"], at: i) {
+                i = n
+                continue
+            }
             if let n = match(["i", "would", "like", "you", "to"], at: i) { i = n; continue }
             if let n = match(["i", "want", "you", "to"], at: i) { i = n; continue }
             if let n = match(["i", "need", "you", "to"], at: i) { i = n; continue }
@@ -4826,22 +4830,54 @@ public final class WakeAndSTTManager {
         var steps: [LiveScrollStep] = []
         var currentDir: LiveScrollDirection? = inScrollFlow ? lastDirection : nil
         var hasNonScrollRemainder = false
+        var explicitScroll = false
 
         while i < words.count {
+            guard steps.count <= 4 else { return nil }
             // Ignore benign chaining connectors between scroll steps
-            if !steps.isEmpty && ["and", "then", "please", "now", "just"].contains(words[i]) {
+            if !steps.isEmpty && ["and", "then", "e", "depois", "please", "now", "just"].contains(words[i]) {
+                if i + 1 == words.count, ["and", "then", "e", "depois"].contains(words[i]) { return nil }
                 i += 1
                 continue
             }
 
+            if let currentDir, let magnitude = InstantSpeech.repeatMagnitude(words[i...]) {
+                steps.append(.init(direction: currentDir, magnitude: magnitude))
+                break
+            }
+
+            // Motion verbs are ambiguous unless the complete command names a page amount.
+            let pageDirection: LiveScrollDirection?
+            let pageStart: Int
+            switch words[i] {
+            case "move", "go":
+                guard i + 1 < words.count, ["up", "down"].contains(words[i + 1]) else { return nil }
+                pageDirection = words[i + 1] == "up" ? .up : .down
+                pageStart = i + 2
+            case "desca", "desce", "descer":
+                pageDirection = .down
+                pageStart = i + 1
+            case "suba", "sobe", "subir":
+                pageDirection = .up
+                pageStart = i + 1
+            default:
+                pageDirection = nil
+                pageStart = i
+            }
+            if let pageDirection, let page = consumePage(at: pageStart), page.nextIdx == words.count {
+                steps.append(contentsOf: repeatElement(.init(direction: pageDirection, magnitude: page.mag), count: page.count))
+                i = page.nextIdx
+                continue
+            }
+
             // 1. Page down / page up
-            if let n = match(["page", "down"], at: i) {
+            if let n = match(["page", "down"], at: i) ?? match(["pagina", "para", "down"], at: i) {
                 currentDir = .down
                 steps.append(LiveScrollStep(direction: .down, magnitude: .large))
                 i = n
                 continue
             }
-            if let n = match(["page", "up"], at: i) {
+            if let n = match(["page", "up"], at: i) ?? match(["pagina", "para", "up"], at: i) {
                 currentDir = .up
                 steps.append(LiveScrollStep(direction: .up, magnitude: .large))
                 i = n
@@ -4850,15 +4886,18 @@ public final class WakeAndSTTManager {
 
             // 2. Explicit "scroll ..." / "keep scrolling ..."
             let keepScrollingEnd = match(["keep", "scrolling"], at: i)
-            if keepScrollingEnd != nil || words[i] == "scroll" || words[i] == "scrolling" {
+            if keepScrollingEnd != nil || ["scroll", "scrolling", "role", "rola", "rolar"].contains(words[i]) {
                 let verbEnd = keepScrollingEnd ?? (i + 1)
-                if let n = match(["to", "the", "top"], at: verbEnd) ?? match(["to", "top"], at: verbEnd) {
+                explicitScroll = true
+                if let n = match(["to", "the", "top"], at: verbEnd) ?? match(["to", "top"], at: verbEnd)
+                    ?? match(["ate", "o", "topo"], at: verbEnd) ?? match(["ate", "o", "inicio"], at: verbEnd) {
                     currentDir = .up
                     steps.append(LiveScrollStep(direction: .up, magnitude: .extreme))
                     i = n
                     continue
                 }
-                if let n = match(["to", "the", "bottom"], at: verbEnd) ?? match(["to", "bottom"], at: verbEnd) {
+                if let n = match(["to", "the", "bottom"], at: verbEnd) ?? match(["to", "bottom"], at: verbEnd)
+                    ?? match(["ate", "o", "fim"], at: verbEnd) ?? match(["ate", "o", "final"], at: verbEnd) {
                     currentDir = .down
                     steps.append(LiveScrollStep(direction: .down, magnitude: .extreme))
                     i = n
@@ -4867,7 +4906,7 @@ public final class WakeAndSTTManager {
 
                 // "scroll a page down" / "scroll half a page up" (Freefall page grammar, amount before the direction).
                 if let page = consumePage(at: verbEnd) {
-                    let after = page.nextIdx
+                    let after = match(["para"], at: page.nextIdx) ?? match(["pra"], at: page.nextIdx) ?? page.nextIdx
                     if let n = match(["down"], at: after) ?? match(["up"], at: after) {
                         let dir: LiveScrollDirection = words[after] == "up" ? .up : .down
                         currentDir = dir
@@ -4879,7 +4918,8 @@ public final class WakeAndSTTManager {
                     }
                 }
                 let preMod = consumeModifier(at: verbEnd)
-                let dirPos = preMod?.nextIdx ?? verbEnd
+                var dirPos = preMod?.nextIdx ?? verbEnd
+                dirPos = match(["para", "a"], at: dirPos) ?? match(["para"], at: dirPos) ?? match(["pra"], at: dirPos) ?? dirPos
                 var side = dirPos
                 if match(["like"], at: side) != nil { side += 1 }
                 if side < words.count, ["sideways", "horizontally"].contains(words[side]) { side += 1 }
@@ -4906,6 +4946,17 @@ public final class WakeAndSTTManager {
                         i = page.nextIdx
                         continue
                     }
+                    let amountIndex = match(["by"], at: d.nextIdx) ?? d.nextIdx
+                    if amountIndex < words.count, let count = InstantSpeech.count(words[amountIndex]), consumeModifier(at: amountIndex) == nil {
+                        let end = amountIndex + 1
+                        let units = ["times", "notches", "steps", "lines", "vezes", "passos", "linhas"]
+                        guard end == words.count || (end + 1 == words.count && units.contains(words[end])) else { return nil }
+                        let magnitude: LiveScrollMagnitude = end < words.count && !["times", "vezes"].contains(words[end]) ? .small : .normal
+                        steps.append(contentsOf: repeatElement(.init(direction: d.dir, magnitude: magnitude), count: count))
+                        i = words.count
+                        continue
+                    }
+                    if amountIndex != d.nextIdx || (amountIndex < words.count && words[amountIndex].first?.isNumber == true) { return nil }
                     if let mod = preMod {
                         steps.append(LiveScrollStep(direction: d.dir, magnitude: mod.mag))
                         i = d.nextIdx
@@ -4953,7 +5004,7 @@ public final class WakeAndSTTManager {
                     continue
                 }
 
-                if keepScrollingEnd != nil, let dir = currentDir ?? (inScrollFlow ? .down : nil) {
+                if keepScrollingEnd != nil, let dir = currentDir {
                     currentDir = dir
                     steps.append(LiveScrollStep(direction: dir, magnitude: .normal))
                     i = verbEnd
@@ -4964,7 +5015,7 @@ public final class WakeAndSTTManager {
                 break
             }
 
-            // 3. Continuation & Scroll-Flow short cues (ONLY when already scrolling or within 10s Scroll Flow!)
+            // 3. Continuations require a direction here or in a recent scroll.
             guard (inScrollFlow || !steps.isEmpty), let activeDir = currentDir else {
                 hasNonScrollRemainder = true
                 break
@@ -5023,7 +5074,7 @@ public final class WakeAndSTTManager {
                 i += 1
                 continue
             }
-            if let n = match(["back", "up"], at: i) ?? match(["up"], at: i) {
+            if let n = match(["back", "up"], at: i) ?? match(["para", "up"], at: i) ?? match(["pra", "up"], at: i) ?? match(["up"], at: i) {
                 currentDir = .up
                 if let postMod = consumeModifier(at: n), postMod.mag == .small,
                    !(postMod.nextIdx < words.count && ["more", "again", "further"].contains(words[postMod.nextIdx])) {
@@ -5035,7 +5086,7 @@ public final class WakeAndSTTManager {
                 }
                 continue
             }
-            if let n = match(["back", "down"], at: i) ?? match(["down"], at: i) {
+            if let n = match(["back", "down"], at: i) ?? match(["para", "down"], at: i) ?? match(["pra", "down"], at: i) ?? match(["down"], at: i) {
                 currentDir = .down
                 if let postMod = consumeModifier(at: n), postMod.mag == .small,
                    !(postMod.nextIdx < words.count && ["more", "again", "further"].contains(words[postMod.nextIdx])) {
@@ -5052,7 +5103,11 @@ public final class WakeAndSTTManager {
             break
         }
 
-        guard !steps.isEmpty else { return nil }
+        guard (1...4).contains(steps.count) else { return nil }
+        // "More details" and "up to you" are not even partial scroll commands.
+        guard !hasNonScrollRemainder || (explicitScroll && i > 0 && ["and", "then", "e", "depois"].contains(words[i - 1])) else {
+            return nil
+        }
         return LiveScrollParseResult(steps: steps, isPureScroll: !hasNonScrollRemainder)
     }
 

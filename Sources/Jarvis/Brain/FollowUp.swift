@@ -41,11 +41,13 @@ enum FollowUp {
     /// Scroll steps for a whole request about scrolling. `last` is the direction of a recent scroll, if any: without
     /// it only phrases that name scrolling count, because "a bit more" alone could mean anything.
     static func scroll(_ text: String, last: LiveScrollDirection?) -> [LiveScrollStep]? {
-        guard text.utf8.count <= 120, !LiveSpeech.hasNegation(text) else { return nil }
-        var rest = words(text)
-        let namesScrolling = rest.contains { $0 == "scroll" || $0 == "scrolling" }
+        guard text.utf8.count <= 120, InstantSpeech.isSingleCommand(text), !LiveSpeech.hasNegation(text) else { return nil }
+        var rest = InstantSpeech.words(text)
+        let namesScrolling = rest.contains { ["scroll", "scrolling", "role", "rola", "rolar"].contains($0) }
         guard namesScrolling || last != nil else { return nil }
-        if namesScrolling {
+        if rest.contains("scroll") || rest.contains("scrolling") {
+            // Keep Portuguese amounts ("um pouco") and don't reinterpret "right now" as a direction.
+            guard !rest.suffix(2).elementsEqual(["right", "now"]) else { return nil }
             let filler: Set<String> = ["um", "uh", "alright", "like", "smooth", "smoothly", "slowly", "now", "please"]
             rest.removeAll(where: filler.contains)
             // "keep scrolling like smooth scrolling" names one scroll, not two.
@@ -56,12 +58,14 @@ enum FollowUp {
         while let first = rest.first, ["and", "then"].contains(first) { rest.removeFirst() }
         let line = rest.joined(separator: " ")
         if isBareScroll(line) { return [LiveScrollStep(direction: last ?? .down, magnitude: .normal)] }
-        guard let plan = WakeAndSTTManager.parseLiveScroll(from: line, lastDirection: last ?? .down, inScrollFlow: true),
+        guard let plan = WakeAndSTTManager.parseLiveScroll(from: line, lastDirection: last, inScrollFlow: last != nil),
               plan.isPureScroll, !plan.steps.isEmpty else { return nil }
         return plan.steps
     }
 
-    private static func isBareScroll(_ text: String) -> Bool { ["scroll", "scrolling", "keep scrolling"].contains(text) }
+    private static func isBareScroll(_ text: String) -> Bool {
+        ["scroll", "scrolling", "keep scrolling", "can you keep scrolling", "could you keep scrolling"].contains(text)
+    }
 
     // MARK: - Go back
 

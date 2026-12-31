@@ -283,6 +283,11 @@ public final class SafetyGate {
 
     private init() {}
 
+    private nonisolated static let protectedSiteRisk = SafetyRisk(
+        reason: SensitiveSites.refusal, summary: "Blocked protected site", preview: "",
+        hardBlocked: true, allowSessionRemember: false, ignoresGlobalToggle: true
+    )
+
     /// Pure OS-layer risk classifier (testable without UI).
     public nonisolated static func evaluateRisk(
         for action: ActionStep,
@@ -336,6 +341,10 @@ public final class SafetyGate {
             }
         }
 
+        if (action.op == "cdp_eval" || (uiOps.contains(action.op) && isBrowserApp(effectiveApp))),
+           SensitiveSites.isProtected(outbound.pageURL) {
+            return protectedSiteRisk
+        }
         switch action.op {
         case "close_tabs":
             let numbers = action.tabs ?? []
@@ -539,7 +548,10 @@ public final class SafetyGate {
         case "type_text", "ax_set_value", "replace_selection":
             let txt = action.text ?? ""
             let appLow = effectiveApp.lowercased()
-            if browserApps.contains(appLow) {
+            if isBrowserApp(appLow) {
+                if SensitiveSites.isProtected(txt) {
+                    return protectedSiteRisk
+                }
                 let compactLow = stripAsciiWhitespaceAndControlLower(txt)
                 if blockedBrowserInputPrefixes.contains(where: { compactLow.hasPrefix($0) }) {
                     return SafetyRisk(
@@ -665,10 +677,11 @@ public final class SafetyGate {
                 return SafetyRisk(
                     reason: "Blocked non-HTTP(S) URL scheme",
                     summary: "Blocked unsafe URL",
-                    preview: String(raw.prefix(120)),
+                    preview: "",
                     hardBlocked: true
                 )
             }
+            if SensitiveSites.isProtected(url) { return protectedSiteRisk }
             let normalized = url.absoluteString
             if webTainted {
                 let query = url.query ?? ""
@@ -741,11 +754,13 @@ public final class SafetyGate {
                     hardBlocked: true
                 )
             }
-            guard let url = tryNormalizeHTTPURL(raw), WebSearchEngine.isSafePublicHTTPURL(url) else {
+            let destination = tryNormalizeHTTPURL(raw)
+            if let destination, SensitiveSites.isProtected(destination) { return protectedSiteRisk }
+            guard let url = destination, WebSearchEngine.isSafePublicHTTPURL(url) else {
                 return SafetyRisk(
                     reason: "Blocked unsafe or non-public fetch_url target",
                     summary: "Blocked fetch_url",
-                    preview: String(raw.prefix(100)),
+                    preview: "",
                     hardBlocked: true
                 )
             }

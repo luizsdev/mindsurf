@@ -452,7 +452,7 @@ public final class JarvisOrchestrator {
     /// The last scroll, kept until the user asks for something other than scrolling.
     private var lastScroll: (direction: LiveScrollDirection, at: CFAbsoluteTime)?
     private var recentScrollDirection: LiveScrollDirection? {
-        lastScroll.flatMap { CFAbsoluteTimeGetCurrent() - $0.at < 60 ? $0.direction : nil }
+        lastScroll.flatMap { CFAbsoluteTimeGetCurrent() - $0.at < WakeAndSTTManager.scrollContextSeconds ? $0.direction : nil }
     }
     /// True after a step took a fresh accessibility snapshot mid-batch. That renumbers every element id, so the
     /// ids the model was shown this turn no longer point at the same elements and must not be used.
@@ -482,7 +482,7 @@ public final class JarvisOrchestrator {
 
     // MARK: - Pause and resume (mouse takeover)
 
-    /// The user moved the mouse while Mindsurf was acting. Stop acting immediately but keep the task, the
+    /// The user took control while Mindsurf was acting. Stop acting immediately but keep the task, the
     /// steering queue and the history, so it can be resumed. Esc twice and the abort hotkey still hard-stop.
     public func pauseForUserTakeover() {
         InputInjector.shared.setAgentActing(false)
@@ -501,7 +501,7 @@ public final class JarvisOrchestrator {
         state.phase = .acting
         state.hideAgentCursor()
         StatusPillController.shared.syncNow(appState: state)
-        state.appendLog("Paused: you moved the mouse. Click Resume or say \"continue\".")
+        state.appendLog("Paused: you took control. Click Resume or say \"continue\".")
 
         let pausedTaskID = activeTaskID
         pauseExpiryTask?.cancel()
@@ -869,6 +869,7 @@ public final class JarvisOrchestrator {
 
     public func performLiveScroll(_ step: LiveScrollStep) {
         let state = AppState.shared
+        guard !state.backgroundModeEnabled, !InputInjector.shared.isSecureInputActive() else { return }
         let privacyOn = state.enablePrivacyShield
         let excludedApps = privacyOn ? state.excludedAppNameSet() : Set<String>()
         let frontApp = NSWorkspace.shared.frontmostApplication
@@ -889,6 +890,7 @@ public final class JarvisOrchestrator {
         }()
 
         lastScroll = (step.direction, CFAbsoluteTimeGetCurrent())
+        WakeAndSTTManager.shared.noteScroll(step.direction)
         let frontPID = frontApp?.processIdentifier ?? 0
         let screens = Self.screenVisibleFramesTopLeft()
         let selfBundle = Bundle.main.bundleIdentifier ?? ""
@@ -1467,18 +1469,20 @@ public final class JarvisOrchestrator {
             }
             chosen = TargetIntent.post(0, title).choose(choices.filter { TargetIntent.postID($0.url) == id })
         }
-        guard let hit = chosen else {
+        guard let hit = chosen, NamedClick.acceptsRole(hit.node.role, for: command) else {
             StageTimingRecorder.shared.outcome(.rejected)
             state.appendLog("Target rejected: no unique visible role and destination match")
             return "I couldn't verify a unique target. I left the page alone."
         }
         let node = hit.node
         let expected = hit.url.flatMap { URL(string: $0) }
+        if let expected, SensitiveSites.isProtected(expected) { return SensitiveSites.refusal }
         if let expected, !["https","http"].contains(expected.scheme ?? "") {
             state.appendLog("Target rejected: unsupported destination")
             return "I couldn't verify the destination."
         }
         guard current(), ax.cachedNode(id: node.id)?.title == node.title,
+              ax.cachedNode(id: node.id)?.role == node.role,
               ax.cachedNode(id: node.id)?.center == node.center,
               !hit.isLink || (expected != nil && ax.linkDestination(node, pid: pid) == hit.url) else {
             state.appendLog("Target rejected: stale element or unavailable link")
@@ -1551,7 +1555,7 @@ public final class JarvisOrchestrator {
             return nil
         }
         let liveTurn = state.isLiveMode && StageTimingRecorder.shared.activeIsLive
-        let name = NamedClick.label(command) ?? (liveTurn ? LivePointerIntent.portugueseName(LiveSpeech.request(command)) : nil)
+        let name = NamedClick.label(command)
         let intent = liveTurn ? liveGuard.pointerIntent : nil
         let shortcuts = LiveShortcut.batch(command)
         let places = name == nil ? EasyRequest.destination(command) : []
@@ -1590,6 +1594,7 @@ public final class JarvisOrchestrator {
         let resolved = intent?.unique(in:visible)
         if let name = name ?? resolved?.title {
             if let node = resolved ?? NamedClick.match(name, in: visible) {
+                guard NamedClick.acceptsRole(node.role, for: command) else { return nil }
                 if TargetIntent.role(node.role) == "link", Self.browserAppNames.contains(page.appName.lowercased()),
                    AccessibilityEngine.shared.linkDestination(node,pid:page.pid) != nil {
                     return await runVerifiedTarget(.control(node.title.lowercased()),command:command,pid:page.pid,
@@ -2174,7 +2179,6 @@ public final class JarvisOrchestrator {
                 return finish("scroll")
             }
             for step in scroll.prefix(4) {
-                WakeAndSTTManager.shared.noteScroll(step.direction)
                 performLiveScroll(step)
             }
             StageTimingRecorder.shared.mark(.firstAction)
@@ -2709,6 +2713,7 @@ public final class JarvisOrchestrator {
             lastRequest = (request, CFAbsoluteTimeGetCurrent(), NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0)
         }
         StageTimingRecorder.shared.noteHandler("this Mac")
+        InputInjector.shared.resetEscapePair()
         let taskID = UUID()
         activeTaskID = taskID
         activeTask = Task { @MainActor [weak self] in
@@ -4305,6 +4310,7 @@ public final class JarvisOrchestrator {
                     return await self.transcribeRecentSystemAudioOnDemand(lastSeconds: secs)
                 }()
                 async let visualBundleTask: (frame: CapturedFrame?, filmstrip: ScreenFilmstrip?) = { () async -> (frame: CapturedFrame?, filmstrip: ScreenFilmstrip?) in
+                    if ProtectedPlayback.shared.isOn { return (nil, nil) }
                     if let histSecs = requestedFilmstripSeconds {
                         let built: ScreenFilmstrip? = await Task.detached(priority: .userInitiated) {
                             ScreenVisionEngine.shared.buildRecentScreenFilmstrip(
@@ -4370,10 +4376,11 @@ public final class JarvisOrchestrator {
                 let finderPaths = await finderPathsTask
                 let audioTranscript = await audioEarTask
                 let visualBundle = await visualBundleTask
-                let filmstrip = visualBundle.filmstrip
-                var captured = visualBundle.frame
+                let playbackBlocked = ProtectedPlayback.shared.isOn
+                let filmstrip = playbackBlocked ? nil : visualBundle.filmstrip
+                var captured = playbackBlocked ? nil : visualBundle.frame
 
-                if filmstrip == nil && !skipDuplicateImage {
+                if !playbackBlocked && filmstrip == nil && !skipDuplicateImage {
                     // If AX revealed an opaque canvas, capture fresh; if password fields exist on an
                     // already-captured frame, apply them directly to the cached redacted CGImage (~5 ms vs ~150 ms double capture!).
                     if captured == nil && !pureNonVisual && (desktop.isVisuallyOpaque || forceScreenshot || explicitZoom != nil) {
@@ -4943,7 +4950,7 @@ public final class JarvisOrchestrator {
             if asksForFrame && frame == nil {
                 if didStreamSay { state.dismissReply() }
                 forceScreenshot = true
-                lastStepResults = ["Capturing requested screenshot..."]
+                lastStepResults = [ProtectedPlayback.shared.isOn ? "No screenshot: capture is paused for protected video." : "Capturing requested screenshot..."]
                 continue
             }
             if plan.escalate_deep && !plan.ignore && !forceDeep && plan.actions.isEmpty && streamExecutedCount == 0 {
@@ -5947,8 +5954,9 @@ public final class JarvisOrchestrator {
         let isBrowserFront = Self.browserAppNames.contains(frontNameLow)
         // Reserve exact browser phrases even in other apps. In particular,
         // "open find bar" must not fall through to the generic app launcher.
-        if let browserAction = InstantBrowser.action(for: low) {
-            guard isBrowserFront, !untrustedOrigin, !raw.contains(where: \.isNewline),
+        if let browserAction = InstantBrowser.action(for: spoken) ?? InstantBrowser.action(for: low) {
+            guard isBrowserFront, !untrustedOrigin, !spoken.contains(where: \.isNewline),
+                  !state.backgroundModeEnabled, !InputInjector.shared.isSecureInputActive(),
                   let pid = frontAppNow?.processIdentifier else { return (nil, nil) }
             let keys = browserAction.keys
             await runTier0KeyAction {
@@ -6393,6 +6401,8 @@ public final class JarvisOrchestrator {
 
         if let scrollPlan = WakeAndSTTManager.parseLiveScroll(from: low, lastDirection: nil, inScrollFlow: false),
            scrollPlan.isPureScroll {
+            guard !untrustedOrigin, !spoken.contains(where: \.isNewline),
+                  !state.backgroundModeEnabled, !InputInjector.shared.isSecureInputActive() else { return (nil, nil) }
             for step in scrollPlan.steps {
                 performLiveScroll(step)
             }
@@ -10758,8 +10768,8 @@ public final class JarvisOrchestrator {
     /// C13: Refresh compact Mini-PiP thumbnail for Background Mode CDP browser tasks.
     private func refreshBackgroundPiPThumbnail(tabID: String?) async {
         let state = AppState.shared
-        guard state.backgroundModeEnabled && state.enableBrowserCDP else { return }
-        if let shot = await SystemToolsEngine.shared.cdpCaptureScreenshot(port: state.cdpPort, tabID: tabID) {
+        guard state.backgroundModeEnabled && state.enableBrowserCDP, await !ProtectedPlayback.shared.blocksCapture() else { return }
+        if let shot = await SystemToolsEngine.shared.cdpCaptureScreenshot(port: state.cdpPort, tabID: tabID), !ProtectedPlayback.shared.isOn {
             backgroundCDPTabID = shot.tabID
             state.updateBackgroundPiP(jpegData: shot.jpegData, tabID: shot.tabID, tabTitle: shot.tabTitle)
         }
@@ -11566,7 +11576,9 @@ public final class JarvisOrchestrator {
         let sanitizedUntrusted = Self.sanitizeUntrustedPayload(untrusted.joined(separator: "\n\n"))
         parts.append("<\(tag)>\n\(sanitizedUntrusted)\n</\(tag)>")
 
-        if screenUnchangedNote {
+        if ProtectedPlayback.shared.isOn, frame == nil, filmstrip == nil {
+            parts.append(ProtectedPlayback.noteForModel)
+        } else if screenUnchangedNote {
             parts.append("[Screen unchanged since previous screenshot]")
         }
         if frameAttached, let frame {

@@ -490,7 +490,6 @@ public actor SystemToolsEngine {
     }
 
     private struct PooledCDPWebSocket {
-        let tab: CDPTab
         let wsURL: URL
         let task: URLSessionWebSocketTask
         var lastUsedAt: CFAbsoluteTime
@@ -816,13 +815,13 @@ public actor SystemToolsEngine {
         activateBrowser: Bool = true,
         cdpPort: Int? = nil
     ) async -> ToolExecResult {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let normalized = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
-        guard let url = URL(string: normalized),
-              let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https" else {
-            return ToolExecResult(ok: false, output: "Blocked unsafe URL scheme: \(raw)")
+        guard let url = SafetyGate.tryNormalizeHTTPURL(raw) else {
+            return ToolExecResult(ok: false, output: "Blocked unsafe URL")
         }
+        guard !SensitiveSites.isProtected(url) else {
+            return ToolExecResult(ok: false, output: SensitiveSites.refusal)
+        }
+        let normalized = url.absoluteString
 
         let browser = Self.preferredBrowserName()
         if let rawHost = url.host?.lowercased(), !rawHost.isEmpty {
@@ -976,11 +975,11 @@ public actor SystemToolsEngine {
         allowAppleScript: Bool = true,
         cdpPort: Int? = nil
     ) async -> ToolExecResult {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let normalized = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
-        guard let url = URL(string: normalized),
-              let rawHost = url.host?.lowercased(), !rawHost.isEmpty else {
-            return ToolExecResult(ok: false, output: "Invalid URL for tab close: \(raw)")
+        guard let url = SafetyGate.tryNormalizeHTTPURL(raw), let rawHost = url.host?.lowercased() else {
+            return ToolExecResult(ok: false, output: "Invalid URL for tab close")
+        }
+        guard !SensitiveSites.isProtectedHost(rawHost) else {
+            return ToolExecResult(ok: false, output: SensitiveSites.refusal)
         }
         let cleanHost = rawHost.hasPrefix("www.") ? String(rawHost.dropFirst(4)) : rawHost
         let browser = Self.preferredBrowserName()
@@ -1184,7 +1183,7 @@ public actor SystemToolsEngine {
               !rawHost.isEmpty else {
             return false
         }
-        return normalizeHost(rawHost) == normTarget
+        return normalizeHost(rawHost) == normTarget && !SensitiveSites.isProtectedHost(rawHost)
     }
 
     /// True for search-results pages and blank New Tab pages that `open_url` should navigate in place
@@ -1195,7 +1194,7 @@ public actor SystemToolsEngine {
         let blankPrefixes = ["chrome://newtab", "brave://newtab", "about:blank", "favorites://", "arc://newtab"]
         if blankPrefixes.contains(where: { low.hasPrefix($0) }) { return true }
         let searchMarkers = ["google.com/search", "bing.com/search", "duckduckgo.com/?q=", "search.brave.com/search"]
-        return searchMarkers.contains(where: { low.contains($0) })
+        return searchMarkers.contains(where: { low.contains($0) }) && !SensitiveSites.isProtected(low)
     }
 
     private func focusOrReuseExistingTab(
@@ -1477,6 +1476,7 @@ public actor SystemToolsEngine {
 
     /// Strip query strings & fragments from tab URLs so OAuth codes / magic links never leak to the LLM.
     public nonisolated static func sanitizedTabURL(_ raw: String) -> String {
+        guard !SensitiveSites.isProtected(raw) else { return "" }
         guard var comps = URLComponents(string: raw) else {
             return String(raw.prefix(60))
         }
@@ -1488,6 +1488,12 @@ public actor SystemToolsEngine {
     }
 
     public func listCDPTabs(port: Int = 9222) async -> [CDPTab] {
+        await pageTabs(port: port).filter { !SensitiveSites.isProtected($0.url) }
+    }
+
+    // Preserve selection order internally: removing a protected target before choosing
+    // the current tab could redirect a click or script to an unrelated page.
+    private func pageTabs(port: Int) async -> [CDPTab] {
         let safePort = Self.clampedPort(port)
         guard let url = URL(string: "http://127.0.0.1:\(safePort)/json") else { return [] }
         do {
@@ -1517,6 +1523,14 @@ public actor SystemToolsEngine {
         from tabs: [CDPTab],
         expectedPort: Int,
         preferredTitle: String? = nil
+    ) -> CDPTab? {
+        guard let tab = preferredPage(from: tabs, expectedPort: expectedPort, preferredTitle: preferredTitle),
+              !SensitiveSites.isProtected(tab.url) else { return nil }
+        return tab
+    }
+
+    private nonisolated static func preferredPage(
+        from tabs: [CDPTab], expectedPort: Int, preferredTitle: String?
     ) -> CDPTab? {
         let validPages = tabs.filter { tab in
             guard tab.type == "page",
@@ -1713,7 +1727,7 @@ public actor SystemToolsEngine {
         }
     }
 
-    private func returnPooledCDPSocket(key: CDPPoolKey, tab: CDPTab, wsURL: URL, task: URLSessionWebSocketTask) {
+    private func returnPooledCDPSocket(key: CDPPoolKey, wsURL: URL, task: URLSessionWebSocketTask) {
         guard task.state == .running else {
             task.cancel(with: .goingAway, reason: nil)
             return
@@ -1726,7 +1740,7 @@ public actor SystemToolsEngine {
            let evicted = cdpSocketPool.removeValue(forKey: oldestKey) {
             evicted.task.cancel(with: .normalClosure, reason: nil)
         }
-        cdpSocketPool[key] = PooledCDPWebSocket(tab: tab, wsURL: wsURL, task: task, lastUsedAt: CFAbsoluteTimeGetCurrent())
+        cdpSocketPool[key] = PooledCDPWebSocket(wsURL: wsURL, task: task, lastUsedAt: CFAbsoluteTimeGetCurrent())
         scheduleCDPIdleSweepIfNeeded()
     }
 
@@ -1770,7 +1784,7 @@ public actor SystemToolsEngine {
             alreadyResumed: true
         )
         if outcome.keepAlive && taskBox.value.state == .running && !Task.isCancelled {
-            returnPooledCDPSocket(key: key, tab: tab, wsURL: wsURL, task: taskBox.value)
+            returnPooledCDPSocket(key: key, wsURL: wsURL, task: taskBox.value)
             return outcome.result
         }
 
@@ -1803,7 +1817,7 @@ public actor SystemToolsEngine {
         }
 
         let safePort = Self.clampedPort(port)
-        let tabs = await listCDPTabs(port: safePort)
+        let tabs = await pageTabs(port: safePort)
         if let targetTab = Self.selectBestCDPTab(from: tabs, expectedPort: safePort, preferredTitle: preferredWindowTitle),
            let wsRaw = targetTab.webSocketDebuggerUrl,
            let wsURL = URL(string: wsRaw) {
@@ -1832,6 +1846,10 @@ public actor SystemToolsEngine {
 
         guard allowAppleScriptFallback else {
             return ToolExecResult(ok: false, output: "CDP unavailable and AppleScript fallback disabled")
+        }
+        // The fallback targets the front window, which may not be the CDP target.
+        guard !tabs.contains(where: { SensitiveSites.isProtected($0.url) }) else {
+            return ToolExecResult(ok: false, output: SensitiveSites.refusal)
         }
 
         // Pass `js` strictly out-of-band via `on run argv` — completely immune to AppleScript string/quote injection!
@@ -1876,32 +1894,11 @@ public actor SystemToolsEngine {
             return (false, nil, "Failed to encode CDP command", nil)
         }
 
-        // Fast-path: reuse cached WebSocket target metadata for an explicit `tabID` without an extra `/json` GET.
-        if let tabID, !tabID.isEmpty,
-           let pooled = cdpSocketPool[CDPPoolKey(port: safePort, tabID: tabID)],
-           pooled.task.state == .running,
-           Self.isValidLocalCDPWebSocketURL(pooled.wsURL, expectedPort: safePort) {
-            if let res = await executePooledCDPRequest(
-                port: safePort,
-                tab: pooled.tab,
-                wsURL: pooled.wsURL,
-                payloadString: str,
-                expectedID: reqID,
-                timeoutSeconds: timeoutSeconds,
-                maxOutputChars: 6_000_000
-            ) {
-                let json = res.output.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-                return (res.ok, json, String(res.output.prefix(3000)), pooled.tab)
-            }
-        }
-
-        let tabs = await listCDPTabs(port: safePort)
+        // A tab ID and socket survive navigation. Reuse the connection, not its old URL.
+        let tabs = await pageTabs(port: safePort)
         let targetTab: CDPTab?
-        if let tabID, !tabID.isEmpty,
-           let matched = tabs.first(where: {
-               $0.id == tabID && $0.webSocketDebuggerUrl.flatMap(URL.init(string:)).map({ Self.isValidLocalCDPWebSocketURL($0, expectedPort: safePort) }) == true
-           }) {
-            targetTab = matched
+        if let tabID, !tabID.isEmpty {
+            targetTab = tabs.first { $0.id == tabID && !SensitiveSites.isProtected($0.url) }
         } else {
             targetTab = Self.selectBestCDPTab(from: tabs, expectedPort: safePort, preferredTitle: preferredWindowTitle)
         }
@@ -2329,6 +2326,7 @@ public actor SystemToolsEngine {
     public func cdpFocusTab(port: Int = 9222, tabID: String) async -> Bool {
         let safePort = Self.clampedPort(port)
         guard Self.isValidCDPTabID(tabID),
+              await listCDPTabs(port: safePort).contains(where: { $0.id == tabID }),
               let activateURL = URL(string: "http://127.0.0.1:\(safePort)/json/activate/\(tabID)") else {
             return false
         }

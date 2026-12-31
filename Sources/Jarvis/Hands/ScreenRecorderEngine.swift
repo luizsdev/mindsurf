@@ -359,9 +359,13 @@ public final class ScreenRecorderEngine {
             let stamp = Self.filenameDateFormatter.string(from: Date())
             let outputURL = desktopURL.appendingPathComponent("Mindsurf-Recording-\(stamp).mp4")
 
+            guard await !ProtectedPlayback.shared.blocksCapture(refresh: true) else {
+                throw ScreenVisionEngine.VisionError.protectedVideo
+            }
             let writer = try RecorderWriterSession(outputURL: outputURL, width: targetWidth, height: targetHeight)
             let output = ScreenRecorderStreamOutput(
                 onVideoSample: { sampleBox in
+                    guard !ProtectedPlayback.shared.isOn else { return }
                     writer.append(sampleBox.buffer)
                 },
                 onStopped: {
@@ -378,6 +382,10 @@ public final class ScreenRecorderEngine {
             self.writerSession = writer
             self.streamOutput = output
             self.stream = scStream
+            if ProtectedPlayback.shared.isOn {
+                await stopRecording()
+                return
+            }
 
             AppState.shared.isScreenRecording = true
             AppState.shared.screenRecordingCountdown = nil

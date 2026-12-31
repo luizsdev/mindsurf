@@ -94,7 +94,7 @@ public actor WebSearchEngine {
         let host = rawHost
             .trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
             .trimmingCharacters(in: CharacterSet(charactersIn: "."))
-        guard !host.isEmpty else { return false }
+        guard !host.isEmpty, !SensitiveSites.isProtectedHost(host) else { return false }
 
         if host == "localhost"
             || host.hasSuffix(".localhost")
@@ -284,13 +284,11 @@ public actor WebSearchEngine {
     /// are refused via `completionHandler(nil)`.
     public func fetchURL(_ rawURL: String, allowedHosts: Set<String>? = nil) async -> ToolExecResult {
         let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = SafetyGate.tryNormalizeHTTPURL(trimmed), let host = url.host else {
-            return ToolExecResult(ok: false, output: "Blocked unsafe or non-public URL: \(trimmed)")
+        guard let url = SafetyGate.tryNormalizeHTTPURL(trimmed), let host = url.host,
+              Self.isSafePublicHTTPURL(url), Self.resolvesOnlyToPublicIPs(host: host) else {
+            return ToolExecResult(ok: false, output: "Blocked unsafe, protected or non-public URL")
         }
         let normalized = url.absoluteString
-        guard Self.isSafePublicHTTPURL(url), Self.resolvesOnlyToPublicIPs(host: host) else {
-            return ToolExecResult(ok: false, output: "Blocked unsafe or non-public URL: \(normalized)")
-        }
 
         var req = URLRequest(url: url)
         req.assumesHTTP3Capable = true

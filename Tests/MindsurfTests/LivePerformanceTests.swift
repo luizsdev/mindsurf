@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 @testable import JarvisCore
@@ -6,6 +7,27 @@ struct LivePerformanceTests {
 }
 
 extension LivePerformanceTests {
+
+    @Test func physicalInputTakesControlWithoutSwallowingHotkeysOrMomentum() throws {
+        let injector = InputInjector()
+        let event = try #require(CGEvent(source: nil))
+        event.flags = []
+        event.setIntegerValueField(.keyboardEventKeycode, value: 0)
+        for type in [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel] {
+            injector.beginAgentActing()
+            event.type = type
+            injector.handleTapEvent(type: type, event: event)
+            #expect(!injector.isCurrentlyActing)
+        }
+        injector.beginAgentActing()
+        event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: 2)
+        injector.handleTapEvent(type: .scrollWheel, event: event)
+        #expect(injector.isCurrentlyActing)
+        event.type = .keyDown
+        event.flags = [.maskAlternate, .maskControl]
+        injector.handleTapEvent(type: .keyDown, event: event)
+        #expect(injector.isCurrentlyActing)
+    }
 
     @Test func exactNativeShortcutsOnly() {
         #expect(LiveShortcut.batch("zoom in twice")?.count == 2)

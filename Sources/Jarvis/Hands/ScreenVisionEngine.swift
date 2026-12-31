@@ -563,6 +563,7 @@ public final class ScreenVisionEngine: @unchecked Sendable {
             systemAudioBuffer.purge()
         }
 
+        var generation = 0
         let action: String = lock.withLock {
             livePrivacyEnabled = privacyShieldEnabled
             liveExcludedApps = excludedAppNames
@@ -584,6 +585,7 @@ public final class ScreenVisionEngine: @unchecked Sendable {
             }
             if isBufferStarting { return "noop" }
             isBufferStarting = true
+            generation = bufferStops
             liveExcludedKey = key
             return "start"
         }
@@ -608,14 +610,14 @@ public final class ScreenVisionEngine: @unchecked Sendable {
 
         installWorkspaceFilterObserversIfNeeded()
 
-        Task.detached(priority: .userInitiated) { [weak self] in
-            await self?.launchLiveStream()
+        Task.detached(priority: .userInitiated) { [weak self, generation] in
+            await self?.launchLiveStream(stops: generation)
         }
     }
 
     public func stopLiveBuffer() {
-        systemAudioBuffer.purge()
         let streamToStop: SCStream? = lock.withLock {
+            systemAudioBuffer.purge()
             let s = liveStream
             liveStream = nil
             liveOutput = nil
@@ -937,7 +939,7 @@ public final class ScreenVisionEngine: @unchecked Sendable {
 
     private static let didEnsureHUDLock = OSAllocatedUnfairLock(initialState: false)
 
-    private func launchLiveStream() async {
+    private func launchLiveStream(stops: Int) async {
         // macOS 27.3+ ScreenCaptureKit retains whichever NSWindow is first visible when capture starts.
         // Ensure the lightweight HUD overlay is initialized before the first SCStream session.
         let needsHUDInit = Self.didEnsureHUDLock.withLock { done -> Bool in
@@ -950,8 +952,8 @@ public final class ScreenVisionEngine: @unchecked Sendable {
                 HUDOverlayController.shared.start(appState: AppState.shared)
             }
         }
-        let stops = lock.withLock { bufferStops }
         do {
+            guard lock.withLock({ bufferStops == stops && isBufferStarting }) else { return }
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             guard !content.displays.isEmpty else {
                 lock.withLock { if bufferStops == stops { isBufferStarting = false } }
@@ -985,18 +987,19 @@ public final class ScreenVisionEngine: @unchecked Sendable {
             var audioHandler: (@Sendable (SampleBufferBox) -> Void)? = nil
             if capAudio {
                 audioHandler = { [weak self] (sampleBox: SampleBufferBox) in
-                    self?.handleLiveAudioSample(sampleBox.buffer)
+                    self?.handleLiveAudioSample(sampleBox.buffer, stops: stops)
                 }
             }
             let output = LiveRingStreamOutput(
                 onEvent: { [weak self] event in
-                    self?.handleLiveStreamEvent(event)
+                    self?.handleLiveStreamEvent(event, stops: stops)
                 },
                 onAudio: audioHandler,
                 onStopped: { [weak self] in
                     guard let self else { return }
-                    self.systemAudioBuffer.purge()
                     self.lock.withLock {
+                        guard self.bufferStops == stops else { return }
+                        self.systemAudioBuffer.purge()
                         self.liveStream = nil
                         self.liveOutput = nil
                         self.screenHistoryRing.removeAll(keepingCapacity: false)
@@ -1025,10 +1028,12 @@ public final class ScreenVisionEngine: @unchecked Sendable {
             if capAudio {
                 try? stream.addStreamOutput(output, type: SCStreamOutputType.audio, sampleHandlerQueue: audioStreamQueue)
             }
+            guard await !ProtectedPlayback.shared.blocksCapture(refresh: true) else { throw VisionError.protectedVideo }
+            guard lock.withLock({ bufferStops == stops && isBufferStarting }) else { return }
             try await stream.startCapture()
 
             let needsFPSResync: Bool? = lock.withLock {
-                guard bufferStops == stops else { return nil }
+                guard bufferStops == stops, isBufferStarting else { return nil }
                 liveStream = stream
                 liveOutput = output
                 liveDisplayBounds = bounds
@@ -1055,10 +1060,13 @@ public final class ScreenVisionEngine: @unchecked Sendable {
         }
     }
 
-    private func handleLiveAudioSample(_ sampleBuffer: CMSampleBuffer) {
+    private func handleLiveAudioSample(_ sampleBuffer: CMSampleBuffer, stops: Int) {
         let pcm16 = Self.extract16kMonoInt16(from: sampleBuffer)
         if !pcm16.isEmpty {
-            systemAudioBuffer.append(pcm16)
+            lock.withLock {
+                guard bufferStops == stops, liveStream != nil, liveCaptureSystemAudio else { return }
+                systemAudioBuffer.append(pcm16)
+            }
         }
     }
 
@@ -1311,12 +1319,13 @@ public final class ScreenVisionEngine: @unchecked Sendable {
     /// Zero-copy ring-buffer ingestion: handles `.complete` (with dirty-rect union tracking and ~15 µs strided
     /// BGRA dHash), `.idle` (refreshes timestamps and confirms no-op actions without overwriting `latestRaw`),
     /// and `.suspended`/`.stopped`/`.blank` (clears cached buffers), waking any event-driven settle waiters.
-    private func handleLiveStreamEvent(_ event: LiveStreamEvent) {
+    private func handleLiveStreamEvent(_ event: LiveStreamEvent, stops: Int) {
         let now = CFAbsoluteTimeGetCurrent()
         switch event {
         case .complete(let pixelBuffer, let dirtyNormalizedTopLeft):
             let hash = Self.computeDHash(pixelBuffer: pixelBuffer)
             let historyToCapture: String? = lock.withLock { () -> String? in
+                guard bufferStops == stops, liveStream != nil || isBufferStarting else { return nil }
                 isStreamSuspended = false
                 lastFrameConfirmedUnchanged = false
                 latestRawHash = hash
@@ -1368,7 +1377,7 @@ public final class ScreenVisionEngine: @unchecked Sendable {
                    excludedAppsKey: excludedKey
                ) {
                 lock.withLock {
-                    guard liveStream != nil, !isStreamSuspended, liveExcludedKey == excludedKey else { return }
+                    guard bufferStops == stops, liveStream != nil, !isStreamSuspended, liveExcludedKey == excludedKey else { return }
                     screenHistoryRing.append(keyframe)
                     screenHistoryRing = ScreenHistoryPolicy.pruneKeyframes(screenHistoryRing, now: now)
                 }
@@ -1377,6 +1386,7 @@ public final class ScreenVisionEngine: @unchecked Sendable {
 
         case .idle:
             lock.withLock {
+                guard bufferStops == stops else { return }
                 isStreamSuspended = false
                 lastFrameConfirmedUnchanged = true
                 idleEventSeq &+= 1
@@ -1396,6 +1406,7 @@ public final class ScreenVisionEngine: @unchecked Sendable {
 
         case .inactive(let status):
             lock.withLock {
+                guard bufferStops == stops else { return }
                 isStreamSuspended = true
                 lastFrameConfirmedUnchanged = false
                 latestRaw = nil
@@ -1553,6 +1564,7 @@ public final class ScreenVisionEngine: @unchecked Sendable {
         maxWidth: Int = 1280,
         jpegQuality: CGFloat = 0.65
     ) async throws -> CapturedFrame {
+        if await ProtectedPlayback.shared.blocksCapture() { throw VisionError.protectedVideo }
         let clock = ContinuousClock()
         let start = clock.now
         let excludedKey = Self.excludedAppsCacheKey(privacyShieldEnabled: privacyShieldEnabled, excludedAppNames: excludedAppNames)
@@ -2061,7 +2073,7 @@ public final class ScreenVisionEngine: @unchecked Sendable {
         config.scalesToFit = true
         config.colorSpaceName = CGColorSpace.sRGB
 
-        var cgImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        var cgImage = try await Self.captureImage(filter: filter, configuration: config)
         let encodedSize = CGSize(width: cgImage.width, height: cgImage.height)
 
         var baseRedactedCount = 0
@@ -2665,6 +2677,16 @@ public final class ScreenVisionEngine: @unchecked Sendable {
         lock.withLock { latestRawHash }
     }
 
+    /// A stream-independent capture starts a new session. A page may have started playing
+    /// during display enumeration, so don't rely on the cached decision from the ring fast path.
+    private static func captureImage(filter: SCContentFilter, configuration: SCStreamConfiguration) async throws -> CGImage {
+        guard await !ProtectedPlayback.shared.blocksCapture(refresh: true) else { throw VisionError.protectedVideo }
+        try Task.checkCancellation()
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+        guard !ProtectedPlayback.shared.isOn else { throw VisionError.protectedVideo }
+        return image
+    }
+
     private func quickDisplayHash(windowFrame: CGRect? = nil, cursorGlobalPoint: CGPoint?) async -> UInt64? {
         guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
               !content.displays.isEmpty else { return nil }
@@ -2684,7 +2706,7 @@ public final class ScreenVisionEngine: @unchecked Sendable {
         config.width = 160
         config.height = 100
         config.showsCursor = false
-        guard let img = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) else {
+        guard let img = try? await Self.captureImage(filter: filter, configuration: config) else {
             return nil
         }
         return Self.computeDHash(img)
@@ -2806,6 +2828,7 @@ public final class ScreenVisionEngine: @unchecked Sendable {
         excludedAppNames: Set<String> = [],
         allowAccurateFallback: Bool = true
     ) async throws -> OCRHit? {
+        if await ProtectedPlayback.shared.blocksCapture() { throw VisionError.protectedVideo }
         let excludedKey = Self.excludedAppsCacheKey(privacyShieldEnabled: privacyShieldEnabled, excludedAppNames: excludedAppNames)
         let targetMonitorPoint: CGPoint? = {
             if let wf = windowFrame, wf.width > 0, wf.height > 0 {
@@ -2901,7 +2924,7 @@ public final class ScreenVisionEngine: @unchecked Sendable {
         config.showsCursor = false
         config.colorSpaceName = CGColorSpace.sRGB
 
-        let cgImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        let cgImage = try await Self.captureImage(filter: filter, configuration: config)
         if !triedFastRing {
             if let fastHit = try PrivacyRedactor.findNonSecretText(
                 query,
@@ -3008,6 +3031,7 @@ public final class ScreenVisionEngine: @unchecked Sendable {
         privacyShieldEnabled: Bool = true,
         excludedAppNames: Set<String> = []
     ) -> ScreenFilmstrip? {
+        guard !ProtectedPlayback.shared.isOn else { return nil }
         let now = CFAbsoluteTimeGetCurrent()
         let expectedKey = Self.excludedAppsCacheKey(
             privacyShieldEnabled: privacyShieldEnabled,
@@ -3218,7 +3242,7 @@ public final class ScreenVisionEngine: @unchecked Sendable {
         config.showsCursor = false
         config.ignoreShadowsSingleWindow = true
         let filter = SCContentFilter(desktopIndependentWindow: window)
-        guard let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config),
+        guard let image = try? await captureImage(filter: filter, configuration: config),
               !Task.isCancelled, let safe = PrivacyRedactor.imageForLiveSharing(image) else { return nil }
         return encodeJPEG(safe, quality: 0.65, recordTiming: false)
     }
@@ -3680,11 +3704,13 @@ public final class ScreenVisionEngine: @unchecked Sendable {
     }
 
     public enum VisionError: Error, LocalizedError {
+        case protectedVideo
         case noDisplay
         case encodeFailed
 
         public var errorDescription: String? {
             switch self {
+            case .protectedVideo: return "Screen capture is paused for protected video."
             case .noDisplay: return "No active display found"
             case .encodeFailed: return "Failed to encode screenshot JPEG"
             }

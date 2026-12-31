@@ -106,13 +106,17 @@ enum TargetIntent: Equatable {
                 else { return nil }
                 return link
             }
+            let expected = NamedClick.exactKey(name)
+            guard !expected.isEmpty else { return nil }
             let matches = visible.filter { item in
-                guard NamedClick.key(item.node.title) == NamedClick.key(name) else { return false }
+                guard NamedClick.exactKey(item.node.title) == expected else { return false }
                 if name == "cpu" { return ["radiobutton","tab","button","tabbutton","segment"].contains(item.role) }
                 guard item.isLink || item.role == "menuitem" else { return false }
-                if let raw = item.url, let url = URL(string: raw) {
-                    if url.path == "/" || url.path.isEmpty { return false }
-                    if name == "numbers", url.host?.hasSuffix(".iana.org") == true {
+                if let raw = item.url {
+                    guard let url = URL(string: raw), let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),
+                          let host = url.host?.lowercased(), !host.isEmpty, url.user == nil, url.password == nil,
+                          url.path != "/", !url.path.isEmpty else { return false }
+                    if name == "numbers", host == "iana.org" || host.hasSuffix(".iana.org") {
                         return url.path == "/numbers" || url.path == "/numbers/"
                     }
                 }
@@ -227,12 +231,18 @@ extension TargetIntent {
         else { return false }
         let shared = rect.intersection(frame), smaller = min(rect.width * rect.height, frame.width * frame.height)
         guard !shared.isNull, smaller > 0, shared.width * shared.height >= smaller * 0.8 else { return false }
-        let old = NamedClick.key(title), new = NamedClick.key(toTitle)
+        let old = NamedClick.exactKey(title), new = NamedClick.exactKey(toTitle)
         if old.isEmpty {
             return !new.isEmpty && inner.contains(role) && frame.height <= max(60, rect.height * 2) && frame.width <= max(200, rect.width * 3)
         }
         if new.isEmpty { return !pressables.contains(toRole) && frame.height <= max(60, rect.height * 2) && frame.width <= max(200, rect.width * 3) }
-        return old == new || (min(old.count, new.count) >= 4 && (old.contains(new) || new.contains(old)))
+        if old == new { return true }
+        // A link can include a trailing member count. Never treat "Don't Save" as a wrapper for "Save".
+        guard role == "AXLink" || toRole == "AXLink" else { return false }
+        let short = old.count < new.count ? title : toTitle
+        let long = old.count < new.count ? toTitle : title
+        let prefix = short.lowercased() + " "
+        return long.lowercased().hasPrefix(prefix) && long.dropFirst(prefix.count).first?.isNumber == true
     }
 
     static let pressables: Set<String> = ["AXButton", "AXMenuButton", "AXPopUpButton", "AXMenuItem", "AXRadioButton", "AXTab"]
@@ -243,8 +253,9 @@ extension TargetIntent {
 
     /// Text or an icon inside a button that repeats the button's own press. A named part must belong to its name.
     static func isPart(named part: String, of control: String) -> Bool {
-        let part = NamedClick.key(part)
-        return part.isEmpty || NamedClick.key(control).contains(part)
+        let part = NamedClick.exactKey(part)
+        return part.isEmpty || NamedClick.exactKey(control) == part ||
+            control.lowercased().hasPrefix(part + " ")
     }
 
     /// "Cancel it" while something is running. Asked only then, because on its own it may name a button.

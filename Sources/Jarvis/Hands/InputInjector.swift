@@ -4,10 +4,25 @@ import CoreGraphics
 import Foundation
 import os
 
+/// Consume distinct presses in pairs. A held key or a third press is not another abort.
+struct EscapePair: Sendable {
+    private var first: UInt64?
+
+    mutating func press(at timestamp: UInt64, repeating: Bool) -> Bool {
+        guard !repeating else { return false }
+        if let first, timestamp >= first, timestamp - first <= 1_000_000_000 {
+            self.first = nil
+            return true
+        }
+        first = timestamp
+        return false
+    }
+}
+
 /// Native CGEvent mouse/keyboard injector + global hardware monitor:
 /// - Smooth cubic ease-out real-cursor gliding (~85 ms) so clicks look natural & pixel-exact with zero double-cursor lag
 /// - Clean Draft.js / React web-editor keyboard handling (explicit modifier release, newline Return, key aliases)
-/// - Double-Esc (within 350ms) / Option+Esc -> instant emergency abort
+/// - Double-Esc (within one second) / Option+Esc -> instant emergency abort
 /// - Option+Space -> Notch Command Bar toggle
 /// - Sudden physical human mouse movement during automation -> instant user preemption
 public final class InputInjector: @unchecked Sendable {
@@ -44,7 +59,7 @@ public final class InputInjector: @unchecked Sendable {
         var actingGeneration: UInt64 = 0
         var lastSyntheticPoint: CGPoint? = nil
         var lastSyntheticAt: CFAbsoluteTime = 0
-        var lastEscapeTime: CFAbsoluteTime = 0
+        var escapePair = EscapePair()
         var notchHotkey: NotchBarHotkey = .optionSpace
         var abortHotkey: AbortHotkey = .optionEsc
         var pttTrigger: PushToTalkTrigger = .off
@@ -297,7 +312,7 @@ public final class InputInjector: @unchecked Sendable {
         }
     }
 
-    private init() {}
+    init() {}
 
     var eventSourceSuppressionInterval: CFTimeInterval? {
         cachedEventSource?.localEventsSuppressionInterval
@@ -364,6 +379,19 @@ public final class InputInjector: @unchecked Sendable {
         }
         registerCarbonNotchHotKey(notch)
         registerCarbonAbortHotKey()
+    }
+
+    func resetEscapePair() {
+        tapState.withLock { $0.escapePair = EscapePair() }
+    }
+
+    private func yieldToUser() {
+        let acting = tapState.withLock { state in
+            guard state.isAgentActing else { return false }
+            state.isAgentActing = false
+            return true
+        }
+        if acting { onHumanMouseOverride?() }
     }
 
     private func triggerAbortDebounced() {
@@ -590,6 +618,9 @@ public final class InputInjector: @unchecked Sendable {
             (1 << CGEventType.keyDown.rawValue) |
             (1 << CGEventType.flagsChanged.rawValue) |
             (1 << CGEventType.leftMouseDown.rawValue) |
+            (1 << CGEventType.rightMouseDown.rawValue) |
+            (1 << CGEventType.otherMouseDown.rawValue) |
+            (1 << CGEventType.scrollWheel.rawValue) |
             (1 << CGEventType.mouseMoved.rawValue)
 
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
@@ -626,7 +657,7 @@ public final class InputInjector: @unchecked Sendable {
         CFRunLoopRun()
     }
 
-    private func handleTapEvent(type: CGEventType, event: CGEvent) {
+    func handleTapEvent(type: CGEventType, event: CGEvent) {
         // Ultra-fast idle mouseMoved path: single ~4 ns unfair-lock read, zero Date()/event.location calls!
         if type == .mouseMoved {
             let snap: (acting: Bool, synthPt: CGPoint?, synthAt: CFAbsoluteTime) = tapState.withLock { state in
@@ -642,8 +673,7 @@ public final class InputInjector: @unchecked Sendable {
             let loc = event.location
             let dist = hypot(loc.x - synthPt.x, loc.y - synthPt.y)
             if Self.shouldTriggerHumanMouseOverride(sinceSynthetic: sinceSynth, distance: dist) {
-                tapState.withLock { $0.isAgentActing = false }
-                onHumanMouseOverride?()
+                yieldToUser()
             }
             return
         }
@@ -654,6 +684,7 @@ public final class InputInjector: @unchecked Sendable {
                 state.pttIsDown = false
                 state.rightOptionHeld = false
                 state.rightCmdHeld = false
+                state.escapePair = EscapePair()
                 return held
             }
             if release { onPushToTalkUp?() }
@@ -669,11 +700,14 @@ public final class InputInjector: @unchecked Sendable {
             return
         }
 
-        // C10: Observe physical user clicks non-blockingly for Interactive Guide Mode
-        if type == .leftMouseDown {
-            if let obs = onUserClickObserved {
-                obs(event.location)
-            }
+        // Ignore inertial scroll tails from a gesture made before automation started.
+        if type == .scrollWheel {
+            if event.getIntegerValueField(.scrollWheelEventMomentumPhase) == 0 { yieldToUser() }
+            return
+        }
+        if type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown {
+            if type == .leftMouseDown { onUserClickObserved?(event.location) }
+            yieldToUser()
             return
         }
 
@@ -743,24 +777,27 @@ public final class InputInjector: @unchecked Sendable {
                     singlePressMatch = false
                 }
                 if singlePressMatch {
+                    resetEscapePair()
                     if !carbonAbortActive {
                         triggerAbortDebounced()
                     }
                     return
                 }
 
-                // Double-Escape within 350ms -> instant hard abort (always active across all abort modes)
-                let now = CFAbsoluteTimeGetCurrent()
-                let delta = tapState.withLock { state -> CFAbsoluteTime in
-                    let prev = state.lastEscapeTime
-                    state.lastEscapeTime = now
-                    return prev > 0 ? (now - prev) : 999.0
-                }
-                if delta < 0.35 {
+                let timestamp = event.timestamp
+                let repeating = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+                let abort = tapState.withLock { $0.escapePair.press(at: timestamp, repeating: repeating) }
+                if abort {
                     releaseAllModifiers()
                     onDoubleEscapeAbort?()
-                    return
                 }
+                return
+            }
+
+            // Plain physical typing takes control. Leave command and confirmation chords alone.
+            if flags.intersection([.maskCommand, .maskControl, .maskAlternate]).isEmpty {
+                yieldToUser()
+                return
             }
 
             // Configurable Notch Command Bar toggle (fallback when Carbon hotkey isn't registered)

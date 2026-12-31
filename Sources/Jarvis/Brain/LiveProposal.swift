@@ -18,14 +18,10 @@ enum LiveProposal {
     static func labels(_ command: String) -> Set<String> {
         guard canMutate(command) else { return [] }
         let body = LiveSpeech.request(command)
-        if let route = FastNavigation.request(command), !route.secondary { return Set(route.labels.map(NamedClick.key)) }
+        if let route = FastNavigation.request(command), !route.secondary { return Set(route.labels.map(NamedClick.exactKey)) }
         if let alias = navigationAlias(body) { return alias }
-        if let name = NamedClick.label(command) { return [NamedClick.key(name)] }
-        if let name = LivePointerIntent.portugueseName(body) {
-            let key = NamedClick.key(name)
-            return key.isEmpty ? [] : [key]
-        }
-        return Set(EasyRequest.destination(command).map(NamedClick.key))
+        if let name = NamedClick.label(command) { return [NamedClick.exactKey(name)] }
+        return Set(EasyRequest.destination(command).map(NamedClick.exactKey))
     }
 
     static func navigationAlias(_ body: String) -> Set<String>? {
@@ -41,7 +37,7 @@ enum LiveProposal {
     static func matches(_ command: String, controls: [Swooplet.Control]) -> [Swooplet.Control] {
         let expected = labels(command)
         guard !expected.isEmpty else { return [] }
-        return controls.filter { expected.contains(NamedClick.key($0.node.title)) }
+        return controls.filter { expected.contains(NamedClick.exactKey($0.node.title)) }
     }
 
     /// Approvals and pronouns with nothing to point at outside the conversation ("do it", "go ahead", "approve it").

@@ -8,7 +8,7 @@ final class AgentCorePauseTests: XCTestCase {
     func testContinueStyleCommandsResume() {
         for phrase in ["continue", "Continue.", "resume", "keep going", "go ahead", "carry on", "proceed",
                        "ok continue", "okay, keep going please", "Mindsurf, continue", "yes go on",
-                       "continue where you left off", "you can continue now"] {
+                       "continue where you left off", "you can continue now", "pode continuar", "continua de onde parou"] {
             XCTAssertTrue(PausePolicy.isResumeCommand(phrase, wakeWord: "mindsurf"), phrase)
         }
         // A custom wake word is stripped the same way.
@@ -27,7 +27,7 @@ final class AgentCorePauseTests: XCTestCase {
 
     func testRealInstructionsAreNotMistakenForResume() {
         for phrase in ["continue to the next page and export it", "open Spotify", "stop", "wait",
-                       "resume the download in Safari and then quit", "what are you doing", "",
+                       "resume the download in Safari and then quit", "what are you doing", "", "não pode continuar",
                        "continue reading the second article", "go ahead and delete it"] {
             XCTAssertFalse(PausePolicy.isResumeCommand(phrase, wakeWord: "mindsurf"), phrase)
         }
@@ -39,13 +39,22 @@ final class AgentCorePauseTests: XCTestCase {
             ActionStep(op: "key", key: "return")
         ])
         XCTAssertEqual(lines, [
-            "ERR type_text: not executed: paused because the user took the mouse",
-            "ERR key: not executed: paused because the user took the mouse"
+            "ERR type_text: not executed: paused because the user took control",
+            "ERR key: not executed: paused because the user took control"
         ])
     }
 
-    func testPausedLabelIsInThePillVocabularyAndHasNoEmDash() {
-        XCTAssertEqual(PausePolicy.pausedStatusLabel, "Paused, you moved the mouse")
+    func testDoubleEscapeConsumesEachPairAndIgnoresAutorepeat() {
+        var pair = EscapePair()
+        XCTAssertFalse(pair.press(at: 0, repeating: false))
+        XCTAssertFalse(pair.press(at: 500_000_000, repeating: true))
+        XCTAssertTrue(pair.press(at: 1_000_000_000, repeating: false))
+        XCTAssertFalse(pair.press(at: 1_010_000_000, repeating: false))
+        XCTAssertFalse(pair.press(at: 2_020_000_000, repeating: false))
+        XCTAssertTrue(pair.press(at: 2_120_000_000, repeating: false))
+    }
+
+    func testPausedStatusSurvivesPillFiltering() {
         XCTAssertTrue(StatusPillController.allowedActingLabels.contains(PausePolicy.pausedStatusLabel))
         XCTAssertEqual(
             StatusPillController.resolvedStatusTitle(
@@ -56,7 +65,7 @@ final class AgentCorePauseTests: XCTestCase {
                 isGuideActive: false,
                 guideProgressLabel: ""
             ),
-            "Paused, you moved the mouse"
+            PausePolicy.pausedStatusLabel
         )
         XCTAssertFalse(PausePolicy.pausedStatusLabel.contains("\u{2014}"))
         XCTAssertFalse(PausePolicy.resumeNote.contains("\u{2014}"))

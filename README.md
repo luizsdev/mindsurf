@@ -43,6 +43,7 @@ It is early. It will get things wrong sometimes, so keep an eye on it, and [tell
 - "Open Excalidraw and draw a cat."
 - "Close all the other tabs." It asks before closing more than one.
 - "Show numbers", then "click 3".
+- "Scroll down a page", then "another page".
 - "Undo that." "Stop."
 
 ## Controls
@@ -113,11 +114,13 @@ In Live, a request can be sent during a short pause, before you finish the sente
 
 Privacy Shield is on by default. It hides password managers and other apps you list, and masks keys, card numbers and password fields before a screenshot is sent. It can miss things, so close anything truly sensitive.
 
+Mindsurf blocks known banking and password-manager destinations when it can check the URL. This doesn't cover every site or every browser redirect. When it detects protected video playback, it suspends screen capture to avoid interrupting the video.
+
 Mindsurf has no server or account of its own.
 
 ## Safety
 
-By default Mindsurf asks before actions it recognizes as risky, such as sending, deleting or running commands that change things. Moving the mouse while it is clicking gives you back control. See [SECURITY.md](SECURITY.md).
+By default Mindsurf asks before actions it recognizes as risky, such as sending, deleting or running commands that change things. While Mindsurf is acting, move the mouse, click, scroll or type to pause. Click Resume or say “continue” or “pode continuar” to resume. Press Esc twice within a second to stop. See [SECURITY.md](SECURITY.md).
 
 ## Speed
 
@@ -136,5 +139,7 @@ open build/mine/Mindsurf.app
 `-` signs the app without a certificate, so macOS may ask for permissions again after each build. `./scripts/make_signing_cert.sh` creates one that avoids this.
 
 ## Licence and credits
+
+Named controls draw on [Skyfall](https://github.com/PycKamil/skyfall). Input takeover and double Escape draw on [openSkydive](https://github.com/ThinkFlowLab/openSkydive).
 
 Mindsurf is released under the [MIT licence](LICENSE). It is based on [Benson](https://github.com/kenveroworks/benson) and adapts parts of [Freefall](https://github.com/walidboulanouar/freefall) and [OpenSky](https://github.com/saadkamal/opensky). It uses [FluidAudio](https://github.com/FluidInference/FluidAudio), [WindowDelta](https://github.com/luizsdev/WindowDelta), and Earlybird. Full notices are in [Notices](Notices) and [Resources/LICENSES](Resources/LICENSES).

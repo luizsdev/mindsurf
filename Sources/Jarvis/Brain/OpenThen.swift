@@ -14,6 +14,7 @@ enum OpenThen {
     struct Plan: Equatable, Sendable {
         var place: SpeculativeTarget
         var step: Step
+        var kind: NamedClick.Kind? = nil
     }
 
     private static let newItems: [String: (names: Set<String>, keys: [String])] = [
@@ -46,12 +47,14 @@ enum OpenThen {
             called = "notes"
             tail = (rest.dropLast() + ["note"]).joined(separator: " ")
         }
-        guard let place = WakeAndSTTManager.resolveSiteOrAppTarget(for: called) ?? (isApp(called) ? .app(called) : nil),
-              let step = step(tail, in: place) else { return nil }
-        return Plan(place: place, step: step)
+        let request = NamedClick.request(tail)
+        guard request?.requiresReview != true,
+              let place = WakeAndSTTManager.resolveSiteOrAppTarget(for: called) ?? (isApp(called) ? .app(called) : nil),
+              let step = step(tail, in: place, request: request) else { return nil }
+        return Plan(place: place, step: step, kind: request?.kind)
     }
 
-    private static func step(_ tail: String, in place: SpeculativeTarget) -> Step? {
+    private static func step(_ tail: String, in place: SpeculativeTarget, request: NamedClick.Request?) -> Step? {
         for verb in ["make ", "create ", "start ", "open ", "add ", "write "] where tail.hasPrefix(verb) {
             var item = tail.dropFirst(verb.count)
             for article in ["a ", "me a "] where item.hasPrefix(article) { item = item.dropFirst(article.count) }
@@ -59,7 +62,8 @@ enum OpenThen {
                   known.names.contains(String(item.dropFirst(4))) else { break }
             return .new(known.keys)
         }
-        let names = NamedClick.label(tail).map { [$0] } ?? EasyRequest.destination(tail)
+        if let request, request.kind != nil { return .click([request.name]) }
+        let names = request.map { [$0.name] } ?? EasyRequest.destination(tail)
         guard let first = names.first else { return nil }
         if ["search", "search box", "search bar", "search field"].contains(first) { return .searchBox }
         return .click(names)
@@ -74,11 +78,10 @@ enum OpenThen {
         return hits.count == 1 ? hits[0].node : nil
     }
 
-    static func target(for step: Step, in controls: [Swooplet.Control]) -> AXNodeSnapshot? {
-        switch step {
+    static func target(for plan: Plan, in controls: [Swooplet.Control]) -> AXNodeSnapshot? {
+        switch plan.step {
         case .click(let names):
-            for name in names { if let node = NamedClick.match(name, in: controls) { return node } }
-            return nil
+            return LivePointerIntent.named(Set(names.map(NamedClick.exactKey)), secondary: false, kind: plan.kind).unique(in: controls)
         case .searchBox: return searchField(in: controls)
         case .new: return nil
         }
@@ -134,7 +137,7 @@ enum OpenThen {
                         }
                     case .searchBox, .click:
                         problem = plan.step == .searchBox ? "no single search field was found" : "there is no single control with that name"
-                        if let node = target(for: plan.step, in: screen.controls) {
+                        if let node = target(for: plan, in: screen.controls) {
                             guard await desktop.click(node) else { return desktop.isCurrent() ? .failed("the click did not work") : .stopped }
                             guard plan.step == .searchBox else { return .searched }
                             for _ in 0..<6 {
