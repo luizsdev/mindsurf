@@ -1522,11 +1522,14 @@ public final class WakeAndSTTManager {
         installTapForCurrentEngine()
         guard activeInputFormat != nil else { return nil }
         do {
+            SpeechEnhancerController.shared.stopTapForMicrophone()
             try MicrophoneOpen.startWaiting(audioEngine)
+            SpeechEnhancerController.shared.microphoneHasOpened()
             clearMicFailure()
             return activeInputFormat
         } catch {
             audioEngine.inputNode.removeTap(onBus: 0)
+            SpeechEnhancerController.shared.microphone(isOn: false)
             if error is MicrophoneOpen.Timeout {
                 abandonStuckEngine()
                 AppState.shared.appendLog("AudioEngine start timed out")
@@ -1598,7 +1601,10 @@ public final class WakeAndSTTManager {
         installTapForCurrentEngine()
         guard let format = activeInputFormat else { return nil }
         do {
+            // The tap has to be down before Core Audio opens the microphone.
+            SpeechEnhancerController.shared.stopTapForMicrophone()
             try await MicrophoneOpen.start(audioEngine)
+            SpeechEnhancerController.shared.microphoneHasOpened()
             clearMicFailure()
             return format
         } catch {
@@ -1748,6 +1754,7 @@ public final class WakeAndSTTManager {
             if inputEpoch == epoch {
                 isRunning = false
                 inputMode = .off
+                SpeechEnhancerController.shared.microphone(isOn: false)
                 reportMicFailure("Check the microphone in Voice settings, then try again.")
             }
             return false
@@ -1756,6 +1763,7 @@ public final class WakeAndSTTManager {
         guard isRunning, inputEpoch == epoch, inputMode == mode else {
             audioEngine.inputNode.removeTap(onBus: 0)
             audioEngine.stop()
+            SpeechEnhancerController.shared.microphone(isOn: false)
             return false
         }
         if mode == .enrollment { return true }
@@ -1984,6 +1992,7 @@ public final class WakeAndSTTManager {
         requestBox.set(nil)
         recognitionRequest?.endAudio()
         recognitionRequest = nil
+        SpeechEnhancerController.shared.microphone(isOn: false)
         if hadInput {
             audioEngine.inputNode.removeTap(onBus: 0)
             audioEngine.stop()

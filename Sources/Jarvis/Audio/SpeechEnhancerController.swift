@@ -58,6 +58,16 @@ public final class SpeechEnhancerController {
 
     private var activeDownloadTask: Task<Bool, Never>?
     private var loadTask: Task<Void, Never>?
+    private var isMicrophoneOn = false
+    private var isTapOn = false
+    /// Starting and stopping the tap waits for Core Audio, and one must not overtake the other.
+    private nonisolated let tapQueue = DispatchQueue(label: "app.mindsurf.mac.systemaudio.switch", qos: .userInitiated)
+
+    /// Listening to what the Mac plays costs CPU and can keep the Mac awake. It runs only while the
+    /// microphone is on and echo cancellation can use the reference (Benson, MIT).
+    public nonisolated static func shouldCaptureSystemAudio(microphoneOn: Bool, enhancerActive: Bool) -> Bool {
+        microphoneOn && enhancerActive
+    }
 
     public private(set) var isModelInstalled: Bool = false
     public private(set) var isDownloading: Bool = false
@@ -192,23 +202,86 @@ public final class SpeechEnhancerController {
                 await self.activateRuntimePipeline()
             }
         } else {
-            routeMonitor.stop()
-            loopback.stop()
-            let prevCont: AsyncStream<SpeechEnhanceJob>.Continuation? = audioState.withLock { s in
-                let old = s.continuation
-                s.continuation = nil
-                s.isReady = false
-                s.lastActiveTime = 0
-                s.pendingReset = false
-                return old
-            }
-            prevCont?.finish()
-            let w = worker
-            Task.detached(priority: .utility) {
-                await w.unload()
-            }
-            onStateChanged?()
+            takeDown()
         }
+    }
+
+    private func takeDown() {
+        routeMonitor.stop()
+        isTapOn = false
+        let loopback = loopback
+        tapQueue.async { loopback.stop() }
+        let prevCont: AsyncStream<SpeechEnhanceJob>.Continuation? = audioState.withLock { s in
+            let old = s.continuation
+            s.continuation = nil
+            s.isReady = false
+            s.lastActiveTime = 0
+            s.pendingReset = false
+            return old
+        }
+        prevCont?.finish()
+        let w = worker
+        Task.detached(priority: .utility) {
+            await w.unload()
+        }
+        onStateChanged?()
+    }
+
+    /// Told whenever the microphone goes on or off.
+    func microphone(isOn: Bool) {
+        isMicrophoneOn = isOn
+        updateTap()
+    }
+
+    /// macOS may not start a microphone while this app is listening to what the Mac plays.
+    /// Stop that capture before the microphone opens. Waits for Core Audio, not for the main thread.
+    nonisolated func stopTapForMicrophone() {
+        let loopback = loopback
+        let isOff = DispatchSemaphore(value: 0)
+        tapQueue.async {
+            loopback.stop()
+            isOff.signal()
+        }
+        _ = isOff.wait(timeout: .now() + 2)
+    }
+
+    func microphoneHasOpened() {
+        isTapOn = false
+        microphone(isOn: true)
+    }
+
+    private func updateTap() {
+        let shouldBeOn = Self.shouldCaptureSystemAudio(
+            microphoneOn: isMicrophoneOn,
+            enhancerActive: isActiveForAudioPath
+        )
+        guard shouldBeOn != isTapOn else { return }
+        isTapOn = shouldBeOn
+        if shouldBeOn { audioState.withLock { $0.pendingReset = true } }
+        let loopback = loopback
+        tapQueue.async { [weak self] in
+            guard shouldBeOn else {
+                loopback.stop()
+                return
+            }
+            let started = loopback.start { [weak self] message in
+                Task { @MainActor in
+                    self?.tapFailed(message)
+                }
+            }
+            if !started {
+                Task { @MainActor in
+                    self?.tapFailed("System audio capture could not start.")
+                }
+            }
+        }
+    }
+
+    private func tapFailed(_ why: String) {
+        guard isTapOn else { return }
+        takeDown()
+        statusNote = why
+        onStateChanged?()
     }
 
     private func activateRuntimePipeline() async {
@@ -216,20 +289,7 @@ public final class SpeechEnhancerController {
         audioState.withLock { $0.headphonesActive = headphones }
         routeMonitor.start { [weak self] in
             self?.resetDelayAndState()
-        }
-
-        let started = loopback.start { [weak self] message in
-            Task { @MainActor in
-                self?.statusNote = message
-                self?.onStateChanged?()
-            }
-        }
-        guard started else {
-            routeMonitor.stop()
-            await worker.unload()
-            audioState.withLock { $0.isReady = false }
-            onStateChanged?()
-            return
+            Task { @MainActor in self?.updateTap() }
         }
 
         let (stream, cont) = AsyncStream<SpeechEnhanceJob>.makeStream(bufferingPolicy: .bufferingNewest(16))
@@ -246,14 +306,12 @@ public final class SpeechEnhancerController {
 
         if audioState.withLock({ !$0.enabled }) {
             cont.finish()
-            loopback.stop()
-            routeMonitor.stop()
-            await worker.unload()
-            onStateChanged?()
+            takeDown()
             return
         }
 
         await worker.startConsuming(stream: stream)
+        updateTap()
         statusNote = ""
         onStateChanged?()
     }

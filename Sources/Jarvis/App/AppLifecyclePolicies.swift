@@ -231,3 +231,12 @@ enum SpeechWarmupPolicy {
     /// Opening Live is the last quiet moment before the first request.
     static func shouldPrewarmOnLiveStart() -> Bool { true }
 }
+
+/// After a scroll, the next step must see the screen in its new place. A click judged
+/// against the pre-scroll picture can miss an answer that already arrived, or treat
+/// leftover scroll motion as the click (Benson waits for that look; MindSurf settles pixels).
+enum ScrollSettlePolicy {
+    static func shouldSettleBeforeNextAction(previousOp: String, hasNextAction: Bool) -> Bool {
+        hasNextAction && previousOp == "scroll"
+    }
+}

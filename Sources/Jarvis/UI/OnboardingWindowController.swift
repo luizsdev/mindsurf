@@ -427,8 +427,8 @@ struct OnboardingRootView: View {
         VStack(spacing: 0) {
             Spacer()
 
-            LivingCloud(size: 140, mood: .breathing, entrance: true)
-                .padding(.bottom, 24)
+            LivingCloud(size: 128, mood: .breathing, entrance: true)
+                .padding(.bottom, 16)
 
             Text("Meet Mindsurf")
                 .font(.system(size: 27, weight: .semibold))
@@ -441,7 +441,7 @@ struct OnboardingRootView: View {
                 .foregroundStyle(p.textSecondary)
                 .multilineTextAlignment(.center)
                 .lineSpacing(3)
-                .padding(.top, 9)
+                .padding(.top, 8)
                 .padding(.horizontal, 12)
                 .arrives(8)
 
@@ -463,13 +463,14 @@ struct OnboardingRootView: View {
                 }
             }
             .frame(height: 88)
-            .padding(.top, 18)
+            .padding(.top, 12)
             .animation(reduceMotion ? nil : MindsurfMotion.settle, value: previewStage)
             .arrives(10)
 
-            Spacer()
+            Spacer(minLength: 12)
+                .frame(maxHeight: 20)
 
-            VStack(spacing: 10) {
+            VStack(spacing: 8) {
                 Button { go(to: 1) } label: {
                     Text("Get Started")
                         .font(.system(size: 14, weight: .semibold))
@@ -494,6 +495,8 @@ struct OnboardingRootView: View {
                 .buttonStyle(.plain)
             }
             .arrives(12)
+
+            Spacer()
         }
     }
 

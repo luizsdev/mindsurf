@@ -4,6 +4,8 @@ Based on Benson, Copyright (c) 2026 Kenvero, MIT.
 https://github.com/kenveroworks/benson/tree/9d8bb4eaaa78f5383149c2489ba1525a64429029
 Later Benson setup behavior (voice pack downloads in the background; setup does not wait) was adapted from the current MIT sources.
 Microphone open also follows Benson's current MIT design: Core Audio start runs off the main thread, with a timeout if macOS does not answer.
+System-audio capture for echo cancellation follows Benson's current MIT lifetime: the tap runs only while the microphone is on.
+After a scroll, MindSurf settles the screen before the next step, the same moment Benson looks again so an immediate answer is not missed.
 The app code, tests, scripts, voice resources and original HUD reference
 were adapted from this snapshot. The original MIT notice is in LICENSE in the
 repository and Benson-MIT.txt in the application.

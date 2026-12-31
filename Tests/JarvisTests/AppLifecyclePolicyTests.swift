@@ -32,6 +32,19 @@ final class AppLifecyclePolicyTests: XCTestCase {
         XCTAssertTrue(SpeechWarmupPolicy.shouldPrewarmOnLiveStart())
     }
 
+    func testSystemAudioCaptureRunsOnlyWhileTheMicrophoneIsOn() {
+        XCTAssertFalse(SpeechEnhancerController.shouldCaptureSystemAudio(microphoneOn: false, enhancerActive: true))
+        XCTAssertTrue(SpeechEnhancerController.shouldCaptureSystemAudio(microphoneOn: true, enhancerActive: true))
+        XCTAssertFalse(SpeechEnhancerController.shouldCaptureSystemAudio(microphoneOn: true, enhancerActive: false))
+        XCTAssertFalse(SpeechEnhancerController.shouldCaptureSystemAudio(microphoneOn: false, enhancerActive: false))
+    }
+
+    func testScrollSettlesBeforeTheNextAction() {
+        XCTAssertTrue(ScrollSettlePolicy.shouldSettleBeforeNextAction(previousOp: "scroll", hasNextAction: true))
+        XCTAssertFalse(ScrollSettlePolicy.shouldSettleBeforeNextAction(previousOp: "scroll", hasNextAction: false))
+        XCTAssertFalse(ScrollSettlePolicy.shouldSettleBeforeNextAction(previousOp: "click", hasNextAction: true))
+    }
+
     // MARK: - Carbon kill switch and keyboard confirm
 
     func testAbortHotkeyRegistersThroughCarbonExceptDoubleEscOnly() {
