@@ -2,54 +2,98 @@ import AVFoundation
 import Foundation
 import os
 
+/// Main-actor state shared by initial opens and route rebuilds.
+struct CaptureLifetime {
+    private(set) var epoch: UInt64 = 0
+    private(set) var opening: MicrophoneOpen?
+
+    mutating func reserve() -> UInt64 {
+        epoch &+= 1
+        return epoch
+    }
+
+    mutating func beginOpen(for owner: UInt64) -> MicrophoneOpen? {
+        guard owner == epoch, opening == nil else { return nil }
+        let attempt = MicrophoneOpen()
+        opening = attempt
+        return attempt
+    }
+
+    mutating func finish(_ attempt: MicrophoneOpen) -> Bool {
+        guard opening === attempt else { return false }
+        opening = nil
+        return true
+    }
+
+    mutating func end() -> MicrophoneOpen? {
+        epoch &+= 1
+        defer { opening = nil }
+        return opening
+    }
+}
+
 /// Microphone open stays off the main thread. Core Audio can take a long time to answer,
 /// and Benson moved the same wait onto its own queue.
-enum MicrophoneOpen {
+final class MicrophoneOpen: Sendable {
     /// 512 frames is about 11 ms at 48 kHz, half the old 1024-frame tap.
     static let tapBufferFrames: AVAudioFrameCount = 512
     /// A start that has not answered by then is treated as failed. The stuck engine is abandoned.
     static let startTimeout: TimeInterval = 2
 
-    private static let queue = DispatchQueue(label: "app.mindsurf.mic-open", qos: .userInitiated)
+    // An abandoned start may never return. Only its own cleanup should queue behind it.
+    private let queue = DispatchQueue(label: "app.mindsurf.mic-open", qos: .userInitiated)
+    private enum State { case pending, accepted, discarded }
+    private let state = OSAllocatedUnfairLock(initialState: State.pending)
+    var acceptsAudio: Bool { state.withLock { $0 == .accepted } }
+    func accept() { state.withLock { $0 = .accepted } }
 
     struct Timeout: Error {}
+    struct TapTimeout: LocalizedError {
+        var errorDescription: String? { "System audio capture did not stop in time." }
+    }
 
-    /// Prepares and starts the engine on the microphone queue. The caller is not the audio thread.
-    static func start(_ engine: AVAudioEngine) async throws {
+    func discard(_ engine: AVAudioEngine) {
+        state.withLock { $0 = .discarded }
+        queue.async {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+        }
+    }
+
+    func start(after stopped: DispatchSemaphore, timeout: TimeInterval = startTimeout,
+               operation: @escaping @Sendable () throws -> Void) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             let gate = ResumeGate()
+            let deadline = DispatchTime.now() + timeout
             queue.async {
-                do {
-                    engine.prepare()
-                    try engine.start()
-                    gate.finish(continuation, .success(()))
-                } catch {
-                    gate.finish(continuation, .failure(error))
+                let result = Result<Void, Error> {
+                    guard stopped.wait(timeout: deadline) == .success else { throw TapTimeout() }
+                    guard DispatchTime.now() < deadline else { throw Timeout() }
+                    guard self.state.withLock({ $0 == .pending }) else { throw CancellationError() }
+                    try operation()
                 }
+                gate.finish(continuation, result)
             }
-            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + startTimeout) {
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: deadline) {
                 gate.finish(continuation, .failure(Timeout()))
             }
         }
     }
 
-    /// Same start, for the few capture rebuilds that still finish on the caller. The Core Audio call itself stays on the microphone queue.
-    static func startWaiting(_ engine: AVAudioEngine) throws {
+    func startWaiting(_ engine: AVAudioEngine, after stopped: DispatchSemaphore) throws {
+        let deadline = DispatchTime.now() + Self.startTimeout
+        guard stopped.wait(timeout: deadline) == .success else { throw TapTimeout() }
         let box = WaitBox()
         let done = DispatchSemaphore(value: 0)
         queue.async {
-            do {
+            box.result = Result {
+                guard DispatchTime.now() < deadline else { throw Timeout() }
                 engine.prepare()
                 try engine.start()
-                box.result = .success(())
-            } catch {
-                box.result = .failure(error)
             }
             done.signal()
         }
-        if done.wait(timeout: .now() + startTimeout) == .timedOut {
-            throw Timeout()
-        }
+        guard done.wait(timeout: deadline) == .success else { throw Timeout() }
         try box.result?.get()
     }
 }

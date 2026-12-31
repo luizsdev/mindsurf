@@ -59,7 +59,7 @@ public final class SpeechEnhancerController {
     private var activeDownloadTask: Task<Bool, Never>?
     private var loadTask: Task<Void, Never>?
     private var isMicrophoneOn = false
-    private var isTapOn = false
+    private var tapGeneration: UUID?
     /// Starting and stopping the tap waits for Core Audio, and one must not overtake the other.
     private nonisolated let tapQueue = DispatchQueue(label: "app.mindsurf.mac.systemaudio.switch", qos: .userInitiated)
 
@@ -208,7 +208,7 @@ public final class SpeechEnhancerController {
 
     private func takeDown() {
         routeMonitor.stop()
-        isTapOn = false
+        tapGeneration = nil
         let loopback = loopback
         tapQueue.async { loopback.stop() }
         let prevCont: AsyncStream<SpeechEnhanceJob>.Continuation? = audioState.withLock { s in
@@ -234,20 +234,17 @@ public final class SpeechEnhancerController {
     }
 
     /// macOS may not start a microphone while this app is listening to what the Mac plays.
-    /// Stop that capture before the microphone opens. Waits for Core Audio, not for the main thread.
-    nonisolated func stopTapForMicrophone() {
+    /// Enqueue the stop before handing its completion signal to the microphone worker.
+    func stopTapForMicrophone() -> DispatchSemaphore {
+        isMicrophoneOn = false
+        tapGeneration = nil
         let loopback = loopback
         let isOff = DispatchSemaphore(value: 0)
         tapQueue.async {
             loopback.stop()
             isOff.signal()
         }
-        _ = isOff.wait(timeout: .now() + 2)
-    }
-
-    func microphoneHasOpened() {
-        isTapOn = false
-        microphone(isOn: true)
+        return isOff
     }
 
     private func updateTap() {
@@ -255,30 +252,31 @@ public final class SpeechEnhancerController {
             microphoneOn: isMicrophoneOn,
             enhancerActive: isActiveForAudioPath
         )
-        guard shouldBeOn != isTapOn else { return }
-        isTapOn = shouldBeOn
+        guard shouldBeOn != (tapGeneration != nil) else { return }
+        let generation = shouldBeOn ? UUID() : nil
+        tapGeneration = generation
         if shouldBeOn { audioState.withLock { $0.pendingReset = true } }
         let loopback = loopback
         tapQueue.async { [weak self] in
-            guard shouldBeOn else {
+            guard let generation else {
                 loopback.stop()
                 return
             }
             let started = loopback.start { [weak self] message in
                 Task { @MainActor in
-                    self?.tapFailed(message)
+                    self?.tapFailed(message, generation: generation)
                 }
             }
             if !started {
                 Task { @MainActor in
-                    self?.tapFailed("System audio capture could not start.")
+                    self?.tapFailed("System audio capture could not start.", generation: generation)
                 }
             }
         }
     }
 
-    private func tapFailed(_ why: String) {
-        guard isTapOn else { return }
+    private func tapFailed(_ why: String, generation: UUID) {
+        guard tapGeneration == generation else { return }
         takeDown()
         statusNote = why
         onStateChanged?()

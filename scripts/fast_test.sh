@@ -39,6 +39,7 @@ else
   SDK_PATH="$(xcrun --show-sdk-path)"
 fi
 
+if [[ "$MODE" != "jarvis" ]]; then
 # Command Line Tools keep Testing under Library/Developer. Full Xcode keeps the
 # macOS frameworks under the platform SDK and the macros plugin in the toolchain.
 if [[ -d "$developer/Library/Developer/Frameworks/Testing.framework" ]]; then
@@ -61,6 +62,7 @@ done
 if [[ -z "$TESTING_PLUGIN" ]]; then
   echo "Swift Testing macros plugin not found under $developer" >&2
   exit 1
+fi
 fi
 CACHE_DIR="$ROOT_DIR/.build/test-cache"
 mkdir -p "$CACHE_DIR/mindsurf-objs" "$CACHE_DIR/jarvis-objs" "$CACHE_DIR/shim"

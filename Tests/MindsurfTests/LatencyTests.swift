@@ -166,19 +166,80 @@ extension MindsurfTests {
         #expect(VoiceEndpointPolicy.targetSilenceMs(for: "scroll down a page", context: live) == 300)
     }
 
-    @Test func testMicrophoneTapIsShorterAndKeepsTheNewestLevel() async {
+    @MainActor @Test(.timeLimit(.minutes(1)))
+    func testMicrophoneTapIsShorterAndKeepsTheNewestLevel() async {
         #expect(MicrophoneOpen.tapBufferFrames == 512)
-        #expect(MicrophoneOpen.startTimeout == 2)
         let relay = MicLevelRelay()
-        let seen = LevelBox()
-        relay.publish(0.2) { seen.values.append($0) }
-        relay.publish(0.8) { seen.values.append($0) }
-        try? await Task.sleep(nanoseconds: 50_000_000)
-        #expect(seen.values.last == 0.8)
-        #expect(seen.values.count <= 2)
+        let (levels, sink) = AsyncStream<Float>.makeStream()
+        defer { sink.finish() }
+        // Both updates precede the main-actor delivery, so only the second should arrive.
+        relay.publish(0.2) { sink.yield($0) }
+        relay.publish(0.8) { sink.yield($0) }
+        var iterator = levels.makeAsyncIterator()
+        let delivered = await iterator.next()
+        #expect(delivered == 0.8)
     }
-}
 
-private final class LevelBox: @unchecked Sendable {
-    var values: [Float] = []
+    @Test func testBlockedMicrophoneDoesNotBlockReplacement() async throws {
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        let first = MicrophoneOpen()
+        let stopped = DispatchSemaphore(value: 0)
+        stopped.signal()
+        do {
+            try await first.start(after: stopped, timeout: 0.1) {
+                release.wait()
+            }
+            Issue.record("Blocked start should time out")
+        } catch is MicrophoneOpen.Timeout {}
+        try await confirmation("Replacement started before the first open returned") { started in
+            stopped.signal()
+            try await MicrophoneOpen().start(after: stopped) {
+                started()
+            }
+        }
+        #expect(!first.acceptsAudio)
+    }
+
+    @Test func testTapShutdownMustFinishBeforeOpeningMicrophone() async {
+        await confirmation("No start while tap is active", expectedCount: 0) { started in
+            _ = await #expect(throws: (any Error).self) {
+                try await MicrophoneOpen().start(after: DispatchSemaphore(value: 0), timeout: 0.05) {
+                    started()
+                }
+            }
+        }
+    }
+
+    @Test func testReleaseBeforeDeferredOpenAndRapidRepress() throws {
+        var capture = CaptureLifetime()
+        let released = capture.reserve()
+        _ = capture.end()
+        let pressed = capture.reserve()
+        let stale = capture.beginOpen(for: released)
+        #expect(stale == nil)
+        let firstOpen = capture.beginOpen(for: pressed)
+        let first = try #require(firstOpen)
+        _ = capture.end()
+        let next = capture.reserve()
+        let nextOpen = capture.beginOpen(for: next)
+        let replacement = try #require(nextOpen)
+        let staleCompletion = capture.finish(first)
+        #expect(!staleCompletion)
+        #expect(capture.opening === replacement)
+    }
+
+    @Test func testStoppingLiveInvalidatesRouteRebuild() throws {
+        var capture = CaptureLifetime()
+        let live = capture.reserve()
+        let initial = capture.beginOpen(for: live)
+        _ = capture.finish(try #require(initial))
+        let routeOpen = capture.beginOpen(for: live)
+        let rebuild = try #require(routeOpen)
+        _ = capture.end()
+        let completed = capture.finish(rebuild)
+        #expect(!completed)
+        #expect(capture.epoch != live)
+        #expect(capture.opening == nil)
+    }
 }
