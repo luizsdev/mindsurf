@@ -438,4 +438,11 @@ final class OnboardingVoiceStepTests: XCTestCase {
             "Finish Setup"
         )
     }
+
+    func testEarlybirdWarmsAtLaunchWithoutPushToTalk() {
+        XCTAssertTrue(SpeechWarmupPolicy.shouldWarmEarlybirdAtLaunch(sttUsesEarlybird: true, weightsOnDisk: true))
+        XCTAssertFalse(SpeechWarmupPolicy.shouldWarmEarlybirdAtLaunch(sttUsesEarlybird: false, weightsOnDisk: true))
+        XCTAssertFalse(SpeechWarmupPolicy.shouldWarmEarlybirdAtLaunch(sttUsesEarlybird: true, weightsOnDisk: false))
+        XCTAssertTrue(SpeechWarmupPolicy.shouldPrewarmOnLiveStart())
+    }
 }

@@ -144,4 +144,25 @@ extension MindsurfTests {
         #expect(VoiceEndpointPolicy.targetSilenceMs(for: "find on this page", context: live) == 300)
         #expect(VoiceEndpointPolicy.targetSilenceMs(for: "refresh this page", context: live) == 540)
     }
+
+    @Test func testPageScrollsStayLocalAndCommitSoon() {
+        let live = VoiceEndpointPolicy.Context(usingEarlybird: true, isLiveSession: true)
+        for text in ["scroll down a page", "scroll up a page", "scroll down half a page", "scroll down two pages"] {
+            let plan = WakeAndSTTManager.parseLiveScroll(from: text, lastDirection: nil, inScrollFlow: false)
+            #expect(plan?.isPureScroll == true, "\(text)")
+            #expect(WakeAndSTTManager.shouldSkipCloudRefine(for: text), "\(text)")
+        }
+        #expect(WakeAndSTTManager.parseLiveScroll(from: "scroll down a page", lastDirection: nil, inScrollFlow: false)?.steps
+                == [.init(direction: .down, magnitude: .large)])
+        #expect(WakeAndSTTManager.parseLiveScroll(from: "scroll a page down", lastDirection: nil, inScrollFlow: false)?.steps
+                == [.init(direction: .down, magnitude: .large)])
+        #expect(WakeAndSTTManager.parseLiveScroll(from: "scroll down half a page", lastDirection: nil, inScrollFlow: false)?.steps
+                == [.init(direction: .down, magnitude: .normal)])
+        #expect(WakeAndSTTManager.parseLiveScroll(from: "scroll down two pages", lastDirection: nil, inScrollFlow: false)?.steps.count == 2)
+        #expect(WakeAndSTTManager.parseLiveScroll(from: "scroll down a page and click the first result", lastDirection: nil, inScrollFlow: false)?.isPureScroll == false)
+        #expect(EasyRequest.simplify("scroll down a page") == "page down")
+        #expect(EasyRequest.isWhole("scroll down a page"))
+        #expect(VoiceEndpointPolicy.targetSilenceMs(for: "page down", context: live) == 300)
+        #expect(VoiceEndpointPolicy.targetSilenceMs(for: "scroll down a page", context: live) == 300)
+    }
 }

@@ -2477,13 +2477,10 @@ public final class WakeAndSTTManager {
                 state.isSessionAwake = false
                 return
             }
-            // Pay CLI startup during the initial pause before a first command.
-            // Local handshake and empty thread only. No screenshot, model turn or draft.
-            if state.isLiveMode && state.providerChoice == .codex && state.codexEnabled {
-                Task { @MainActor in
-                    guard state.isLiveMode, state.providerChoice == .codex, state.codexEnabled else { return }
-                    try? await CodexPlanner.shared.warm(prepareTurn: true)
-                }
+            // Pay model TLS, local speech weights and CLI startup during the pause
+            // before the first command. No screenshot, model turn or draft.
+            if SpeechWarmupPolicy.shouldPrewarmOnLiveStart() {
+                JarvisOrchestrator.shared.prewarmActiveProvider()
             }
             resetOpenSessionIdleTimer()
             state.appendLog("Live started")
@@ -4665,6 +4662,30 @@ public final class WakeAndSTTManager {
             return idx + phrase.count
         }
 
+        /// Freefall instant.py page scrolls: "scroll down a page", "half a page", "two pages".
+        func consumePage(at idx: Int) -> (mag: LiveScrollMagnitude, count: Int, nextIdx: Int)? {
+            if let n = match(["half", "a", "page"], at: idx) ?? match(["half", "page"], at: idx)
+                ?? match(["half", "a", "screen"], at: idx) ?? match(["half", "the", "page"], at: idx) {
+                return (.normal, 1, n)
+            }
+            let counts: [( [String], Int )] = [
+                (["two", "pages"], 2), (["2", "pages"], 2),
+                (["three", "pages"], 3), (["3", "pages"], 3)
+            ]
+            for (phrase, count) in counts {
+                if let n = match(phrase, at: idx) { return (.large, count, n) }
+            }
+            let ones: [[String]] = [
+                ["a", "full", "page"], ["a", "whole", "page"], ["a", "full", "screen"],
+                ["one", "page"], ["1", "page"], ["a", "page"], ["the", "page"],
+                ["one", "screen"], ["a", "screen"], ["page"], ["screen"]
+            ]
+            for phrase in ones {
+                if let n = match(phrase, at: idx) { return (.large, 1, n) }
+            }
+            return nil
+        }
+
         func consumeModifier(at idx: Int) -> (mag: LiveScrollMagnitude, nextIdx: Int)? {
             if let n = match(["all", "the", "way"], at: idx) { return (.extreme, n) }
             if let n = match(["quite", "a", "lot"], at: idx) { return (.large, n) }
@@ -4748,6 +4769,19 @@ public final class WakeAndSTTManager {
                     continue
                 }
 
+                // "scroll a page down" / "scroll half a page up" (Freefall page grammar, amount before the direction).
+                if let page = consumePage(at: verbEnd) {
+                    let after = page.nextIdx
+                    if let n = match(["down"], at: after) ?? match(["up"], at: after) {
+                        let dir: LiveScrollDirection = words[after] == "up" ? .up : .down
+                        currentDir = dir
+                        for _ in 0..<page.count {
+                            steps.append(LiveScrollStep(direction: dir, magnitude: page.mag))
+                        }
+                        i = n
+                        continue
+                    }
+                }
                 let preMod = consumeModifier(at: verbEnd)
                 let dirPos = preMod?.nextIdx ?? verbEnd
                 var side = dirPos
@@ -4769,6 +4803,13 @@ public final class WakeAndSTTManager {
 
                 if let d = parsedDir {
                     currentDir = d.dir
+                    if let page = consumePage(at: d.nextIdx) {
+                        for _ in 0..<page.count {
+                            steps.append(LiveScrollStep(direction: d.dir, magnitude: page.mag))
+                        }
+                        i = page.nextIdx
+                        continue
+                    }
                     if let mod = preMod {
                         steps.append(LiveScrollStep(direction: d.dir, magnitude: mod.mag))
                         i = d.nextIdx
